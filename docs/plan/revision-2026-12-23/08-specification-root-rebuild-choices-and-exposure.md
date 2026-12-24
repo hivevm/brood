@@ -16,7 +16,7 @@ the accepted ADRs it would move. The human lands what they accept.
 2. **G-38, what a rebuild keeps.** G-38 keeps a rebuilt Workspace's source alone. A rebuild keeps
    the logins, the display, the choice of git, and Claude Code's data too, and an option of the
    call wins over each (API-workspace-rebuilt-from-its-definition §5,
-   SEC-git-config-given-read-only §11, OPS-claude-data-kept-per-workspace). `brood rebuild
+   SEC-git-config-in-a-volume §12, OPS-claude-data-kept-per-workspace). `brood rebuild
    --logins` chooses logins, which neither G-34 nor G-38 says (hand-off of #111, c9319dec,
    *Unsure*). Draft, added to G-38: "It shall keep the choices the Workspace was started with, its
    logins, display, git configuration, and Claude Code's data, unless the user names another at

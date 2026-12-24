@@ -971,7 +971,7 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
     assert_eq!(list[0]["logins"], "host:claude");
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     assert_eq!(list[0]["git"], "work");
     assert_eq!(list[1]["git"], serde_json::Value::Null);
     assert_eq!(list[1]["display"], false);
@@ -1531,7 +1531,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-git-config-given-read-only
+// Verifies: SEC-git-config-in-a-volume
 #[tokio::test(flavor = "multi_thread")]
 async fn the_field_git_chooses_the_git_configuration_of_a_start() {
     let folder = scratch().join("src").join("git-field");
@@ -1570,7 +1570,7 @@ async fn the_field_git_chooses_the_git_configuration_of_a_start() {
     }
 }
 
-// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+// Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
 #[tokio::test(flavor = "multi_thread")]
 async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     let home = scratch().join("home-of-git-profiles");

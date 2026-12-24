@@ -34,7 +34,7 @@ pub(crate) async fn change<B: Backend + 'static>(
         .into_iter()
         .map(|(key, value)| (key, Some(value).filter(|v| !v.is_null())))
         .collect();
-    // A git profile a container names stays (SEC-git-config-given-read-only §12). The change is
+    // A git profile a container names stays (SEC-git-config-in-a-volume §15). The change is
     // made without the engine first; where it removes a git profile, the engine is asked, and it
     // is made again, which decides anew under the lock.
     let env = shared.env.clone();

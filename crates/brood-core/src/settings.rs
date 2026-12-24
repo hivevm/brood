@@ -55,9 +55,9 @@ enum Kind {
     /// Milliseconds, at least 1000.
     Interval(u64),
     /// The choice of git a start without one makes: `host`, `none`, or a git profile's name
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     Git,
-    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    /// The git profiles, each by its name (SEC-git-config-in-a-volume §3).
     Profiles,
 }
 
@@ -129,7 +129,7 @@ impl Kind {
     }
 
     /// `value` as a refusal names it: the git profiles not at all, which may hold what a user
-    /// pasted by mistake, such as a private key (SEC-git-config-given-read-only §3).
+    /// pasted by mistake, such as a private key (SEC-git-config-in-a-volume §3).
     fn shown(self, value: &Value) -> String {
         match self {
             Kind::Profiles => "that object".into(),
@@ -233,7 +233,7 @@ pub enum SettingsError {
     /// The file cannot be read or written, or holds what is not allowed.
     File(String),
     /// The change removes a git profile that `git.default` or a container names; the file is as it
-    /// was (SEC-git-config-given-read-only §12).
+    /// was (SEC-git-config-in-a-volume §15).
     InUse(String),
     /// The change removes a git profile, and the engine could not say which containers name it;
     /// the file is as it was.
@@ -311,10 +311,10 @@ pub struct Filled {
     /// (SEC-logins-given-from-host §14).
     pub trusted: Vec<Trusted>,
     /// The choice of git of a start that names none, `git.default`
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     pub git_default: Git,
     /// The git profiles, of which a start mounts the one it chose
-    /// (SEC-git-config-given-read-only §3, §8).
+    /// (SEC-git-config-in-a-volume §3, §9).
     pub git_profiles: BTreeMap<String, Profile>,
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
@@ -456,7 +456,7 @@ impl Kept {
         }
     }
 
-    /// The choice of git of a start that names none (SEC-git-config-given-read-only §2).
+    /// The choice of git of a start that names none (SEC-git-config-in-a-volume §2).
     pub fn git_default(&self) -> Git {
         self.text(GIT_DEFAULT)
             .and_then(|text| Git::parse(&text).ok())
@@ -473,7 +473,7 @@ impl Kept {
         crate::claude_data::folder_of(set.as_deref(), env)
     }
 
-    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    /// The git profiles, each by its name (SEC-git-config-in-a-volume §3).
     pub fn git_profiles(&self) -> BTreeMap<String, Profile> {
         git_config::profiles_of(&self.value(GIT_PROFILES)).unwrap_or_default()
     }
@@ -739,7 +739,7 @@ pub fn change(
 }
 
 /// What the engine said of the containers whose labels name a git profile, each with its
-/// Workspace, at a change of the settings (SEC-git-config-given-read-only §12).
+/// Workspace, at a change of the settings (SEC-git-config-in-a-volume §15).
 #[derive(Clone, Debug)]
 pub enum Named {
     /// The engine was not asked: a change that removes a git profile is refused with
@@ -755,7 +755,7 @@ pub enum Named {
 /// the file as it is: one that `git.default` or a container names stays, and one the engine was
 /// not asked of, or could not say, too. A `git.default` that names no git profile of the same
 /// change is refused. Each changed git profile's file is written, and a removed one's folder goes
-/// (§6, §8, §9; SEC-git-config-given-read-only §6, §12).
+/// (§6, §8, §9; SEC-git-config-in-a-volume §7, §15).
 pub fn change_naming(
     env: &dyn Fn(&str) -> Option<String>,
     changes: &[(String, Option<Value>)],
@@ -1600,7 +1600,7 @@ mod tests {
         assert_eq!(parse(LOGINS_TRUSTED, "host"), json!("host"));
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
     fn git_profiles_are_set_whole_their_files_follow_and_one_in_use_stays() {
         let home = Home::new("git-profiles");
@@ -1699,7 +1699,7 @@ mod tests {
         assert!(brood.join("home/config").is_file());
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
     fn a_change_of_another_key_leaves_the_git_profiles_of_a_faulty_file_alone() {
         let home = Home::new("git-faulty");
@@ -1742,7 +1742,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
     fn a_key_of_git_names_no_login_and_no_wrong_git_profile() {
         let home = Home::new("git-refused");

@@ -442,7 +442,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
 // which refuses it by the label and says what to do (SEC-logins-given-from-host §5).
 const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
-// (SEC-git-config-given-read-only §11, §14).
+// (SEC-git-config-in-a-volume §12, §18).
 const asGit = (label) => (isGitChoice(label) ? label : undefined);
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
@@ -666,7 +666,7 @@ installs.claude.addEventListener("change", () => {
 
 // The choice of git of the start, for a local folder and a Git URL alike. It stands at
 // `git.default` and names nothing until the user chooses another, so that the settings decide
-// (SEC-git-config-given-read-only §14).
+// (SEC-git-config-in-a-volume §18).
 let gitChosen = false;
 const gitChoice = $("start-git");
 const gitPreset = () => hostSettings["git.default"]?.value ?? "host";

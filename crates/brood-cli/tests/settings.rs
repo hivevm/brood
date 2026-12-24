@@ -210,7 +210,7 @@ fn a_source_is_trusted_and_taken_off_the_list() {
     assert_eq!(listed(), "{} built-in");
 }
 
-// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+// Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
 #[test]
 fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
     let home = Home::new("git-profiles");

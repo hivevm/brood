@@ -566,7 +566,7 @@ pub struct WorkspaceView {
     /// The logins its container was created with, so that a client can create it anew with them.
     pub logins: Option<String>,
     /// The choice of git its container was created with, so that a client can start it with it
-    /// (SEC-git-config-given-read-only §11, §14).
+    /// (SEC-git-config-in-a-volume §12, §18).
     pub git: Option<String>,
     /// Its folder of Claude Code's data, which its removal may keep
     /// (OPS-claude-data-kept-per-workspace §10).
@@ -1447,7 +1447,7 @@ struct StartOptions {
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
     /// The git configuration a new Workspace gets: `host`, `none`, or a git profile's name;
-    /// `git.default` where left out (SEC-git-config-given-read-only §2).
+    /// `git.default` where left out (SEC-git-config-in-a-volume §2).
     git: Option<String>,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     #[serde(default)]

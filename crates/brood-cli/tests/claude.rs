@@ -554,7 +554,7 @@ fn up_refuses_a_login_inside_the_other_before_the_engine() {
     assert!(!stderr.contains("container engine"), "{stderr}");
 }
 
-// Verifies: SEC-git-config-given-read-only
+// Verifies: SEC-git-config-in-a-volume
 #[test]
 fn up_refuses_a_choice_of_git_or_a_definition_that_sets_its_system_level_before_the_engine() {
     let scratch = Scratch::new("git-refused");
@@ -590,7 +590,7 @@ fn up_refuses_a_choice_of_git_or_a_definition_that_sets_its_system_level_before_
     assert!(said.contains("container engine"), "{said}");
 }
 
-// Verifies: SEC-git-config-given-read-only G-40
+// Verifies: SEC-git-config-in-a-volume G-40
 #[test]
 #[ignore = "needs a container engine"]
 fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_alone() {
@@ -671,7 +671,7 @@ fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_a
     );
 }
 
-// Verifies: SEC-git-config-given-read-only G-40
+// Verifies: SEC-git-config-in-a-volume G-40
 #[test]
 #[ignore = "needs a container engine"]
 fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_a_running_workspace() {

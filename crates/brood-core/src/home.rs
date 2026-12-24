@@ -128,7 +128,7 @@ pub struct Held {
     /// `brood.claudeData` (OPS-claude-data-kept-per-workspace §12).
     brood_mounts: Vec<PathBuf>,
     /// The folder `brood/git`, whose git profiles' folders pass where bound at
-    /// `/brood/git/profile` (SEC-git-config-given-read-only §8).
+    /// `/brood/git/profile` (SEC-git-config-in-a-volume §9).
     git: Option<PathBuf>,
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
@@ -152,7 +152,7 @@ impl Held {
                 .map(|f| resolved(&f))
                 .collect(),
             // The copy of the host's git configuration, bound read-only
-            // (SEC-git-config-given-read-only §8).
+            // (SEC-git-config-in-a-volume §9).
             // Claude Code's whole folder passes only as the base of a container of the layout
             // (OPS-claude-data-kept-per-workspace §12).
             brood_mounts: [hosts, crate::git_config::host_copy(env)]
@@ -374,7 +374,7 @@ mod tests {
         move |name: &str| (name == "HOME").then(|| home.clone())
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     #[test]
     fn a_git_profiles_folder_passes_as_broods_own_only_where_bound_at_its_target() {
         let (home, project, _root) = scratch("git-profile");

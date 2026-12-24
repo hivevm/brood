@@ -33,9 +33,9 @@ pub async fn rebuild<B: Backend>(
     let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
     settled.request.logins = settled.request.logins.take().or(had);
     // The git configuration carries over the same way; one without the label gets a new
-    // Workspace's (SEC-git-config-given-read-only §2, §11).
+    // Workspace's (SEC-git-config-in-a-volume §2, §12).
     let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
-    // A git profile the settings no longer hold is made anew only by a choice (§11).
+    // A git profile the settings no longer hold is made anew only by a choice (§12).
     if let Some(crate::git_config::Git::Profile(gone)) = &had_git
         && settled.request.git.is_none()
         && !settled.filled.git_profiles.contains_key(gone)
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(label(&backend), "host");
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     #[tokio::test]
     async fn the_git_configuration_carries_over_and_an_option_wins() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(label(&backend), "none");
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
         use crate::git_config::{GIT_LABEL, Git};

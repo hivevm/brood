@@ -24,7 +24,7 @@ missed in review more than once:
 - #114, round 1: `allowExposure` was kept for a start again.
 
 [API-workspace-rebuilt-from-its-definition §5](../../adr/API-workspace-rebuilt-from-its-definition.md)
-names only the logins and the display as carried over, while SEC-git-config-given-read-only §11
+names only the logins and the display as carried over, while SEC-git-config-in-a-volume §12
 and OPS-claude-data-kept-per-workspace carry more.
 
 One value of `brood-core` holds the choices a container keeps, read from its labels by one

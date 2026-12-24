@@ -618,7 +618,7 @@ async fn change_settings(
     };
     if let Some(change) = change {
         let changes = [change];
-        // A git profile a container names stays (SEC-git-config-given-read-only §12): where the
+        // A git profile a container names stays (SEC-git-config-in-a-volume §15): where the
         // change removes one, the engine is asked, and the change is made again.
         match settings::change_naming(&env, &changes, settings::Named::NotAsked) {
             Err(settings::SettingsError::AsksEngine(_)) => {

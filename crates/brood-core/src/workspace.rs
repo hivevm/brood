@@ -183,23 +183,23 @@ pub struct Plan {
     /// (SEC-home-mounted-by-named-folders §5).
     pub held: crate::home::Held,
     /// The copy of the host's git configuration, which a start of a container with it writes anew
-    /// (SEC-git-config-given-read-only §5).
+    /// (SEC-git-config-in-a-volume §6).
     pub git_copy: crate::git_config::HostCopy,
-    /// The mounts and the variables of git a new container gets (SEC-git-config-given-read-only
+    /// The mounts and the variables of git a new container gets (SEC-git-config-in-a-volume
     /// §8, §10).
     pub git_given: crate::git_config::Given,
 }
 
 impl Plan {
     /// The git configuration a new container of the plan gets: the call's, else `git.default`
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     pub fn git(&self) -> crate::git_config::Git {
         git_of(&self.request, &self.filled)
     }
 }
 
 /// The choice of git of a start: the call's, else the settings' `git.default`
-/// (SEC-git-config-given-read-only §2).
+/// (SEC-git-config-in-a-volume §2).
 fn git_of(request: &Request, filled: &Filled) -> crate::git_config::Git {
     request
         .git
@@ -550,7 +550,7 @@ struct Checking<'a> {
     read: Vec<String>,
     chosen: (&'a Logins, &'a Trust),
     /// The git configuration the Workspace gets, and the git profiles of the settings
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     git: (
         crate::git_config::Git,
         &'a BTreeMap<String, crate::git_config::Profile>,
@@ -599,7 +599,7 @@ impl Checking<'_> {
             });
         }
         // git's configuration and `gh` as its helper, beside the logins
-        // (SEC-git-config-given-read-only §8, §9, §10).
+        // (SEC-git-config-in-a-volume §9, §10, §11).
         let gh = choice.gives(Login::Gh);
         let git = crate::git_config::apply(definition, self.env, (&self.git.0, self.git.1), gh)?;
         let Some(allowed) = self.allowed else {
@@ -861,7 +861,7 @@ pub struct Request {
     pub host_command: Option<String>,
     /// The logins the call names (SEC-logins-given-from-host §2).
     pub logins: Option<Logins>,
-    /// The git configuration the call names (SEC-git-config-given-read-only §2).
+    /// The git configuration the call names (SEC-git-config-in-a-volume §2).
     pub git: Option<crate::git_config::Git>,
     /// Let a Git URL's Definition reach the host's ports it names
     /// (SEC-host-ports-refuse-the-engine §4). Only `brood up` and `brood rebuild` ask it; the API
@@ -1535,7 +1535,7 @@ pub(crate) async fn bring_up<B: Backend>(
     // container lacks.
     let mut logins = Some(plan.choice.clone());
     // The git configuration the container has, whose copy a start writes anew
-    // (SEC-git-config-given-read-only §5, §11).
+    // (SEC-git-config-in-a-volume §6, §12).
     let mut git = Some(plan.git());
     // What the binds of Claude Code's data of a stopped container need, made only once nothing
     // refuses its start: the host's folder, its own folder, and the entries bound at the top.
@@ -2453,7 +2453,7 @@ pub struct Workspace {
     /// The logins its container was created with, as its label says.
     pub logins: Option<String>,
     /// The choice of git its container was created with, as its label says
-    /// (SEC-git-config-given-read-only §11).
+    /// (SEC-git-config-in-a-volume §12).
     pub git: Option<String>,
     /// Its folder of Claude Code's data, as its label `brood.claudeData` says
     /// (OPS-claude-data-kept-per-workspace §2).
@@ -2784,7 +2784,7 @@ pub(crate) mod tests {
                 "CLAUDE_CONFIG_DIR=/brood/claude",
                 "GH_CONFIG_DIR=/brood/gh",
                 // git reads the host's configuration at the system level, and `gh` is its helper
-                // for GitHub (SEC-git-config-given-read-only §8, §10).
+                // for GitHub (SEC-git-config-in-a-volume §9, §11).
                 "GIT_CONFIG_SYSTEM=/brood/git/host/system",
                 "GIT_CONFIG_COUNT=4",
                 "GIT_CONFIG_KEY_0=credential.https://github.com.helper",
@@ -3516,7 +3516,7 @@ pub(crate) mod tests {
             from_home.contains(&home.join(".config/gh/hosts.yml")),
             "{from_home:?}"
         );
-        // And the copy of the host's git configuration (SEC-git-config-given-read-only §8).
+        // And the copy of the host's git configuration (SEC-git-config-in-a-volume §9).
         let git = home.join(".config/brood/git/host");
         assert!(from_home.contains(&git), "{from_home:?}");
         // And each top-level entry of Claude Code's folder, read-only over it
@@ -4627,7 +4627,7 @@ pub(crate) mod tests {
         (home, env)
     }
 
-    // Verifies: SEC-git-config-given-read-only G-40
+    // Verifies: SEC-git-config-in-a-volume G-40
     #[tokio::test]
     async fn each_source_gets_the_git_profile_chosen_by_the_call_else_by_git_default() {
         use crate::git_config::{GIT_LABEL, Git, PROFILE_TARGET};
@@ -4765,7 +4765,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-git-config-given-read-only G-40
+    // Verifies: SEC-git-config-in-a-volume G-40
     #[tokio::test]
     async fn each_source_gets_the_hosts_git_configuration_and_a_container_keeps_its_own() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -4808,7 +4808,7 @@ pub(crate) mod tests {
             "{phases:?}"
         );
         // A label that is no choice is refused by its text, with `brood rm`; one whose git
-        // profile is gone, with the rebuild that makes it anew (§11).
+        // profile is gone, with the rebuild that makes it anew (§12).
         for (label, says) in [
             ("Work!", "brood rm alpha"),
             ("work", "brood rebuild alpha --git"),
@@ -4844,7 +4844,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     #[tokio::test]
     async fn a_definition_that_sets_gits_system_level_is_refused_before_the_engine_unless_none() {
         let (home, env) = env_with_home("git-conflict");

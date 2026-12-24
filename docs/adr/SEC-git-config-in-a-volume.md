@@ -1,6 +1,6 @@
 # SEC-git-config-in-a-volume: Each new Workspace gets a git configuration, chosen at its start among the host's and git profiles, written by Brood into a volume of its own and mounted read-only, with `gh` as git's credential helper for GitHub
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-23
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood/git` in the host user's configuration, the volume `brood-git-<name>` of a Workspace, the keys `git.*` of `brood/settings.json`, every command that creates, starts, rebuilds, or removes a Workspace

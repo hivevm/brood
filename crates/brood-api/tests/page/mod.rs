@@ -950,7 +950,7 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
         .await;
     page.run("document.getElementById('start-workspace').click()")
         .await;
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     page.until("sent.some((m) => m.source && m.logins === 'host:claude' && m.git === 'none')")
         .await;
     assert_eq!(
@@ -1199,7 +1199,7 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         assert!(since.elapsed() < WAIT, "nothing was started");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     // The start names the choice of git the lost container had.
     let env = fake.created.lock().unwrap().last().unwrap().clone();
     assert!(
@@ -2321,7 +2321,7 @@ async fn kept_when(home: &std::path::Path, holds: impl Fn(&Value) -> bool) -> Va
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_the_default() {
-    //! Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    //! Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     let (home, _, claude) = conversations("page-git-section");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -2441,7 +2441,7 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_form_offers_each_choice_of_git_and_names_one_only_where_the_user_chose() {
-    //! Verifies: SEC-git-config-given-read-only G-40
+    //! Verifies: SEC-git-config-in-a-volume G-40
     let (home, _, claude) = conversations("page-start-git");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(

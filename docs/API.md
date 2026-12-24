@@ -88,7 +88,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `container` | The id of its container. |
 | `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
-| `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)); null where it records none. |
+| `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)); null where it records none. |
 | `claudeData` | Its folder of Claude Code's data, as its label says; null for a container of an older Brood ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
 | `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). |
 
@@ -462,7 +462,7 @@ each changed git profile's file is written in the same change. An unknown key or
 allowed gets `400`, and nothing changes, as does a `git.default` that names no git profile. A
 change that removes a git profile that `git.default` or a container's label names gets `409`
 naming both, and one that cannot ask the engine which containers name it gets `502`
-([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where the file holds
+([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). Where the file holds
 another
 wrong value besides, the change is made, and the answer is `500` with the fault that is left. No
 change waits for a new start of `brood serve`: it takes up one of `telemetry.*` within 10
@@ -630,7 +630,7 @@ Where it is left out or `null`, a local folder gets what the settings `logins.cl
 `"shareLogins": true` is the same as `"logins": "host"`.
 `git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
 of a git profile of `git.profiles`
-([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Where it is left out, the
+([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). Where it is left out, the
 setting `git.default` chooses. A name of no git profile is refused by its name. A rebuild without
 it keeps the old container's, and one whose git profile is gone is refused.
 `display` is optional and false where left out: with it, a new container shows its windows on the

@@ -297,7 +297,7 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
 });
 
 // The choices of git: the host's configuration, none, and each git profile
-// (SEC-git-config-given-read-only §2, §14).
+// (SEC-git-config-in-a-volume §2, §18).
 export function gitChoices() {
   const profiles = hostSettings["git.profiles"]?.value ?? {};
   return [["host", "This host's"], ["none", "None"],
@@ -317,7 +317,7 @@ export function fillGitChoices(select) {
 }
 
 // The section of git: the choice of `git.default`, and a form for each git profile, which the API
-// takes as a whole in `git.profiles` (SEC-git-config-given-read-only §3, §14).
+// takes as a whole in `git.profiles` (SEC-git-config-in-a-volume §3, §18).
 const gitDefault = document.getElementById("git-default");
 const profileForm = document.getElementById("git-profile");
 const profileField = (name) => document.getElementById(`git-profile-${name}`);
@@ -343,7 +343,7 @@ function showGit() {
     remove.type = "button";
     remove.textContent = "Remove";
     remove.ariaLabel = `Remove git profile ${id}`;
-    // A git profile in use stays: the API says what names it (§12).
+    // A git profile in use stays: the API says what names it (§15).
     remove.addEventListener("click", () => changeProfiles((now) => {
       const { [id]: _, ...left } = now;
       return left;

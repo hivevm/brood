@@ -384,7 +384,7 @@ and where the host has no copy to place.
 ### git in a Workspace
 
 Each new Workspace gets your git configuration, read-only
-([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)):
+([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)):
 
 ```console
 $ brood up ~/src/hello

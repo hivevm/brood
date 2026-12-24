@@ -1,6 +1,6 @@
 //! The git configuration a Workspace gets: the host's, as a copy Brood writes and binds read-only at
 //! git's system level, or none; and `gh` as git's credential helper for GitHub where the Workspace
-//! gets `gh`'s login (SEC-git-config-given-read-only).
+//! gets `gh`'s login (SEC-git-config-in-a-volume).
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -205,7 +205,7 @@ fn check_signing_key(key: &str) -> Result<(), String> {
 }
 
 /// The text of a git profile's `config`: the host's `system` first, then the identity, and the
-/// signing key with its format; never `commit.gpgSign` or `tag.gpgSign` (§6).
+/// signing key with its format; never `commit.gpgSign` or `tag.gpgSign` (§7).
 fn profile_text(profile: &Profile) -> String {
     let quoted = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
     let mut text = format!(
@@ -657,7 +657,7 @@ fn helper_variables() -> Vec<(String, String)> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-git-config-given-read-only
+    //! Verifies: SEC-git-config-in-a-volume
     use super::*;
 
     struct Home(PathBuf);

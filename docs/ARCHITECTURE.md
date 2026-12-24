@@ -127,7 +127,7 @@ The seven crates and the edges allowed between them are
   host's git configuration into `brood/git/host` and binds it read-only at git's system level,
   writes each git profile of the settings into `brood/git/<name>` and binds the one a start chose
   beside it, with `gh` as git's helper for GitHub where `gh`'s login is given
-  ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)),
+  ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)),
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-brought-from-host-copies](adr/OPS-programs-brought-from-host-copies.md)),
@@ -439,7 +439,7 @@ The files and processes services ride the same tunnel (G-7):
    ends it where the Definition sets git's variables or mounts at, in, or around `/brood/git`, and
    gives the binds of the host's copy or the git profile's file, and `gh` as git's helper where
    the login of `gh` is given
-   ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). For a new
+   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). For a new
    container of a Git URL, the module `host_access` then names each path of the host left in its
    mounts, and each variable of the host it reads, that the start does not allow by name. One
    such ends it
@@ -510,7 +510,7 @@ The files and processes services ride the same tunnel (G-7):
    `0700`, so that the engine does not create it as root, and a missing `hosts.yml` of `gh`, empty,
    with the mode `0600`. The module `git_config` writes the copy of the host's git configuration,
    or the chosen git profile's file, anew, for a new container and at each start of a stopped one
-   ([SEC-git-config-given-read-only](adr/SEC-git-config-given-read-only.md)). Then it runs
+   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). Then it runs
    `initializeCommand` on the host, for a Git URL only on request
    ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
    creates a container with

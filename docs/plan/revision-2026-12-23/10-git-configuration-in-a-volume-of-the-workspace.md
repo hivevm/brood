@@ -54,9 +54,9 @@ SELinux's separation.
       new container has the volume (SEC-git-config-in-a-volume §17).
 - [ ] Given the web UI's settings, when the section of git shows, then it says that a change
       reaches a Workspace at its next start (SEC-git-config-in-a-volume §18).
-- [ ] Each test that cites SEC-git-config-given-read-only for a rule this ADR keeps carries
-      `Verifies: SEC-git-config-in-a-volume`; the tests of the bind's modes and of the live update
-      of a running Workspace are rewritten for the volume, each with its reason in the hand-off.
+- [ ] Each test that cites SEC-git-config-in-a-volume for a rule it keeps, moved there by the
+      acceptance; the tests of the bind's modes and of the live update of a running Workspace are
+      rewritten for the volume, each with its reason in the hand-off.
 - [ ] `docs/HANDBOOK.md`, `docs/ARCHITECTURE.md`, and `docs/API.md` name the volume in place of
       the folder `brood/git`.
 
