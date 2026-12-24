@@ -164,10 +164,11 @@ clone lies in the volume `dc-projects`, at `dc-projects/<repo>`, and the Workspa
 clone alone. `--into ~/src` clones into `~/src/<repo>` on the host instead. Where something else
 lies there already, Brood refuses to clone and leaves it as it is. A folder that does not answer
 within 10 seconds, such as one on a network mount that hangs, fails the start, which names it; so
-does a local folder that `brood up` starts. A clone made before is reused as
-it is, without a fetch. Private repositories, branches, and removing a clone are not
-supported yet. A Git URL is code nobody on your host may have read, so Brood gives it less: see
-[chapter 5](#5-git-urls-and-the-hosts-logins).
+does a local folder that `brood up` starts. Brood keeps at most 16 such reads that have not
+answered yet; while 16 are pending, a further start of a folder fails at once and says so. A clone
+made before is reused as it is, without a fetch. Private repositories, branches, and removing a
+clone are not supported yet. A Git URL is code nobody on your host may have read, so Brood gives
+it less: see [chapter 5](#5-git-urls-and-the-hosts-logins).
 
 ### Find and choose Workspaces
 

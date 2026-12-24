@@ -609,7 +609,10 @@ symbolic links resolved and without a trailing slash, or `null` for a Git URL, f
 folder, and for one that is not there or is no folder. A request without `source` gets `400`,
 and settings that cannot be read get `500`. A folder that does not
 answer within 10 seconds, such as one on a network mount that hangs, gets `504`, with an `error`
-that names the folder and the bound, as a start of it fails.
+that names the folder and the bound, as a start of it fails. Brood keeps at most 16 reads it gave
+up that have not answered yet. With 16 pending, the preview gets `504` at once, with an `error`
+that names the folder and says that 16 reads of folders that do not answer are pending, until one
+of them answers.
 
 ### `GET /api/v1/start`
 

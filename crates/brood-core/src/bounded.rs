@@ -48,18 +48,59 @@ pub fn late(folder: &Path, patience: Duration) -> String {
 /// What `read` of `folder` returns, run by `within`, or, as the error, what the read was given up
 /// as where it takes longer than `patience`: the words of `late`. A folder a test holds by `hold`
 /// is read under the bound the test gave instead, and its read waits until the test lets it go.
+/// Where `MOST_GIVEN_UP` reads of folders were given up and have not answered yet, the read is
+/// refused at once, without a thread, by the words of `full`.
 pub async fn within_folder<T: Send + 'static>(
     folder: &Path,
     patience: Duration,
     read: impl FnOnce(&Path) -> Result<T, Error> + Send + 'static,
 ) -> Result<Result<T, Error>, String> {
-    within_left(folder, patience, patience, read).await
+    within_left(&PENDING, folder, patience, patience, read).await
+}
+
+/// How many given-up reads Brood keeps at once. Each keeps its thread until its folder answers, and
+/// the start preview reads on each key typed, so a folder that hangs would otherwise leave a thread
+/// per key.
+pub const MOST_GIVEN_UP: usize = 16;
+
+/// The reads of folders that were given up and have not answered yet: the process has one such
+/// count for all its reads, `PENDING`, and a test makes one of its own.
+#[derive(Default)]
+struct Pending {
+    reads: Mutex<usize>,
+}
+
+static PENDING: Pending = Pending {
+    reads: Mutex::new(0),
+};
+
+impl Pending {
+    fn reads(&self) -> MutexGuard<'_, usize> {
+        self.reads.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// What a read of `folder` beyond the cap of `MOST_GIVEN_UP` is refused as.
+pub fn full(folder: &Path) -> String {
+    format!(
+        "{} is not read: {MOST_GIVEN_UP} reads of folders that do not answer are pending",
+        folder.display()
+    )
+}
+
+/// Where a read stands, which the read and whoever waits for it both change: a read given up
+/// takes a place in its count, and frees it once it answers late.
+enum Fate {
+    Running,
+    GivenUp,
+    Answered,
 }
 
 /// `within_folder`, but waiting only `left` of the bound `patience` that the words of `late`
 /// name: a read that shares a budget with the reads before it. With nothing left, the read is
-/// given up before it runs.
+/// given up before it runs. A read given up counts in `pending` until it answers.
 async fn within_left<T: Send + 'static>(
+    pending: &'static Pending,
     folder: &Path,
     patience: Duration,
     left: Duration,
@@ -78,16 +119,33 @@ async fn within_left<T: Send + 'static>(
     if left.is_zero() {
         return Err(late(folder, patience));
     }
+    if *pending.reads() >= MOST_GIVEN_UP {
+        return Err(full(folder));
+    }
+    let fate = Arc::new(Mutex::new(Fate::Running));
+    let fate_of_read = fate.clone();
     let owned = folder.to_path_buf();
     let read = move || {
         if let Some(held) = held {
             held.gate.wait(passed);
         }
-        read(&owned)
+        let answer = read(&owned);
+        let mut fate = fate_of_read.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*fate, Fate::GivenUp) {
+            *pending.reads() -= 1;
+        }
+        *fate = Fate::Answered;
+        answer
     };
-    within(left, read)
-        .await
-        .ok_or_else(|| late(folder, patience))
+    let answer = within(left, read).await;
+    if answer.is_none() {
+        let mut fate = fate.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(*fate, Fate::Running) {
+            *fate = Fate::GivenUp;
+            *pending.reads() += 1;
+        }
+    }
+    answer.ok_or_else(|| late(folder, patience))
 }
 
 /// What `read` of `folder` returns, run by `within_folder`, or a refusal that names the folder and
@@ -137,7 +195,10 @@ impl Budget {
     ) -> Result<T, CoreError> {
         let left = *self.left.lock().unwrap_or_else(PoisonError::into_inner);
         let began = Instant::now();
-        let answer = within_left(folder, self.bound, left, move |folder| Ok(read(folder))).await;
+        let answer = within_left(&PENDING, folder, self.bound, left, move |folder| {
+            Ok(read(folder))
+        })
+        .await;
         let mut left = self.left.lock().unwrap_or_else(PoisonError::into_inner);
         *left = left.saturating_sub(began.elapsed());
         match answer {
@@ -352,6 +413,79 @@ mod tests {
             .await;
         assert_eq!(refused.unwrap_err().to_string(), late(folder, bound));
         assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    /// Gives up `reads` held reads of `folder` under a count of their own, side by side.
+    async fn given_up(pending: &'static Pending, folder: &Path, reads: usize) {
+        let given_up =
+            (0..reads).map(|_| within_left(pending, folder, PATIENCE, PATIENCE, |_| Ok(())));
+        for read in futures_util::future::join_all(given_up).await {
+            assert_eq!(read.unwrap_err(), late(folder, HELD_FOR));
+        }
+    }
+
+    const HELD_FOR: Duration = Duration::from_millis(50);
+
+    // Verifies: API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_read_beyond_the_given_up_reads_that_are_pending_fails_at_once_and_is_not_called() {
+        let pending: &'static Pending = Box::leak(Box::default());
+        let folder = Path::new("/mnt/held-sixteen-times/src");
+        let held = hold(folder, HELD_FOR);
+        given_up(pending, folder, MOST_GIVEN_UP).await;
+        while held.reads() < MOST_GIVEN_UP {
+            tokio::task::yield_now().await;
+        }
+        let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let calls = called.clone();
+        let began = Instant::now();
+        let refused = within_left(pending, folder, PATIENCE, PATIENCE, move |_| {
+            calls.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        })
+        .await;
+        let took = began.elapsed();
+        assert_eq!(refused.unwrap_err(), full(folder));
+        assert_eq!(
+            full(folder),
+            "/mnt/held-sixteen-times/src is not read: 16 reads of folders that do not answer are \
+             pending"
+        );
+        assert!(took < HELD_FOR, "{took:?}");
+        // Neither the hold nor the read itself saw it.
+        tokio::time::sleep(HELD_FOR).await;
+        assert_eq!(held.reads(), MOST_GIVEN_UP);
+        assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+        // A folder no test holds is refused as well, since the count is of all its reads.
+        let other = Path::new("/mnt/not-held/src");
+        let refused = within_left(pending, other, PATIENCE, PATIENCE, |_| Ok(())).await;
+        assert_eq!(refused.unwrap_err(), full(other));
+        drop(held);
+    }
+
+    // Verifies: API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_given_up_read_that_answers_late_frees_its_place() {
+        let pending: &'static Pending = Box::leak(Box::default());
+        let many = Path::new("/mnt/held-fifteen-times/src");
+        let one = Path::new("/mnt/held-once/src");
+        let held_many = hold(many, HELD_FOR);
+        let held_one = hold(one, HELD_FOR);
+        given_up(pending, many, MOST_GIVEN_UP - 1).await;
+        given_up(pending, one, 1).await;
+        let other = Path::new("/mnt/not-held-either/src");
+        let refused = within_left(pending, other, PATIENCE, PATIENCE, |f| Ok(f.join("app"))).await;
+        assert_eq!(refused.unwrap_err(), full(other));
+        // The one held read answers once its folder is let go; the next read runs again.
+        drop(held_one);
+        let began = Instant::now();
+        while *pending.reads() == MOST_GIVEN_UP {
+            assert!(began.elapsed() < Duration::from_secs(5), "never freed");
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let answered = within_left(pending, other, PATIENCE, PATIENCE, |f| Ok(f.join("app"))).await;
+        assert_eq!(answered.unwrap().unwrap(), other.join("app"));
+        drop(held_many);
     }
 
     // Verifies: API-host-folders-listed-by-name
