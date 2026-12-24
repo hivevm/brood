@@ -1668,6 +1668,7 @@ mod tests {
         );
     }
 
+    // Verifies: G-34
     #[tokio::test]
     async fn root_under_a_rootful_engine_gets_no_login_of_claude_and_the_phase_says_how_to() {
         let users = [
@@ -1916,6 +1917,7 @@ mod tests {
         );
     }
 
+    // Verifies: G-38
     #[tokio::test]
     async fn a_rebuild_keeps_the_folder_and_binds_it_as_the_new_logins_ask() {
         let host = Host::new("rebuild");

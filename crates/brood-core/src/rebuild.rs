@@ -500,7 +500,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host G-38
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -523,7 +523,7 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace
+    // Verifies: OPS-claude-data-kept-per-workspace G-34 G-38
     #[tokio::test]
     async fn a_login_withheld_from_root_comes_back_by_a_rebuild_with_logins_host() {
         let (alpha, env) = source("root", r#"{ "image": "debian" }"#);
@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(label(&backend), "host");
     }
 
-    // Verifies: SEC-git-config-in-a-volume
+    // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn the_git_configuration_carries_over_and_an_option_wins() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -640,7 +640,7 @@ mod tests {
         assert_eq!(label(&backend), "none");
     }
 
-    // Verifies: SEC-git-config-in-a-volume
+    // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -794,7 +794,7 @@ mod tests {
         assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {
         let (alpha, env) = source("display", IMAGE);
@@ -819,7 +819,7 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
     #[tokio::test]
     async fn the_display_an_image_names_is_no_display_of_the_old_container() {
         let (alpha, env) = source("display-of-image", IMAGE);

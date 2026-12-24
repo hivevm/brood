@@ -209,7 +209,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_exposed_on_an_address_is_served_there_alone_and_one_the_host_lacks_is_named() {
-    //! Verifies: API-daemon-exposes-app-ports
+    //! Verifies: API-daemon-exposes-app-ports G-42
     let connection = connection().await;
     let inside = upper_server().await;
     let host = free_port();

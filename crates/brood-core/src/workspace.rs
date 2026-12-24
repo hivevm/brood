@@ -3866,7 +3866,7 @@ pub(crate) mod tests {
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
-    // Verifies: API-daemon-exposes-app-ports
+    // Verifies: API-daemon-exposes-app-ports G-42
     #[test]
     fn a_local_folders_exposure_is_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -3893,7 +3893,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: API-daemon-exposes-app-ports
+    // Verifies: API-daemon-exposes-app-ports G-42
     #[tokio::test]
     async fn a_git_urls_container_that_exposes_starts_only_by_its_permission() {
         let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
@@ -5811,7 +5811,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: API-daemon-exposes-app-ports
+    // Verifies: API-daemon-exposes-app-ports G-42
     #[tokio::test]
     async fn a_new_git_urls_workspace_exposes_only_with_allow_exposure_and_says_so() {
         let (home, env) = env_with_home("exposure-url");

@@ -171,7 +171,8 @@ Only a normalization renumbers them
     logins it gets. It shall start the Workspace also where that fails. Without a choice, a local
     folder gets the default of the settings, and for `gh` that default may follow whether the
     folder has a GitHub remote. A Git URL gets none, unless the user listed its source as trusted
-    and Brood made and recorded the clone.
+    and Brood made and recorded the clone. Under a rootful engine, a Workspace whose remote user is
+    root gets no login of Claude Code, and the system shall say why and how to get it.
 35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
     running for the conversation, pass each prompt to it, show its answers and the tools it uses,
     and pass on each permission it asks for. It shall run on when the page closes.
@@ -180,9 +181,11 @@ Only a normalization renumbers them
     other. In the conversation the chat shows, the user can jump to each of their own prompts.
 37. **G-37** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
     start by either. An option given at the start shall win over it. A change of the telemetry
-    settings shall hold for a running `brood serve` within seconds.
+    settings shall hold for a running `brood serve` within 10 seconds.
 38. **G-38** — When a user runs `brood rebuild <name>` or rebuilds a Workspace in the UI, the system
     shall replace its container with a new one of its Definition as it is now, and keep its source.
+    It shall keep the choices the Workspace was started with, its logins, display, git
+    configuration, and Claude Code's data, unless the user names another at the rebuild.
     Where the Definition is refused or the build fails, the old container shall stay as it was.
     Where Sessions run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless
     the user passes `--force`.
@@ -197,6 +200,8 @@ Only a normalization renumbers them
     with the host and the other Workspaces, keep its conversations and data in a folder of its own
     on the host, and read the user's settings of Claude Code without changing them. A rebuild shall
     keep that folder. When a user removes a Workspace, the system shall ask whether to keep it.
+42. **G-42** — When a Workspace's Definition names an `appPort` with a host address, the system
+    shall serve that port on that address, a Git URL's only where the user allows it.
 
 ## Quality Goals
 

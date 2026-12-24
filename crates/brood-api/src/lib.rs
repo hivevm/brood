@@ -2851,7 +2851,7 @@ mod tests {
 
     #[test]
     fn an_exposed_app_port_is_served_on_its_address_at_its_host_port_and_linked_there() {
-        //! Verifies: API-daemon-exposes-app-ports
+        //! Verifies: API-daemon-exposes-app-ports G-42
         use brood_core::AppPort;
         let pair = |host, container| AppPort {
             host,

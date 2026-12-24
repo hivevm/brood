@@ -1907,7 +1907,7 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
-// Verifies: API-daemon-exposes-app-ports
+// Verifies: API-daemon-exposes-app-ports G-42
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_allowed() {
     let url = "https://example.com/team/exposes.git";
@@ -4115,7 +4115,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_loopback_without() {
-    //! Verifies: API-daemon-exposes-app-ports
+    //! Verifies: API-daemon-exposes-app-ports G-42
     for exposed in [true, false] {
         let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
         let (inside, host) = (free_port(), free_port());
