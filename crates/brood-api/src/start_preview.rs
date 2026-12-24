@@ -99,7 +99,7 @@ async fn of_folder(source: &str) -> Result<serde_json::Value, Refused> {
 
 /// What `read` of `folder` gives, bounded as a start bounds it: `504` where the folder does not
 /// answer in time, such as one on a network mount that hangs (API-host-folders-listed-by-name §5),
-/// or where Brood keeps as many given-up reads as it may, and so does not read it.
+/// or where so many bounded reads have not answered yet that Brood does not read it.
 async fn read<T: Send + 'static>(
     folder: &Path,
     read: impl FnOnce(&Path) -> std::io::Result<T> + Send + 'static,

@@ -539,9 +539,9 @@ whole file system, with whatever else lies on it.
 
 Where `brood serve` runs in a container of the engine, it does not have the folder. It then reads
 its own `/`, if that is an overlay that writes into the folder. A folder that cannot be read has
-its `path` alone, such as that of an engine in a virtual machine, or one that does not answer within
-2 seconds. The list is empty for an engine that is not reached through a local socket. An engine
-that fails is answered with `502`.
+its `path` alone, such as that of an engine in a virtual machine, one that does not answer within
+2 seconds, or one not read while 16 reads of folders have not answered yet. The list is empty for
+an engine that is not reached through a local socket. An engine that fails is answered with `502`.
 
 ### `GET /api/v1/host/display`
 
@@ -579,7 +579,7 @@ link that would answer can be missing as well.
 | `403` | The user of `brood serve` may not read the folder. |
 | `404` | Nothing is at the path, or no folder. |
 | `500` | The folder could not be read for another reason. |
-| `504` | The folder did not answer within 10 seconds, such as one on a network mount. |
+| `504` | The folder did not answer within 10 seconds, such as one on a network mount, or was not read, since 16 reads of folders had not answered yet. |
 
 ### `GET /api/v1/start/preview?source=<source>&into=<folder>`
 
@@ -612,10 +612,11 @@ symbolic links resolved and without a trailing slash, or `null` for a Git URL, f
 folder, and for one that is not there or is no folder. A request without `source` gets `400`,
 and settings that cannot be read get `500`. A folder that does not
 answer within 10 seconds, such as one on a network mount that hangs, gets `504`, with an `error`
-that names the folder and the bound, as a start of it fails. Brood keeps at most 16 reads it gave
-up that have not answered yet. With 16 pending, the preview gets `504` at once, with an `error`
-that names the folder and says that 16 reads of folders that do not answer are pending, until one
-of them answers.
+that names the folder and the bound, as a start of it fails. Brood runs at most 16 reads of
+folders at once, of the start, of this preview, of the listing of the host's folders, and of its
+disks: a read counts from the start of its thread until it answers, also after it was given up.
+With 16 such reads, the preview gets `504` at once, with an `error` that names the folder and says
+that 16 reads of folders have not answered yet, until one of them answers.
 
 ### `GET /api/v1/start`
 

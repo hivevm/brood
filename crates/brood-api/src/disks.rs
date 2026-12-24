@@ -66,8 +66,9 @@ pub(crate) async fn list<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Re
     axum::Json(disks).into_response()
 }
 
-/// What `of` reads of `folder`, or none where it fails, takes longer than `patience`, or an
-/// earlier read of the folder still hangs.
+/// What `of` reads of `folder`, or none where it fails, takes longer than `patience`, an earlier
+/// read of the folder still hangs, or so many bounded reads have not answered yet that Brood does
+/// not read it.
 async fn read<T: Send + 'static>(
     reads: &Reads,
     folder: PathBuf,
@@ -86,7 +87,8 @@ async fn read<T: Send + 'static>(
         let _done = done;
         of(&folder)
     })
-    .await?
+    .await
+    .ok()?
     .ok()
 }
 

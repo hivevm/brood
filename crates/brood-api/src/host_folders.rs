@@ -11,7 +11,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use brood_core::Backend;
-use brood_core::bounded::{PATIENCE, late, within};
+use brood_core::bounded::{PATIENCE, PENDING, Pending, Unanswered, full, late, within_of};
 use serde::{Deserialize, Serialize};
 
 use crate::{Shared, error};
@@ -57,14 +57,21 @@ pub(crate) async fn list<B: Backend>(
             format!("'{path}' is no absolute folder; the API takes no relative path"),
         );
     }
+    listed(&PENDING, path).await
+}
+
+/// The answer for `path`, its read counted in `pending`: `504` where the folder does not answer
+/// in time, or where so many bounded reads have not answered yet that Brood does not read it.
+async fn listed(pending: &'static Pending, path: String) -> Response {
     let folder = PathBuf::from(&path);
-    match within(PATIENCE, move || listing(&folder, Path::is_dir)).await {
-        None => error(
+    match within_of(pending, PATIENCE, move || listing(&folder, Path::is_dir)).await {
+        Err(Unanswered::Late) => error(
             StatusCode::GATEWAY_TIMEOUT,
             late(Path::new(&path), PATIENCE),
         ),
-        Some(Ok(listing)) => axum::Json(listing).into_response(),
-        Some(Err(e)) => error(status_of(e.kind()), format!("{path}: {e}")),
+        Err(Unanswered::Full) => error(StatusCode::GATEWAY_TIMEOUT, full(Path::new(&path))),
+        Ok(Ok(listing)) => axum::Json(listing).into_response(),
+        Ok(Err(e)) => error(status_of(e.kind()), format!("{path}: {e}")),
     }
 }
 
@@ -214,6 +221,33 @@ mod tests {
             true
         });
         assert_eq!(found.unwrap().len(), 800);
+    }
+
+    // Verifies: API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once() {
+        let pending: &'static Pending = Box::leak(Box::default());
+        let (hold, held) = channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        for _ in 0..brood_core::bounded::MOST_PENDING {
+            let held = held.clone();
+            let read = brood_core::bounded::within_of(pending, Duration::ZERO, move || {
+                let _ = held.lock().map(|held| held.recv());
+                Ok(())
+            });
+            assert_eq!(read.await.unwrap_err(), Unanswered::Late);
+        }
+        let began = Instant::now();
+        let answer = listed(pending, "/".into()).await;
+        let took = began.elapsed();
+        drop(hold);
+        assert_eq!(answer.status(), StatusCode::GATEWAY_TIMEOUT);
+        let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["error"], full(Path::new("/")));
+        assert!(took < Duration::from_secs(1), "{took:?}");
     }
 
     // Verifies: API-host-folders-listed-by-name
