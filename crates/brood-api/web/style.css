@@ -44,7 +44,8 @@ html, body { height: 100%; margin: 0; }
 
 body {
   display: grid;
-  grid-template-columns: 16.5rem minmax(0, 1fr) auto;
+  /* The sidebar is as wide as Claude's, 288 pixels at the page's rem of 15. */
+  grid-template-columns: 19.2rem minmax(0, 1fr) auto;
   background: var(--bg);
   color: var(--text);
 }
