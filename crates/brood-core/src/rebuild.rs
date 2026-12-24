@@ -354,12 +354,13 @@ mod tests {
                     "pull debian",
                     "pause new0",
                     "volume brood-git-alpha",
+                    // Without Claude Code's login, its volume, made before the trial mounts it,
+                    // and the remote user asked to give it to (OPS-claude-data-kept-per-workspace
+                    // §3, §8).
+                    "volume brood-claude-alpha",
                     "create",
                     "remove new1",
                     "remove new0",
-                    // Without Claude Code's login, its volume, and the remote user asked to give
-                    // it to (OPS-claude-data-kept-per-workspace §8).
-                    "volume brood-claude-alpha",
                     "create",
                     "start new2",
                     "run new2",
@@ -371,6 +372,7 @@ mod tests {
                     "pull debian",
                     "pause new0",
                     "volume brood-git-alpha",
+                    "volume brood-claude-alpha",
                     "create",
                     "unpause new0",
                 ],
@@ -515,7 +517,12 @@ mod tests {
             assert!(error.contains("since brood checked it"), "{error}");
             let expected: &[&str] = match late {
                 false => &[],
-                true => &["volume brood-git-alpha", "create", "remove new1"],
+                true => &[
+                    "volume brood-git-alpha",
+                    "volume brood-claude-alpha",
+                    "create",
+                    "remove new1",
+                ],
             };
             // The old container stays, or else the clone would pass for a local folder.
             let expected = [&["pull debian", "pause new0"], expected, &["unpause new0"]].concat();
@@ -709,6 +716,54 @@ mod tests {
         assert_eq!(label(&backend), "host:gh");
         rebuilt(&backend, asked).await;
         assert_eq!(label(&backend), "host");
+    }
+
+    // Verifies: OPS-claude-data-kept-per-workspace API-workspace-rebuilt-from-its-definition G-38
+    #[tokio::test]
+    async fn a_rebuild_that_newly_withholds_the_login_makes_claudes_volume_before_the_trial() {
+        let (alpha, env) = source("claude-volume", IMAGE);
+        let backend = FakeBackend::default();
+        let host = Request {
+            logins: Some(Logins::HOST),
+            ..Request::default()
+        };
+        let source = alpha.display().to_string();
+        let up = start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1000:1000",
+            &env,
+            host,
+            &|_| {},
+        );
+        up.await.unwrap();
+        let volume = crate::claude_data::volume_of("alpha");
+        let mounts = |spec: &crate::ContainerSpec| {
+            spec.mounts
+                .iter()
+                .any(|m| m.source.as_deref() == Some(volume.as_str()))
+        };
+        assert!(!mounts(backend.created.lock().unwrap().last().unwrap()));
+        let before = backend.created.lock().unwrap().len();
+        backend.calls.lock().unwrap().clear();
+        let none = Request {
+            logins: Some(Logins::NONE),
+            ..Request::default()
+        };
+        again(&backend, &env, none, false).await.unwrap();
+        // The trial mounts the volume as the new container does. So Brood makes it with its label
+        // before the first create, and the engine makes none without it (§3, §8).
+        let calls = calls(&backend);
+        let made = calls.iter().position(|c| *c == format!("volume {volume}"));
+        let created = calls.iter().position(|c| c == "create");
+        assert!(made.is_some() && made < created, "{calls:?}");
+        let trial = backend.created.lock().unwrap()[before].clone();
+        assert!(mounts(&trial), "{:?}", trial.mounts);
+        let labels = backend.made_volumes.lock().unwrap().clone();
+        let labels = labels.iter().find(|(n, _)| *n == volume).unwrap();
+        assert_eq!(labels.1, crate::claude_data::volume_labels(&source));
+        let _ = std::fs::remove_dir_all(alpha.parent().unwrap());
     }
 
     // Verifies: SEC-git-config-in-a-volume G-38

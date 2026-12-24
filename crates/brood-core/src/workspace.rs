@@ -2035,6 +2035,12 @@ async fn create<B: Backend>(
             backend.create_volume(&volume, &labels).await?;
             crate::git_config::pull_writer(backend, &plan.name).await?;
         }
+        // So is the volume of Claude Code's data, which the engine would make without the label
+        // that the next start asks of it (OPS-claude-data-kept-per-workspace §3, §8).
+        if let Some((volume, _)) = &plan.logins.claude_volume {
+            let labels = crate::claude_data::volume_labels(&plan.source);
+            backend.create_volume(volume, &labels).await?;
+        }
         // What only the engine's create refuses, such as a mount of a missing folder, shows on a
         // container that is no Workspace's and never starts. So the old one goes only once nothing
         // of the Definition can fail, and no two carry one Workspace's labels
@@ -2090,10 +2096,6 @@ async fn create<B: Backend>(
     // (SEC-logins-host-or-none §3).
     let made = made_by_engine(backend, &container_spec, &plan.logins.owned).await?;
     crate::claude_data::still_there(&plan.logins.read_only)?;
-    if let Some((volume, _)) = &plan.logins.claude_volume {
-        let labels = crate::claude_data::volume_labels(&plan.source);
-        backend.create_volume(volume, &labels).await?;
-    }
     let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
