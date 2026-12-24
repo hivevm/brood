@@ -2178,8 +2178,10 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     // Few options stand side by side.
     page.run("document.querySelector('[data-settings-section=telemetry]').click()")
         .await;
-    page.run("document.querySelector('#settings-telemetry .segments [value=grpc]').click()")
-        .await;
+    // A setting of the host takes a change only once the API answered it.
+    let grpc = "document.querySelector('#settings-telemetry .segments [value=grpc]')";
+    page.until(&format!("{grpc} && !{grpc}.disabled")).await;
+    page.run(&format!("{grpc}.click()")).await;
     kept("telemetry.protocol", json!("grpc")).await;
 
     // Each login is a switch of its own, and no section offers a profile.
