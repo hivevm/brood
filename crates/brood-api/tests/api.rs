@@ -2446,6 +2446,126 @@ async fn a_preview_names_the_folder_a_start_of_a_local_folder_records_through_a_
     }
 }
 
+/// The bound a test gives a folder it holds, and what a start, a clone, or the start preview may
+/// take beyond it: far below the bound of 10 seconds that holds for every other folder.
+const HELD_FOR: Duration = Duration::from_millis(20);
+const MARGIN: Duration = Duration::from_secs(3);
+
+// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_of_a_folder_that_does_not_answer_fails_within_the_bound() {
+    let source = scratch().join("src").join("does-not-answer");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let served = Served::start(Fake::default()).await;
+    let held = brood_core::bounded::hold(&source, HELD_FOR);
+    let began = Instant::now();
+    let (_, failed) = start_over(
+        &served,
+        serde_json::json!({ "source": source.display().to_string(), "claude": false }),
+    )
+    .await;
+    let took = began.elapsed();
+    assert!(held.reads() > 0, "{failed}");
+    drop(held);
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains(&brood_core::bounded::late(&source, HELD_FOR)),
+        "{failed}"
+    );
+    assert!(took < HELD_FOR + MARGIN, "{took:?}");
+}
+
+// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clone_into_a_host_folder_that_does_not_answer_fails_within_the_bound() {
+    let into = scratch().join("clones-that-do-not-answer");
+    std::fs::create_dir_all(&into).unwrap();
+    let fake = Fake::default();
+    let served = Served::start(fake.clone()).await;
+    let held = brood_core::bounded::hold(&into, HELD_FOR);
+    let began = Instant::now();
+    let (_, failed) = start_over(
+        &served,
+        serde_json::json!({
+            "source": "https://example.com/me/held-app.git",
+            "into": into.display().to_string(),
+            "claude": false,
+        }),
+    )
+    .await;
+    let took = began.elapsed();
+    assert!(held.reads() > 0, "{failed}");
+    drop(held);
+    let error = failed["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains(&brood_core::bounded::late(&into, HELD_FOR)),
+        "{failed}"
+    );
+    assert!(took < HELD_FOR + MARGIN, "{took:?}");
+    // Nothing is cloned there.
+    assert!(!into.join("held-app").exists(), "{failed}");
+}
+
+// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_of_a_folder_that_does_not_answer_is_answered_with_504() {
+    let root = scratch().join("preview-that-does-not-answer");
+    let (folder, into) = (root.join("folder"), root.join("into"));
+    for made in [&folder, &into] {
+        std::fs::create_dir_all(made).unwrap();
+    }
+    let served = Served::start(Fake::default()).await;
+    let held = brood_core::bounded::hold(&root, HELD_FOR);
+    let escaped = |text: &str| text.replace(':', "%3A").replace('/', "%2F");
+    let url = "https://example.com/me/app.git";
+    for (query, late) in [
+        (
+            format!("source={}", escaped(&folder.display().to_string())),
+            &folder,
+        ),
+        (
+            format!(
+                "source={}&into={}",
+                escaped(url),
+                escaped(&into.display().to_string())
+            ),
+            &into,
+        ),
+    ] {
+        let began = Instant::now();
+        let (status, body) = served
+            .send("GET", &format!("/api/v1/start/preview?{query}"))
+            .await;
+        let took = began.elapsed();
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 504, "{query}: {answer}");
+        assert_eq!(
+            answer["error"],
+            brood_core::bounded::late(late, HELD_FOR),
+            "{query}"
+        );
+        assert!(took < HELD_FOR + MARGIN, "{query}: {took:?}");
+    }
+    assert_eq!(held.reads(), 2);
+    drop(held);
+    // Let go, the folder is previewed as before.
+    let (status, _) = served
+        .send(
+            "GET",
+            &format!(
+                "/api/v1/start/preview?source={}",
+                escaped(&folder.display().to_string())
+            ),
+        )
+        .await;
+    assert_eq!(status, 200);
+}
+
 // Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
