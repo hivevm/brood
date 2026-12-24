@@ -1,5 +1,5 @@
 //! Features: their references in a Definition, their digests in `devcontainer-lock.json`, and
-//! their own `devcontainer-feature.json` (API-subset-grown-by-accepted-adrs §8 to §11).
+//! their own `devcontainer-feature.json` (API-definition-subset-grown-by-adrs §8 to §11).
 
 use std::collections::BTreeMap;
 use std::fmt;

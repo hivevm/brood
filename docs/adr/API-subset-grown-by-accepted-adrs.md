@@ -1,6 +1,6 @@
 # API-subset-grown-by-accepted-adrs: Brood interprets devcontainer.json itself, its subset grown by each accepted ADR and by Features, and refuses the rest
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-definition-subset-grown-by-adrs](API-definition-subset-grown-by-adrs.md)
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace

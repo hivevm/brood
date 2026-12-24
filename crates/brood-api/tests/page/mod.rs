@@ -377,7 +377,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-given-from-host OPS-programs-brought-from-host-copies G-34
+    //! Verifies: SEC-logins-host-or-none OPS-programs-installed-from-host-copies G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -719,7 +719,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-refused-login");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -862,7 +862,7 @@ async fn rebuilt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_anew() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-profile-label");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -897,7 +897,7 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-again-logins");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -950,7 +950,7 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
         .await;
     page.run("document.getElementById('start-workspace').click()")
         .await;
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     page.until("sent.some((m) => m.source && m.logins === 'host:claude' && m.git === 'none')")
         .await;
     assert_eq!(
@@ -962,7 +962,7 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     // A variable of a login is what a login lifts: a mount of one is refused as one of the home.
     let mount = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
@@ -1199,7 +1199,7 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
         assert!(since.elapsed() < WAIT, "nothing was started");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     // The start names the choice of git the lost container had.
     let env = fake.created.lock().unwrap().last().unwrap().clone();
     assert!(
@@ -1857,6 +1857,50 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn about_in_the_menu_says_what_brood_is_and_names_the_version_of_brood_serve() {
+    //! Verifies: API-ui-through-local-http-api
+    let (home, _, claude) = conversations("page-about");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "about").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-about') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    page.run("document.getElementById('app-menu-button').click()")
+        .await;
+    page.until("document.getElementById('app-menu').matches(':popover-open')")
+        .await;
+    page.run("document.getElementById('open-about').click()")
+        .await;
+    let version = format!("brood serve {}", env!("CARGO_PKG_VERSION"));
+    page.until(&format!(
+        "document.getElementById('about').open \
+         && document.getElementById('about-version').textContent === {version:?}"
+    ))
+    .await;
+    let text = page
+        .ask("document.getElementById('about').textContent")
+        .await
+        .unwrap();
+    let text = text.as_str().unwrap();
+    assert!(text.contains("Dev Containers side by side"), "{text}");
+    assert!(
+        !page
+            .ask("document.getElementById('app-menu').matches(':popover-open')")
+            .await
+            .unwrap()
+            .as_bool()
+            .unwrap(),
+        "the menu stays open behind the dialog"
+    );
+    page.run("document.getElementById('about-close').click()")
+        .await;
+    page.until("!document.getElementById('about').open").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code() {
     //! Verifies: OPS-one-collector-shown-per-signal G-37
     let (home, _, claude) = conversations("page-telemetry");
@@ -1995,7 +2039,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+    //! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {
@@ -2321,7 +2365,7 @@ async fn kept_when(home: &std::path::Path, holds: impl Fn(&Value) -> bool) -> Va
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_the_default() {
-    //! Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    //! Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     let (home, _, claude) = conversations("page-git-section");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -2355,6 +2399,15 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     );
     page.run("document.querySelector('[data-settings-section=git]').click()")
         .await;
+    // The section says that a change reaches a Workspace at its next start
+    // (SEC-git-config-in-a-volume §18).
+    assert_eq!(
+        page.ask(
+            "document.getElementById('settings-git').textContent.includes('reaches a Workspace at its next start')"
+        )
+        .await,
+        Ok(json!(true))
+    );
     let default = "document.getElementById('git-default')";
     page.until(&format!(
         "!{default}.disabled && [...{default}.options].map((o) => o.value).join() === 'host,none,play'"
@@ -2385,7 +2438,9 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     assert_eq!(kept["start.gh"], json!(false));
     assert_eq!(kept["logins.gh"], json!("off"));
     assert_eq!(kept["git.profiles"]["play"]["email"], json!("me@play"));
-    assert!(home.join(".config/brood/git/work/config").is_file());
+    // A new git profile reaches a Workspace by its volume at its next start, so no file is written
+    // for it on the host (SEC-git-config-in-a-volume §17).
+    assert!(!home.join(".config/brood/git/work").exists());
     // The new git profile is a choice of git.default, which the menu sets.
     page.until(&format!(
         "[...{default}.options].some((o) => o.value === 'work')"
@@ -2441,7 +2496,7 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_form_offers_each_choice_of_git_and_names_one_only_where_the_user_chose() {
-    //! Verifies: SEC-git-config-given-read-only G-40
+    //! Verifies: SEC-git-config-in-a-volume G-40
     let (home, _, claude) = conversations("page-start-git");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(

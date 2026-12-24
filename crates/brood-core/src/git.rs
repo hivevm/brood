@@ -73,7 +73,7 @@ pub struct Cloned {
     /// It was cloned now, not found from before.
     pub fresh: bool,
     /// Whether Brood's record knows it as a clone of its URL
-    /// (SEC-logins-given-from-host §17).
+    /// (SEC-logins-host-or-none §17).
     pub origin: Provenance,
     /// The clone's folder on the host, for a clone into a host folder.
     pub folder: Option<PathBuf>,
@@ -390,7 +390,7 @@ pub(crate) async fn volume_holds<B: Backend>(backend: &B, url: &str) -> Result<b
 }
 
 /// Refuses the clone in the host folder `folder` where its `origin` was changed since Brood made it
-/// (SEC-logins-given-from-host §17).
+/// (SEC-logins-host-or-none §17).
 pub(crate) fn check_host_clone(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
@@ -444,7 +444,7 @@ fn value_of(config: &str, section: &str, wanted: &str) -> Option<String> {
 /// without what stands before an `@` of a URL with a scheme. Brood reads each `url` and `pushurl`
 /// of a `remote` section as the file states it, before any `insteadOf`. It reads the text of the
 /// repository's `config`, and so runs no hook and no program the configuration names. A folder in
-/// no repository, or a `config` that cannot be read, has none (SEC-logins-given-from-host §18).
+/// no repository, or a `config` that cannot be read, has none (SEC-logins-host-or-none §18).
 /// The folder is looked up by its real path, so that neither `..` nor a link leads to the
 /// repository of another folder.
 pub(crate) fn github_remote(folder: &Path) -> Option<(String, String)> {
@@ -527,7 +527,7 @@ fn value_of_line(value: &str) -> String {
 /// `user@host:path`, whose host is `github.com` in any case. A URL with a scheme is named without
 /// what stands before its `@` and without its query or fragment, which can hold a token; its host
 /// ends at the first `/`, `?`, `#`, or `\`. The form `user@host:path` is GitHub's only with no `/`
-/// before its `:`, which git reads as a local path (SEC-logins-given-from-host §18).
+/// before its `:`, which git reads as a local path (SEC-logins-host-or-none §18).
 fn github_url(url: &str) -> Option<String> {
     let is_github = |host: &str| host.eq_ignore_ascii_case("github.com");
     for scheme in ["https://", "ssh://"] {

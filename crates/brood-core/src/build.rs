@@ -633,13 +633,16 @@ mod tests {
         let sent: Vec<String> = read_archive_flat(archive);
         assert_eq!(sent, ["Dockerfile", "devcontainer.json"]);
         assert_eq!(&backend.created.lock().unwrap()[0].image, tag);
+        // Nothing is pulled but the image that writes the volume of git's configuration
+        // (SEC-git-config-in-a-volume §8).
+        let writer = format!("pull {}", crate::git::HELPER_IMAGE);
         assert!(
             !backend
                 .calls
                 .lock()
                 .unwrap()
                 .iter()
-                .any(|c| c.starts_with("pull"))
+                .any(|c| c.starts_with("pull") && *c != writer)
         );
         assert_eq!(
             *phases.lock().unwrap(),

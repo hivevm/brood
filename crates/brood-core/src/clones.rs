@@ -1,5 +1,5 @@
 //! The record of the clones Brood made: by a random mark in each clone's `.git/config`, the URL it
-//! came from (SEC-logins-given-from-host §17). A Workspace can write its own clone's
+//! came from (SEC-logins-host-or-none §17). A Workspace can write its own clone's
 //! `origin`, and it knows no other clone's mark. The record lies beside the settings, which no
 //! Workspace without the host's logins reaches.
 
@@ -203,7 +203,7 @@ pub(crate) fn folders(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<PathBu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     use super::*;
 
     #[test]

@@ -362,8 +362,8 @@ impl Backend for DockerBackend {
         })
     }
 
-    async fn upload(&self, container: &str, archive: Vec<u8>) -> Result<(), CoreError> {
-        let options = UploadToContainerOptionsBuilder::new().path("/").build();
+    async fn upload(&self, container: &str, path: &str, archive: Vec<u8>) -> Result<(), CoreError> {
+        let options = UploadToContainerOptionsBuilder::new().path(path).build();
         self.docker
             .upload_to_container(container, Some(options), bollard::body_full(archive.into()))
             .await

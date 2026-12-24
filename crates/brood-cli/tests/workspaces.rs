@@ -1,9 +1,9 @@
 //! `brood up`, `brood ls`, and `brood use` against a real engine. Run by
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR. The
 //! tests of refusals need no engine, since Brood refuses before it calls one.
-//! Verifies: G-3 G-5 G-9 G-11 API-subset-grown-by-accepted-adrs
+//! Verifies: G-3 G-5 G-9 G-11 API-definition-subset-grown-by-adrs
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels
-//! Verifies: API-subset-grown-by-accepted-adrs ARC-features-fetched-and-committed
+//! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands G-22 API-daemon-exposes-app-ports
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
 //! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-named-or-refused
@@ -311,7 +311,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
     // Asked for gh, Brood would bring it itself and leave the Feature out
-    // (OPS-programs-brought-from-host-copies §12).
+    // (OPS-programs-installed-from-host-copies §12).
     let up = |folder: &Path| {
         let folder = folder.to_str().unwrap();
         scratch.brood(&["up", "--no-claude", "--no-gh", "--logins", "none", folder])

@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own, or none (SEC-logins-given-from-host). They take the place of what the
+//! own, or none (SEC-logins-host-or-none). They take the place of what the
 //! Definition mounts for them.
 
 use std::path::{Component, Path, PathBuf};
@@ -111,7 +111,7 @@ pub struct Shared {
 
 /// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
 /// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-logins-given-from-host §4): a `..` with no name
+/// Paths compare with `..` removed (SEC-home-reached-by-named-folders §2): a `..` with no name
 /// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
 /// that may be relative and must not climb out unseen. For an absolute path the two agree once
 /// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
@@ -185,7 +185,7 @@ fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<Path
 /// It takes each mount out of `definition` that binds a login folder of the host, or that lies
 /// where a login goes, and names it. Refuses, before any call to the engine, what would leave the
 /// Workspace without a login it is given. What remains that reaches a login, Brood's own folders
-/// included, the home's rule refused before (SEC-home-mounted-by-named-folders §1 to §4).
+/// included, the home's rule refused before (SEC-home-reached-by-named-folders §1 to §4).
 pub fn apply(
     definition: &mut Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -375,7 +375,7 @@ fn login_mount(source: &Path, target: String) -> Mount {
 impl Login {
     /// The variables in which its program takes a login, which a Definition may not read from the
     /// host by `${localEnv:...}` where that login is withheld
-    /// (SEC-logins-given-from-host §4).
+    /// (SEC-logins-host-or-none §4).
     pub fn token_variables(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &[
@@ -456,7 +456,7 @@ pub fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Verifies: SEC-logins-given-from-host
+    //! Verifies: SEC-logins-host-or-none
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 
@@ -629,7 +629,7 @@ pub(crate) mod tests {
         assert!(d.mounts.is_empty() && shared.replaced[0].contains("login at /cfg"));
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[test]
     fn ghs_hosts_file_lies_where_the_definition_mounts_its_folder_and_takes_that_place() {
         let gh = "/nonexistent/home/u/.config/gh";

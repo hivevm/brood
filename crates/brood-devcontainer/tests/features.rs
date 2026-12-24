@@ -1,6 +1,6 @@
 //! Features in a Definition: their references, their digests in the lockfile, and their own
 //! metadata, read without an engine.
-//! Verifies: API-subset-grown-by-accepted-adrs G-3 G-11
+//! Verifies: API-definition-subset-grown-by-adrs G-3 G-11
 
 use std::path::{Path, PathBuf};
 
@@ -285,7 +285,7 @@ fn a_features_dependencies_mounts_and_unapplied_properties_are_read() {
         "{error}"
     );
     // Nor by a volume whose source is an absolute path, which mounts the host's folder as a bind
-    // does (SEC-logins-given-from-host §4), in either form.
+    // does (SEC-home-reached-by-named-folders §1), in either form.
     for mounts in [
         r#"[ "type=volume,source=/home,target=/h" ]"#,
         r#"[ { "type": "volume", "source": "/home", "target": "/h" } ]"#,

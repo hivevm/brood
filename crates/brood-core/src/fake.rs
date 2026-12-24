@@ -28,6 +28,13 @@ pub(crate) struct FakeBackend {
     /// The probes removed, by id.
     pub probes_removed: Mutex<Vec<String>>,
     pub uploads: Mutex<Vec<Vec<u8>>>,
+    /// The containers made to write a volume of git's configuration, labelled
+    /// `brood.helper=git`, each with the archives uploaded into it; apart from `calls`, `created`,
+    /// and `uploads`, whose order they would only shift. `calls` holds `write <volume>` for each
+    /// archive.
+    pub git_writes: Mutex<Vec<(ContainerSpec, Vec<Vec<u8>>)>>,
+    /// The message the upload into such a container fails with, where it fails.
+    pub git_write_fails: Option<String>,
     pub execs: Mutex<Vec<Exec>>,
     /// The detached execs, as `execs` records them.
     pub detached: Mutex<Vec<Exec>>,
@@ -80,6 +87,10 @@ pub(crate) struct FakeBackend {
     pub pause_fails: Option<String>,
     /// The message `create` fails with, where it fails.
     pub create_fails: Option<String>,
+    /// The message `remove_volume` fails with, where it fails.
+    pub remove_volume_fails: Option<String>,
+    /// The image whose pull fails, with the message, as an engine offline without it.
+    pub pull_fails: Option<(String, String)>,
     /// What happens on the host while the engine removes the container of this id.
     pub on_remove: Mutex<Option<(String, Change)>>,
     /// The volumes `volumes` answers, by name and the folder that holds each.
@@ -150,6 +161,11 @@ impl Backend for FakeBackend {
 
     async fn pull(&self, image: &str) -> Result<(), CoreError> {
         self.call(format!("pull {image}"));
+        if let Some((failing, message)) = &self.pull_fails
+            && failing == image
+        {
+            return Err(CoreError::Engine(message.clone()));
+        }
         self.images
             .lock()
             .unwrap()
@@ -244,6 +260,16 @@ impl Backend for FakeBackend {
             probes.push(spec);
             return Ok(format!("probe{}", probes.len() - 1));
         }
+        if spec
+            .labels
+            .get(crate::git::HELPER_LABEL)
+            .map(String::as_str)
+            == Some(crate::git_config::WRITER)
+        {
+            let mut writes = self.git_writes.lock().unwrap();
+            writes.push((spec, Vec::new()));
+            return Ok(format!("git-writer{}", writes.len() - 1));
+        }
         self.call("create".into());
         if let Some(message) = &self.create_fails {
             return Err(CoreError::Engine(message.clone()));
@@ -274,7 +300,22 @@ impl Backend for FakeBackend {
         Ok(self.info.clone())
     }
 
-    async fn upload(&self, _container: &str, archive: Vec<u8>) -> Result<(), CoreError> {
+    async fn upload(&self, container: &str, path: &str, archive: Vec<u8>) -> Result<(), CoreError> {
+        if let Some(n) = container.strip_prefix("git-writer") {
+            let mut writes = self.git_writes.lock().unwrap();
+            let (spec, archives) = &mut writes[n.parse::<usize>().unwrap()];
+            let volume = spec.mounts[0].source.clone().unwrap_or_default();
+            self.call(format!("write {volume}"));
+            if let Some(message) = &self.git_write_fails {
+                return Err(CoreError::Engine(message.clone()));
+            }
+            // An upload outside the volume's mount lands in the writer's own layer, as Podman puts
+            // it where the container does not run, and so in no volume.
+            assert_eq!(path, spec.mounts[0].target, "an upload outside the volume");
+            archives.push(archive);
+            return Ok(());
+        }
+        assert_eq!(path, "/", "an upload of a program at the root");
         self.uploads.lock().unwrap().push(archive);
         Ok(())
     }
@@ -327,6 +368,9 @@ impl Backend for FakeBackend {
 
     async fn remove_volume(&self, name: &str) -> Result<(), CoreError> {
         self.call(format!("remove volume {name}"));
+        if let Some(message) = &self.remove_volume_fails {
+            return Err(CoreError::Engine(message.clone()));
+        }
         self.made_volumes.lock().unwrap().retain(|(n, _)| n != name);
         Ok(())
     }
@@ -377,6 +421,9 @@ impl Backend for FakeBackend {
     async fn remove(&self, container: &str) -> Result<(), CoreError> {
         if container.starts_with("probe") {
             self.probes_removed.lock().unwrap().push(container.into());
+            return Ok(());
+        }
+        if container.starts_with("git-writer") {
             return Ok(());
         }
         self.call(format!("remove {container}"));

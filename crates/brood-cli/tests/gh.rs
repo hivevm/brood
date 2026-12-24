@@ -1,5 +1,5 @@
 //! What Brood's bind of `gh`'s `hosts.yml` alone rests on: `gh` writes that file in place.
-//! Verifies: SEC-logins-given-from-host
+//! Verifies: SEC-logins-host-or-none
 
 use std::os::unix::fs::MetadataExt;
 use std::process::Command;
@@ -17,7 +17,7 @@ const HOSTS: &str = "github.com:
 ";
 
 // A later `gh` that writes `hosts.yml` by a rename gives it a new inode, so a bind of the file
-// would keep the old one: this test then fails, and SEC-logins-given-from-host is revisited.
+// would keep the old one: this test then fails, and SEC-logins-host-or-none is revisited.
 #[test]
 fn gh_writes_its_hosts_file_in_place_so_a_bind_of_it_stays_shared() {
     if Command::new("gh").arg("--version").output().is_err() {

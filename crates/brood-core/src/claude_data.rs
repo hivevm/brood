@@ -404,7 +404,7 @@ fn base_entries(host: &Path) -> Result<Vec<String>, CoreError> {
 }
 
 /// The names of the top-level entries of the host's folder `host`, each with whether it is a
-/// symbolic link. Nothing else of them is read (§6; SEC-logins-given-from-host §10).
+/// symbolic link. Nothing else of them is read (§6; SEC-logins-host-or-none §10).
 fn names(host: &Path) -> Result<Vec<(String, bool)>, CoreError> {
     let unreadable = |e: std::io::Error| {
         CoreError::Workspace(format!(
@@ -1668,6 +1668,7 @@ mod tests {
         );
     }
 
+    // Verifies: G-34
     #[tokio::test]
     async fn root_under_a_rootful_engine_gets_no_login_of_claude_and_the_phase_says_how_to() {
         let users = [
@@ -1720,7 +1721,7 @@ mod tests {
             let spec = created(&backend);
             let withheld = rootful && root;
             // The logins the start reports are those the container got, which a host without the
-            // login is told it lacks (SEC-logins-given-from-host §9).
+            // login is told it lacks (SEC-logins-host-or-none §9).
             let claude = up.logins.map(|l| l.claude);
             let expected = if withheld { Source::None } else { Source::Host };
             assert_eq!(claude, Some(expected), "{at}");
@@ -1826,7 +1827,9 @@ mod tests {
             .await
             .0
             .unwrap();
-        let made = backend.made_volumes.lock().unwrap().clone();
+        // Beside the volume of git's configuration (SEC-git-config-in-a-volume §5).
+        let mut made = backend.made_volumes.lock().unwrap().clone();
+        made.retain(|(name, _)| name != "brood-git-alpha");
         assert_eq!(
             made,
             [("brood-claude-alpha".to_string(), volume_labels(&own))]
@@ -1908,6 +1911,7 @@ mod tests {
             logins: None,
             git: None,
             claude_data: None,
+            again: Default::default(),
         };
         let error = remove_kept(&data, "api", &[workspace], true).unwrap_err();
         assert!(
@@ -1916,6 +1920,7 @@ mod tests {
         );
     }
 
+    // Verifies: G-38
     #[tokio::test]
     async fn a_rebuild_keeps_the_folder_and_binds_it_as_the_new_logins_ask() {
         let host = Host::new("rebuild");
@@ -2140,6 +2145,7 @@ mod tests {
             logins: None,
             git: None,
             claude_data: Some(data.join("alpha").display().to_string()),
+            again: Default::default(),
         };
         let error =
             remove_kept(&data, "alpha", std::slice::from_ref(&workspace), false).unwrap_err();

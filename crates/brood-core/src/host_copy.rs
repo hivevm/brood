@@ -1,6 +1,6 @@
 //! The one copy of Claude Code's `stable` release, and of the latest release of `gh`, this host
 //! keeps for its Workspaces: loaded by the host's `curl`, checked against the SHA-256 its release
-//! names, and never in a container's reach (OPS-programs-brought-from-host-copies).
+//! names, and never in a container's reach (OPS-programs-installed-from-host-copies).
 
 use std::ffi::OsString;
 use std::fs::File;
@@ -49,7 +49,7 @@ impl Program {
     }
 
     /// The Feature that installs it, without its tag, which Brood leaves out where it brings the
-    /// program itself (OPS-programs-brought-from-host-copies §12).
+    /// program itself (OPS-programs-installed-from-host-copies §12).
     pub fn feature(self) -> &'static str {
         match self {
             Self::Claude => "ghcr.io/anthropics/devcontainer-features/claude-code",
@@ -95,7 +95,7 @@ impl Copies {
     /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
     /// (§5), and the first `curl` of `env`'s `PATH` that lies outside the home, none where `HOME`
     /// is unset or empty: a Workspace that writes a folder of the home could plant one there
-    /// (SEC-home-mounted-by-named-folders §7).
+    /// (SEC-home-reached-by-named-folders §7).
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
         let folder = folder(program, env)
             .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
@@ -257,7 +257,7 @@ impl Copies {
     }
 
     /// Whether the host has a copy for some platform, or can ask for the latest version: what
-    /// decides that a Definition's Feature is left out (OPS-programs-brought-from-host-copies §13).
+    /// decides that a Definition's Feature is left out (OPS-programs-installed-from-host-copies §13).
     pub async fn can_bring(&self) -> bool {
         let held = |p: &&str| !versions(&self.folder.join(p)).is_empty();
         self.program.platforms().iter().any(held) || self.latest().await.is_ok()
@@ -415,7 +415,7 @@ async fn hash(mut file: File) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-programs-brought-from-host-copies
+    //! Verifies: OPS-programs-installed-from-host-copies
     use super::*;
     use std::cell::Cell;
     use std::os::unix::fs::PermissionsExt;
@@ -625,7 +625,7 @@ cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         assert_eq!(why, "the host has no curl");
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders
+    // Verifies: SEC-home-reached-by-named-folders
     #[tokio::test]
     async fn no_curl_is_taken_from_the_home_and_the_kept_copy_serves_without_one() {
         let host = Host::new("curl-home");

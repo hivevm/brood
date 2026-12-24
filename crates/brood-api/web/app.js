@@ -193,6 +193,24 @@ $("app-menu").addEventListener("click", (event) => {
   if (event.target.closest("button")) $("app-menu").hidePopover();
 });
 
+// About, in the same menu: what Brood is, and the version of the brood serve that serves the page,
+// asked each time it opens, so that a server restarted with another version shows that one.
+$("open-about").addEventListener("click", async () => {
+  $("about-version").textContent = "";
+  $("about").showModal();
+  let answered = null;
+  try {
+    const response = await fetch("/api/v1/version");
+    if (response.ok) answered = await response.json();
+  } catch {
+    // No answer: the line says the version is unknown.
+  }
+  $("about-version").textContent = answered
+    ? `brood serve ${answered.version}`
+    : "The version is unknown: brood serve did not answer.";
+});
+$("about-close").addEventListener("click", () => $("about").close());
+
 $("new").addEventListener("click", () => {
   showMiddle("new");
   render();
@@ -309,18 +327,19 @@ function forgetStart(start) {
 }
 
 // Begins a start, or with `rebuild`, the name of a Workspace, the replacement of its container.
-// `had` is what that container has of logins and display, for the case that it is gone. `label`
-// names the start until it tells the Workspace's name.
+// `had` is that Workspace as the list showed it, for the case that its container is gone: its
+// `again` holds the fields of a start that keep each choice the container kept. `label` names the
+// start until it tells the Workspace's name.
 function begin({ withRemote = false, rebuild = null, had = null, ...request }, source, label = null) {
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   // What was allowed to run on the host, or to be exposed, holds for this start alone.
-  const { hostCommand, allowExposure, ...again } = request;
+  const { hostCommand, allowExposure, ...repeated } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
-    request: { ...again, withRemote, rebuild, had },
+    request: { ...repeated, withRemote, rebuild, had },
     withRemote,
     source,
     label: rebuild ?? label ?? source,
@@ -432,17 +451,20 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     } else if (went === "gone") {
       // The container went meanwhile, or a rebuild before lost it, so a start makes the new one.
       const { noCache, ...rest } = request;
-      startOver({ ...rest, source, into: "", logins: request.logins ?? asChoice(had?.logins), git: request.git ?? asGit(had?.git), display: request.display || had?.display || false });
+      // What the request names wins over what the container kept
+      // (API-workspace-rebuilt-from-its-definition §5).
+      const asked = Object.fromEntries(Object.entries(rest).filter(([, value]) => value !== undefined));
+      startOver({ ...had?.again, ...asked, source, into: "" });
     } else closed();
   }, closed);
 }
 
 // The label of a Workspace's logins as a choice to send again, or undefined where it is none: one
 // that cannot be read, such as one that names a profile of an older Brood, is left to the start,
-// which refuses it by the label and says what to do (SEC-logins-given-from-host §5).
+// which refuses it by the label and says what to do (SEC-logins-host-or-none §5).
 const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
-// (SEC-git-config-given-read-only §11, §14).
+// (SEC-git-config-in-a-volume §12, §18).
 const asGit = (label) => (isGitChoice(label) ? label : undefined);
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
@@ -552,7 +574,7 @@ $("start-open").addEventListener("click", () => {
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source, shownStart.label));
 // A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
-// (SEC-logins-given-from-host §12).
+// (SEC-logins-host-or-none §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
@@ -643,7 +665,7 @@ function showStartHint() {
 }
 
 // The programs the start installs. Until the user changes one, its switch stands as its setting,
-// and the start names none, so that Brood decides (OPS-programs-brought-from-host-copies §2).
+// and the start names none, so that Brood decides (OPS-programs-installed-from-host-copies §2).
 const installs = { gh: $("install-gh"), claude: $("install-claude") };
 let installsChosen = {};
 
@@ -666,7 +688,7 @@ installs.claude.addEventListener("change", () => {
 
 // The choice of git of the start, for a local folder and a Git URL alike. It stands at
 // `git.default` and names nothing until the user chooses another, so that the settings decide
-// (SEC-git-config-given-read-only §14).
+// (SEC-git-config-in-a-volume §18).
 let gitChosen = false;
 const gitChoice = $("start-git");
 const gitPreset = () => hostSettings["git.default"]?.value ?? "host";
@@ -682,7 +704,7 @@ onChange(showGitChoice);
 
 // The logins Brood gives the Workspace where the start names none: for a local folder, those of
 // the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
-// knows (SEC-logins-given-from-host §2, §12, §18). The question they are shown for, and the number
+// knows (SEC-logins-host-or-none §2, §12, §18). The question they are shown for, and the number
 // of the last one, so that a slow answer another overtook is dropped.
 let usualOf = null;
 let usualAsked = 0;
@@ -3536,11 +3558,10 @@ $("rebuild-workspace").addEventListener("click", () => {
   $("rebuild-anew").checked = false;
   $("rebuild-go").onclick = () => {
     $("rebuild").close();
-    begin({ rebuild: workspace.name, had: hadBy(workspace), noCache: $("rebuild-anew").checked }, workspace.source);
+    begin({ rebuild: workspace.name, had: workspace, noCache: $("rebuild-anew").checked }, workspace.source);
   };
   $("rebuild").showModal();
 });
-const hadBy = ({ logins, display, git, claudeData }) => ({ logins, display, git, claudeData });
 $("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
@@ -3559,7 +3580,7 @@ async function giveDisplay() {
     + `What runs in it ends, and what was installed in it by hand goes; ${workspace.source} and the volumes stay. `
     + "Where Brood refuses its devcontainer.json or the build fails, the container stays as it is.\n\n"
     + "Where the host has X11, any process in the Workspace can then read the screen and the keys typed.")) return;
-  begin({ rebuild: workspace.name, had: hadBy(workspace), display: true }, workspace.source);
+  begin({ rebuild: workspace.name, had: workspace, display: true }, workspace.source);
 }
 $("give-display").addEventListener("click", () => giveDisplay());
 

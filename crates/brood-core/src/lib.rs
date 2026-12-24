@@ -18,6 +18,7 @@ mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;
+pub mod kept;
 pub mod logins;
 pub mod opener;
 mod place;
@@ -129,10 +130,13 @@ pub trait Backend: Send + Sync {
         container: &str,
     ) -> impl Future<Output = Result<ContainerInfo, CoreError>> + Send;
 
-    /// Extracts a tar archive into the container's root directory.
+    /// Extracts a tar archive into the folder `path` of the container, its root `/` or a folder
+    /// of one of its volumes, which the engine resolves into the volume also where the container
+    /// does not run (SEC-git-config-in-a-volume §8).
     fn upload(
         &self,
         container: &str,
+        path: &str,
         archive: Vec<u8>,
     ) -> impl Future<Output = Result<(), CoreError>> + Send;
 
@@ -333,7 +337,7 @@ pub struct ContainerInfo {
     /// The architecture of its image, as the engine names it: `amd64`, `arm64`.
     pub architecture: String,
     /// The `remoteUser` of its `devcontainer.metadata` label, where it has one
-    /// (API-subset-grown-by-accepted-adrs §7).
+    /// (API-definition-subset-grown-by-adrs §7).
     pub remote_user: Option<String>,
     /// The `remoteEnv` of that label: the environment of the processes Brood starts, `None` to
     /// unset a variable.
@@ -356,7 +360,7 @@ pub struct ContainerInfo {
     /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
-    /// created with, which a start of it keeps (SEC-home-mounted-by-named-folders §5).
+    /// created with, which a start of it keeps (SEC-home-reached-by-named-folders §5).
     pub binds: Vec<(String, String)>,
 }
 
@@ -504,15 +508,15 @@ pub struct ContainerSpec {
 /// source of a volume that is an absolute path, which the engine mounts as it mounts a bind. A
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
-/// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the logins
-/// (SEC-logins-given-from-host §4), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the home
+/// (SEC-home-reached-by-named-folders §1), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }
 
 /// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-given-from-host
-/// §3) and for a Feature's mount against the Definition's (API-subset-grown-by-accepted-adrs §11).
+/// these are equal. The one rule for the place of a login (SEC-logins-host-or-none
+/// §3) and for a Feature's mount against the Definition's (API-definition-subset-grown-by-adrs §11).
 /// A `..` stays as written.
 pub fn mount_target(target: &str) -> PathBuf {
     std::path::Path::new(target)
@@ -645,7 +649,7 @@ pub enum CoreError {
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
     /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
-    /// not get (SEC-logins-given-from-host §4); `message` says how and what to do.
+    /// not get (SEC-logins-host-or-none §4); `message` says how and what to do.
     Logins {
         logins: Vec<claude::Login>,
         message: String,
@@ -772,7 +776,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-given-from-host
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-host-or-none
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

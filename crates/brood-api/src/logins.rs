@@ -1,4 +1,4 @@
-//! `/api/v1/usual-logins`: the logins a start without a choice gives (SEC-logins-given-from-host
+//! `/api/v1/usual-logins`: the logins a start without a choice gives (SEC-logins-host-or-none
 //! §2). Brood keeps no profiles, so no endpoint makes, lists, or removes one (§11).
 
 use std::path::Path;

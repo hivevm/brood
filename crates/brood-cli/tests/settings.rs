@@ -1,7 +1,7 @@
 //! `brood settings` lists, sets, and takes back the user's settings, and the other commands hold to
 //! them.
 //!
-//! Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+//! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -82,7 +82,7 @@ fn settings_are_listed_set_and_taken_back() {
     assert!(!ok && stderr.contains("<VALUE>"), "{stderr}");
 }
 
-// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+// Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
 #[test]
 fn the_logins_of_a_folder_are_set_apart_and_logins_default_is_unknown() {
     let home = Home::new("login-keys");
@@ -146,7 +146,7 @@ fn an_unknown_key_is_named_once() {
     assert_eq!(stderr.matches("later.key").count(), 1, "{stderr}");
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[test]
 fn brood_keeps_no_profiles_and_names_host_and_none() {
     let home = Home::new("logins");
@@ -188,7 +188,7 @@ fn brood_keeps_no_profiles_and_names_host_and_none() {
     }
 }
 
-// Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+// Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
 #[test]
 fn a_source_is_trusted_and_taken_off_the_list() {
     let home = Home::new("trust");
@@ -210,7 +210,7 @@ fn a_source_is_trusted_and_taken_off_the_list() {
     assert_eq!(listed(), "{} built-in");
 }
 
-// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+// Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
 #[test]
 fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
     let home = Home::new("git-profiles");
@@ -219,11 +219,9 @@ fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
     let (ok, listed, stderr) = home.brood(&["settings", "git.profiles", both]);
     assert!(ok, "{stderr}");
     assert_eq!(row(&listed, "git.profiles")[1..], ["file"]);
-    let play = std::fs::read_to_string(brood.join("play/config")).unwrap();
-    assert!(
-        play.contains("format = openpgp") && !play.contains("gpgSign"),
-        "{play}"
-    );
+    // No file follows the change: a Workspace reads its git profile from its volume at its next
+    // start (SEC-git-config-in-a-volume §12, §17).
+    assert!(!brood.exists());
     let (ok, listed, _) = home.brood(&["settings", "git.default", "work"]);
     assert!(ok);
     assert_eq!(row(&listed, "git.default"), ["work", "file"]);
@@ -259,7 +257,12 @@ fn git_profiles_are_set_whole_and_one_in_use_is_kept() {
         !ok && stderr.contains("'work'") && stderr.contains("engine"),
         "{stderr}"
     );
-    assert!(brood.join("work/config").is_file());
+    let settings = home.0.join(".config/brood/settings.json");
+    assert!(
+        std::fs::read_to_string(settings)
+            .unwrap()
+            .contains("me@work")
+    );
     // A choice of no git profile is refused by its name, before the engine.
     let folder = home.0.join("src/alpha");
     std::fs::create_dir_all(&folder).unwrap();

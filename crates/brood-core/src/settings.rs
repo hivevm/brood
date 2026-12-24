@@ -55,9 +55,9 @@ enum Kind {
     /// Milliseconds, at least 1000.
     Interval(u64),
     /// The choice of git a start without one makes: `host`, `none`, or a git profile's name
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     Git,
-    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    /// The git profiles, each by its name (SEC-git-config-in-a-volume §3).
     Profiles,
 }
 
@@ -129,7 +129,7 @@ impl Kind {
     }
 
     /// `value` as a refusal names it: the git profiles not at all, which may hold what a user
-    /// pasted by mistake, such as a private key (SEC-git-config-given-read-only §3).
+    /// pasted by mistake, such as a private key (SEC-git-config-in-a-volume §3).
     fn shown(self, value: &Value) -> String {
         match self {
             Kind::Profiles => "that object".into(),
@@ -138,7 +138,7 @@ impl Kind {
     }
 
     /// What is wrong with `value`, where it is not allowed. A profile an older Brood wrote is no
-    /// choice (SEC-logins-given-from-host §6, §14).
+    /// choice (SEC-logins-host-or-none §6, §14).
     fn check(self, value: &Value) -> Result<(), String> {
         let allowed = match (self, value) {
             (Kind::Words(words), value) => value.as_str().is_some_and(|t| words.contains(&t)),
@@ -191,7 +191,7 @@ fn after_scheme<'a>(url: &'a str, scheme: &str) -> Option<&'a str> {
 }
 
 /// The trusted sources `value` holds, or what is wrong with it, such as an entry of an older Brood
-/// that names a profile (SEC-logins-given-from-host §14).
+/// that names a profile (SEC-logins-host-or-none §14).
 fn trusted(value: &Value) -> Result<Vec<Trusted>, String> {
     let entries = value.as_object().ok_or(
         "it takes an object that gives each source, such as github.com/hivevm/brood or \
@@ -233,7 +233,7 @@ pub enum SettingsError {
     /// The file cannot be read or written, or holds what is not allowed.
     File(String),
     /// The change removes a git profile that `git.default` or a container names; the file is as it
-    /// was (SEC-git-config-given-read-only §12).
+    /// was (SEC-git-config-in-a-volume §15).
     InUse(String),
     /// The change removes a git profile, and the engine could not say which containers name it;
     /// the file is as it was.
@@ -305,16 +305,16 @@ impl Start {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Filled {
     /// The logins a local folder gets where the call names none
-    /// (SEC-logins-given-from-host §7).
+    /// (SEC-logins-host-or-none §7).
     pub default_logins: Defaults,
     /// The sources whose Git URLs get logins where the call names none
-    /// (SEC-logins-given-from-host §14).
+    /// (SEC-logins-host-or-none §14).
     pub trusted: Vec<Trusted>,
     /// The choice of git of a start that names none, `git.default`
-    /// (SEC-git-config-given-read-only §2).
+    /// (SEC-git-config-in-a-volume §2).
     pub git_default: Git,
     /// The git profiles, of which a start mounts the one it chose
-    /// (SEC-git-config-given-read-only §3, §8).
+    /// (SEC-git-config-in-a-volume §3, §9).
     pub git_profiles: BTreeMap<String, Profile>,
     /// The host folder the settings clone Git URLs into, where the clones of other repositories
     /// lie or come to lie.
@@ -443,7 +443,7 @@ impl Kept {
     }
 
     /// The logins of a local folder that names none: `logins.claude` and `logins.gh`
-    /// (SEC-logins-given-from-host §7).
+    /// (SEC-logins-host-or-none §7).
     pub fn defaults(&self) -> Defaults {
         let gh = match self.text(LOGINS_GH).as_deref() {
             Some("on") => GhDefault::On,
@@ -456,7 +456,7 @@ impl Kept {
         }
     }
 
-    /// The choice of git of a start that names none (SEC-git-config-given-read-only §2).
+    /// The choice of git of a start that names none (SEC-git-config-in-a-volume §2).
     pub fn git_default(&self) -> Git {
         self.text(GIT_DEFAULT)
             .and_then(|text| Git::parse(&text).ok())
@@ -473,20 +473,20 @@ impl Kept {
         crate::claude_data::folder_of(set.as_deref(), env)
     }
 
-    /// The git profiles, each by its name (SEC-git-config-given-read-only §3).
+    /// The git profiles, each by its name (SEC-git-config-in-a-volume §3).
     pub fn git_profiles(&self) -> BTreeMap<String, Profile> {
         git_config::profiles_of(&self.value(GIT_PROFILES)).unwrap_or_default()
     }
 
     /// The trusted sources, which give a Git URL's Workspace its logins
-    /// (SEC-logins-given-from-host §14).
+    /// (SEC-logins-host-or-none §14).
     pub fn trusted(&self) -> Vec<Trusted> {
         trusted(&self.value(LOGINS_TRUSTED)).unwrap_or_default()
     }
 
     /// The logins a new Workspace gets where its start names none, and what gives them: the
     /// trusted source of the Git URL `url`; or, for the local folder `folder`, the sentence of
-    /// `logins.gh` `auto` (SEC-logins-given-from-host §2, §18). A clone that Brood does not know
+    /// `logins.gh` `auto` (SEC-logins-host-or-none §2, §18). A clone that Brood does not know
     /// gets none all the same.
     pub fn usual_logins(&self, url: Option<&str>, folder: Option<&Path>) -> Usual {
         let Some(url) = url else {
@@ -739,7 +739,7 @@ pub fn change(
 }
 
 /// What the engine said of the containers whose labels name a git profile, each with its
-/// Workspace, at a change of the settings (SEC-git-config-given-read-only §12).
+/// Workspace, at a change of the settings (SEC-git-config-in-a-volume §15).
 #[derive(Clone, Debug)]
 pub enum Named {
     /// The engine was not asked: a change that removes a git profile is refused with
@@ -754,8 +754,8 @@ pub enum Named {
 /// containers that name a git profile. Whether the change removes one is decided under the lock, by
 /// the file as it is: one that `git.default` or a container names stays, and one the engine was
 /// not asked of, or could not say, too. A `git.default` that names no git profile of the same
-/// change is refused. Each changed git profile's file is written, and a removed one's folder goes
-/// (§6, §8, §9; SEC-git-config-given-read-only §6, §12).
+/// change is refused. Under `brood/git`, the file of each changed git profile whose folder is there
+/// is written, and a removed one's folder goes (§6, §8, §9; SEC-git-config-in-a-volume §15, §17).
 pub fn change_naming(
     env: &dyn Fn(&str) -> Option<String>,
     changes: &[(String, Option<Value>)],
@@ -867,12 +867,13 @@ pub fn change_naming(
             )));
         }
         // Written under the lock and before the settings file, so that a fault of theirs leaves
-        // the settings file as it was; a fault of the settings file leaves them changed, and the
-        // next change of a file whose git.profiles is valid writes them again by their text.
+        // the settings file as it was. Only the files a container from before the volume binds are
+        // written: a Workspace with the volume reads a change at its next start
+        // (SEC-git-config-in-a-volume §12, §17).
         if !touches {
             return Ok(());
         }
-        git_config::write_changed_profiles(env, &before, &now)
+        git_config::write_bound_profiles(env, &before, &now)
             .map_err(|e| SettingsError::File(e.to_string()))
     })
 }
@@ -1258,7 +1259,7 @@ mod tests {
         let kept = all.start(url, Asked::default(), &|_| None);
         assert!(!kept.request.with_claude && kept.filled.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
-        // Verifies: OPS-programs-brought-from-host-copies
+        // Verifies: OPS-programs-installed-from-host-copies
         let gh = |kept: &Kept, gh| {
             let asked = Asked {
                 gh,
@@ -1409,7 +1410,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), "{");
     }
 
-    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    // Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
     #[test]
     fn a_profile_an_older_brood_wrote_is_a_value_not_allowed() {
         let home = Home::new("older-profiles");
@@ -1476,7 +1477,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-logins-given-from-host API-settings-file-with-program-keys
+    // Verifies: SEC-logins-host-or-none API-settings-file-with-program-keys
     #[test]
     fn the_logins_of_a_folder_are_two_keys_and_logins_default_is_unknown() {
         let home = Home::new("login-keys");
@@ -1522,7 +1523,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(home.file()).unwrap(), before);
     }
 
-    // Verifies: SEC-logins-given-from-host
+    // Verifies: SEC-logins-host-or-none
     #[test]
     fn gh_follows_a_github_remote_where_logins_gh_is_auto_and_never_for_a_git_url() {
         let repo =
@@ -1562,7 +1563,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(repo);
     }
 
-    // Verifies: API-settings-file-with-program-keys SEC-logins-given-from-host
+    // Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
     #[test]
     fn one_trusted_source_is_set_and_taken_off_beside_the_others() {
         let home = Home::new("trust");
@@ -1600,21 +1601,28 @@ mod tests {
         assert_eq!(parse(LOGINS_TRUSTED, "host"), json!("host"));
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
-    fn git_profiles_are_set_whole_their_files_follow_and_one_in_use_stays() {
+    fn git_profiles_are_set_whole_no_file_follows_and_one_in_use_stays() {
         let home = Home::new("git-profiles");
         let env = home.env();
         let brood = home.0.join(".config/brood/git");
+        // The folder of a git profile that a container from before the volume binds
+        // (SEC-git-config-in-a-volume §17).
+        let bound = |name: &str| {
+            std::fs::create_dir_all(brood.join(name)).unwrap();
+            std::fs::write(brood.join(name).join("config"), "bound").unwrap();
+        };
         let text = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
         let both = parse(GIT_PROFILES, text);
         assert_eq!(both["work"]["email"], "me@work");
         change(&env, &set(GIT_PROFILES, both.clone())).unwrap();
-        for name in ["work", "play"] {
-            let file = std::fs::read_to_string(brood.join(name).join("config")).unwrap();
-            assert!(file.contains(&format!("me@{name}")), "{file}");
-        }
-        // A changed git profile's file is written anew in the same change, a removed one's goes.
+        // A change makes no folder of a git profile: a Workspace reads it at its next start (§12).
+        assert!(!brood.exists());
+        bound("work");
+        bound("play");
+        // A changed git profile's file is written anew where a container from before binds it, in
+        // the same change, and a removed one's folder goes.
         let work = json!({ "work": { "name": "Other", "email": "me@work" } });
         let nobody = || Named::Asked(Vec::new());
         change_naming(&env, &set(GIT_PROFILES, work.clone()), nobody()).unwrap();
@@ -1667,14 +1675,20 @@ mod tests {
             matches!(error, Err(SettingsError::AsksEngine(_))),
             "{error:?}"
         );
-        assert!(brood.join("play/config").is_file());
+        assert!(
+            Kept::read(&env)
+                .unwrap()
+                .git_profiles()
+                .contains_key("play")
+        );
         let three = json!({
             "work": { "name": "Me", "email": "me@work" },
             "play": { "name": "Me", "email": "me@play" },
             "home": { "name": "Me", "email": "me@home" },
         });
         change(&env, &set(GIT_PROFILES, three.clone())).unwrap();
-        assert!(brood.join("home/config").is_file() && brood.join("play").exists());
+        bound("play");
+        bound("home");
         change_naming(
             &env,
             &set(GIT_PROFILES, work.clone()),
@@ -1685,6 +1699,7 @@ mod tests {
         // Whether a change removes one is the file's to say, as it is, also where another key of
         // it holds what is not allowed.
         change(&env, &set(GIT_PROFILES, three)).unwrap();
+        bound("home");
         let mut values = read_object(&home.file()).unwrap();
         values.insert(START_CLAUDE.into(), json!("maybe"));
         write_whole(&home.file(), &values).unwrap();
@@ -1699,7 +1714,7 @@ mod tests {
         assert!(brood.join("home/config").is_file());
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
     fn a_change_of_another_key_leaves_the_git_profiles_of_a_faulty_file_alone() {
         let home = Home::new("git-faulty");
@@ -1712,8 +1727,10 @@ mod tests {
             ),
         )
         .unwrap();
+        // The folder a container from before the volume binds (SEC-git-config-in-a-volume §17).
         let work = home.0.join(".config/brood/git/work/config");
-        assert!(work.is_file());
+        std::fs::create_dir_all(work.parent().unwrap()).unwrap();
+        std::fs::write(&work, "bound").unwrap();
         let mut values = read_object(&home.file()).unwrap();
         values[GIT_PROFILES]["bad"] = json!({ "name": "" });
         write_whole(&home.file(), &values).unwrap();
@@ -1729,7 +1746,7 @@ mod tests {
         let error = change(&env, &set(START_GH, json!(false))).unwrap_err();
         assert!(matches!(&error, SettingsError::File(_)), "{error:?}");
         assert!(work.is_file());
-        // Mended, any change writes the files anew by their text.
+        // Mended, any change writes a bound git profile's file anew by its text.
         let mut values = read_object(&home.file()).unwrap();
         values[GIT_PROFILES].as_object_mut().unwrap().remove("bad");
         write_whole(&home.file(), &values).unwrap();
@@ -1742,7 +1759,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+    // Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
     #[test]
     fn a_key_of_git_names_no_login_and_no_wrong_git_profile() {
         let home = Home::new("git-refused");

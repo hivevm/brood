@@ -1,5 +1,5 @@
 //! `gh` placed into a Workspace from the copy this host keeps
-//! (OPS-programs-brought-from-host-copies §7).
+//! (OPS-programs-installed-from-host-copies §7).
 
 use std::io::Read;
 
@@ -42,7 +42,10 @@ pub async fn place<B: Backend>(
             output.trim()
         ));
     }
-    backend.upload(container, archive).await.map_err(failed)
+    backend
+        .upload(container, "/", archive)
+        .await
+        .map_err(failed)
 }
 
 /// The tar archive that puts the binary of `release`, an archive of `gh`, at `PATH`.
@@ -63,7 +66,7 @@ fn packed(release: impl Read) -> std::io::Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-programs-brought-from-host-copies
+    //! Verifies: OPS-programs-installed-from-host-copies
     use super::*;
     use crate::fake::FakeBackend;
     use std::io::{Seek, Write};

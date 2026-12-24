@@ -485,7 +485,7 @@ impl Backend for Fake {
             ..Default::default()
         })
     }
-    async fn upload(&self, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
+    async fn upload(&self, _: &str, _: &str, _: Vec<u8>) -> Result<(), CoreError> {
         Ok(())
     }
     // Rootless, so that a root user keeps Claude Code's login (OPS-claude-data-kept-per-workspace
@@ -939,10 +939,10 @@ async fn the_list_answers_any_client_with_the_token() {
         serde_json::json!([
             { "name": "alpha", "source": "/src/alpha", "state": "running", "container": "id-alpha",
               "display": false, "logins": null, "git": null, "claudeData": null,
-              "forwards": [] },
+              "again": {}, "forwards": [] },
             { "name": "beta", "source": "https://example.com/beta.git", "state": "exited", "container": "id-beta",
               "display": false, "logins": null, "git": null, "claudeData": null,
-              "forwards": [] }
+              "again": {}, "forwards": [] }
         ])
     );
 }
@@ -955,6 +955,8 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
         ("brood.display", "1"),
         ("brood.logins", "host:claude"),
         ("brood.git", "work"),
+        // It says where its source came from, so its display is the user's.
+        ("brood.from-url", "false"),
     ] {
         fake.containers.lock().unwrap()[0]
             .labels
@@ -971,10 +973,15 @@ async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
     let list = get("/api/v1/workspaces").await;
     assert_eq!(list[0]["display"], true);
     assert_eq!(list[0]["logins"], "host:claude");
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume
     assert_eq!(list[0]["git"], "work");
     assert_eq!(list[1]["git"], serde_json::Value::Null);
     assert_eq!(list[1]["display"], false);
+    // Verifies: API-workspace-rebuilt-from-its-definition
+    // A start that makes the container anew is named each choice it kept.
+    let again = serde_json::json!({ "logins": "host:claude", "git": "work", "display": true });
+    assert_eq!(list[0]["again"], again);
+    assert_eq!(list[1]["again"], serde_json::json!({}));
     // The test's environment names no display.
     let host = get("/api/v1/host/display").await;
     assert_eq!(host["available"], false);
@@ -1010,6 +1017,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         ("/api/v1/workspaces/alpha/terminal", vec![]),
         ("/api/v1/workspaces/alpha/sessions", vec![]),
         ("/api/v1/settings", vec![]),
+        ("/api/v1/version", vec![]),
         ("/api/v1/usual-logins", vec![]),
         ("/api/v1/workspaces/alpha/process?session=1", vec![]),
         (
@@ -1391,7 +1399,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
             break message;
         }
     };
-    // The test's home holds no login of the host (SEC-logins-given-from-host §9).
+    // The test's home holds no login of the host (SEC-logins-host-or-none §9).
     assert_eq!(
         phases,
         [
@@ -1488,7 +1496,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition reads a login's variable of the
@@ -1531,7 +1539,7 @@ async fn share_logins_reaches_the_start_of_a_git_url() {
     assert!(!phases.iter().any(|p| p == "logins-withheld"), "{phases:?}");
 }
 
-// Verifies: SEC-git-config-given-read-only
+// Verifies: SEC-git-config-in-a-volume
 #[tokio::test(flavor = "multi_thread")]
 async fn the_field_git_chooses_the_git_configuration_of_a_start() {
     let folder = scratch().join("src").join("git-field");
@@ -1570,7 +1578,7 @@ async fn the_field_git_chooses_the_git_configuration_of_a_start() {
     }
 }
 
-// Verifies: SEC-git-config-given-read-only API-settings-file-with-program-keys
+// Verifies: SEC-git-config-in-a-volume API-settings-file-with-program-keys
 #[tokio::test(flavor = "multi_thread")]
 async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     let home = scratch().join("home-of-git-profiles");
@@ -1587,7 +1595,12 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     let both = r#"{ "work": { "name": "Me", "email": "me@work" }, "play": { "name": "Me", "email": "me@play" } }"#;
     let (status, body) = patch(&format!(r#"{{ "git.profiles": {both} }}"#)).await;
     assert_eq!(status, 200, "{body}");
-    assert!(brood.join("work/config").is_file() && brood.join("play/config").is_file());
+    // A change writes no git profile's file: a Workspace reads it from its volume at its next
+    // start (SEC-git-config-in-a-volume §12).
+    assert!(!brood.exists());
+    // The folder of a git profile that a container from before the volume binds (§17).
+    std::fs::create_dir_all(brood.join("play")).unwrap();
+    std::fs::write(brood.join("play/config"), "bound").unwrap();
     // What breaks the rules is answered with 400, the private key unnamed.
     for (wrong, says) in [
         (
@@ -1702,7 +1715,7 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
     let url = "https://example.com/team/home-shared.git";
@@ -1735,7 +1748,7 @@ async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_sha
     }
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
     let served = Served::start(Fake::default()).await;
@@ -1772,7 +1785,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         );
     }
     // A refusal of another kind names no logins: a mount of a login is one of the home, which no
-    // choice of logins lifts (SEC-home-mounted-by-named-folders §8).
+    // choice of logins lifts (SEC-home-reached-by-named-folders §8).
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
     let request = serde_json::json!({
@@ -1793,7 +1806,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
     let served = Served::start(Fake::default()).await;
@@ -1815,7 +1828,7 @@ async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() 
     }
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -1907,7 +1920,7 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
-// Verifies: API-daemon-exposes-app-ports
+// Verifies: API-daemon-exposes-app-ports G-42
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_allowed() {
     let url = "https://example.com/team/exposes.git";
@@ -2022,7 +2035,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
@@ -2127,7 +2140,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -2366,7 +2379,7 @@ async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_li
     );
 }
 
-// Verifies: SEC-logins-given-from-host
+// Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     let home = scratch().join("home-of-logins");
@@ -2414,7 +2427,7 @@ async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     );
 }
 
-// Verifies: SEC-home-mounted-by-named-folders
+// Verifies: SEC-home-reached-by-named-folders
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
     let home = scratch().join("home-of-held");
@@ -4115,7 +4128,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_loopback_without() {
-    //! Verifies: API-daemon-exposes-app-ports
+    //! Verifies: API-daemon-exposes-app-ports G-42
     for exposed in [true, false] {
         let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
         let (inside, host) = (free_port(), free_port());
@@ -5472,6 +5485,21 @@ async fn the_cpus_of_the_engine_are_answered_as_it_reports_them() {
     assert!(body["error"].is_string(), "{body}");
 }
 
+// Verifies: API-ui-through-local-http-api
+#[tokio::test(flavor = "multi_thread")]
+async fn the_version_of_brood_serve_is_answered() {
+    let served = Served::start(Fake::with(TWO)).await;
+    let (status, body) = served.send("GET", "/api/v1/version").await;
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        (status, body),
+        (
+            200,
+            serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })
+        )
+    );
+}
+
 /// The chat shows what Claude Code thinks. No test here can run the page either: what it asks for
 /// is looked for in its scripts.
 #[test]
@@ -5516,7 +5544,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-given-from-host
+/// Verifies: SEC-logins-host-or-none
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");
@@ -5867,6 +5895,47 @@ fn kept_data(
         container.labels.insert("brood.claudeData".into(), label);
     }
     (home, data, fake)
+}
+
+#[tokio::test]
+async fn a_removal_removes_the_labelled_volume_of_git_without_asking_and_keeps_another() {
+    //! Verifies: SEC-git-config-in-a-volume
+    let fake = Fake::with(&[
+        ("alpha", "/src/alpha", "exited"),
+        ("beta", "/src/beta", "exited"),
+    ]);
+    // alpha's volume bears Brood's label; beta's name holds a volume of the user's own (§14).
+    for (name, labelled) in [("alpha", true), ("beta", false)] {
+        let labels = match labelled {
+            true => HashMap::from([("brood.source".into(), format!("/src/{name}"))]),
+            false => HashMap::new(),
+        };
+        fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
+            name: format!("brood-git-{name}"),
+            labels,
+            ..Default::default()
+        });
+    }
+    let served = Served::start(fake.clone()).await;
+    let (status, body) = served.delete("/api/v1/workspaces/alpha").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(
+        answer["gitVolume"]["removed"], "brood-git-alpha",
+        "{answer}"
+    );
+    assert_eq!(
+        *fake.changes.lock().unwrap(),
+        ["remove volume brood-git-alpha"]
+    );
+    let (status, body) = served.delete("/api/v1/workspaces/beta").await;
+    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert!(answer["gitVolume"].is_null(), "{answer}");
+    assert_eq!(fake.changes.lock().unwrap().len(), 1);
+    let volumes = fake.volumes.lock().unwrap();
+    assert!(volumes.iter().all(|v| v.name != "brood-git-alpha"));
+    assert!(volumes.iter().any(|v| v.name == "brood-git-beta"));
 }
 
 #[tokio::test]

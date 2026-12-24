@@ -549,7 +549,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: changes the list of trusted sources (SEC-logins-given-from-host §11, §14).
+/// `brood logins`: changes the list of trusted sources (SEC-logins-host-or-none §11, §14).
 async fn logins(action: LoginsAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -618,7 +618,7 @@ async fn change_settings(
     };
     if let Some(change) = change {
         let changes = [change];
-        // A git profile a container names stays (SEC-git-config-given-read-only §12): where the
+        // A git profile a container names stays (SEC-git-config-in-a-volume §15): where the
         // change removes one, the engine is asked, and the change is made again.
         match settings::change_naming(&env, &changes, settings::Named::NotAsked) {
             Err(settings::SettingsError::AsksEngine(_)) => {
@@ -658,8 +658,8 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
     let wanted = Wanted::of(&start.request);
     let into = start.into.clone();
     // `start` connects to the engine only after the checks that need none, so that a refused
-    // definition starts nothing (API-subset-grown-by-accepted-adrs §9,
-    // SEC-logins-given-from-host §3, SEC-engine-socket-kept-out §3).
+    // definition starts nothing (API-definition-subset-grown-by-adrs §9,
+    // SEC-logins-host-or-none §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -1181,6 +1181,14 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
         workspace::short(&removed.container),
         removed.source
     );
+    // Its volume of git's configuration goes without a question; a fault is said, and the data of
+    // Claude Code is handled all the same (SEC-git-config-in-a-volume §14).
+    if let Some(line) = brood_core::git_config::remove_after_workspace(&backend, name)
+        .await
+        .said()
+    {
+        println!("{line}");
+    }
     let Some(folder) = folder else {
         return Ok(());
     };

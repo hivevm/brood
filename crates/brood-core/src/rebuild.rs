@@ -6,17 +6,16 @@
 use std::path::Path;
 
 use crate::aside::Aside;
-use crate::display::has_display;
-use crate::logins::logins_of_label;
+use crate::kept::{Chosen, Kept};
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
 };
 use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
-/// as they are now, as `request` asks, and with the logins and the display the old one had where
-/// `request` names no other (API-workspace-rebuilt-from-its-definition §1, §5). Until the new one
-/// can be created, the old one stays as it is (§4).
+/// as they are now, as `request` asks, and with the choices the old one kept, by `Kept::again`,
+/// where `request` names no other (API-workspace-rebuilt-from-its-definition §1, §5). Until the
+/// new one can be created, the old one stays as it is (§4).
 pub async fn rebuild<B: Backend>(
     backend: &B,
     name: &str,
@@ -29,14 +28,17 @@ pub async fn rebuild<B: Backend>(
     let mut settled: Settled = request.into();
     let found = find(backend, name).await?;
     let labels = backend.inspect(&found.container).await?.labels;
-    // A label naming a profile is refused, but where this rebuild names a choice (§5).
-    let had = logins_of_label(&labels, name, settled.request.logins.is_some())?;
-    settled.request.logins = settled.request.logins.take().or(had);
-    // The git configuration carries over the same way; one without the label gets a new
-    // Workspace's (SEC-git-config-given-read-only §2, §11).
-    let had_git = crate::git_config::git_of_label(&labels, name, settled.request.git.is_some())?;
-    // A git profile the settings no longer hold is made anew only by a choice (§11).
-    if let Some(crate::git_config::Git::Profile(gone)) = &had_git
+    // A label naming no choice is refused, but where this rebuild names that choice (§5).
+    let chosen = Chosen {
+        logins: settled.request.logins.is_some(),
+        git: settled.request.git.is_some(),
+    };
+    let had = Kept::read(&labels, name, chosen)?.again();
+    // The logins and git's configuration carry over where the call names none; a container without
+    // a label gets a new Workspace's (SEC-git-config-in-a-volume §2, §12).
+    settled.request.logins = settled.request.logins.take().or(had.logins);
+    // A git profile the settings no longer hold is made anew only by a choice (§12).
+    if let Some(crate::git_config::Git::Profile(gone)) = &had.git
         && settled.request.git.is_none()
         && !settled.filled.git_profiles.contains_key(gone)
     {
@@ -46,7 +48,7 @@ pub async fn rebuild<B: Backend>(
              with a choice"
         )));
     }
-    settled.request.git = settled.request.git.take().or(had_git);
+    settled.request.git = settled.request.git.take().or(had.git);
     let folder = Path::new(&found.source);
     // Its container says where a source came from. One of a brood before that label does not, and
     // a repository of it counts as a Git URL's: the record may lack its clone.
@@ -54,7 +56,7 @@ pub async fn rebuild<B: Backend>(
     let from_url = origin.from_url;
     // Before the label of the source, an image could name the display in Brood's place.
     let trusted = !from_url || origin.labelled;
-    if has_display(&labels) && !trusted && !settled.request.display {
+    if had.display && !trusted && !settled.request.display {
         progress(Phase::NotApplied(
             "the display, since this container does not say whether the user or its image asked \
              for it; `brood rebuild --display` gives it"
@@ -71,7 +73,7 @@ pub async fn rebuild<B: Backend>(
         progress,
     )
     .await?;
-    let had_display = has_display(&labels) && trusted;
+    let had_display = had.display && trusted;
     let up = replace(
         backend,
         workspace::with_programs(plan, env),
@@ -207,8 +209,16 @@ mod tests {
         .await
     }
 
+    /// The calls of the engine, without the pull of the image that writes the volume of git's
+    /// configuration and the write, whose order a test of its own decides
+    /// (SEC-git-config-in-a-volume §6, §13).
     fn calls(backend: &FakeBackend) -> Vec<String> {
-        backend.calls.lock().unwrap().clone()
+        let writer = format!("pull {}", crate::git::HELPER_IMAGE);
+        let calls = backend.calls.lock().unwrap().clone();
+        calls
+            .into_iter()
+            .filter(|c| *c != writer && c != "write brood-git-alpha")
+            .collect()
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
@@ -224,8 +234,11 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             calls(&backend),
+            // The volume of git's configuration is made before the trial (SEC-git-config-in-a-volume
+            // §5).
             [
                 "pull fedora",
+                "volume brood-git-alpha",
                 "create",
                 "remove new1",
                 "remove new0",
@@ -261,7 +274,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-home-reached-by-named-folders API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
         let (alpha, env) = source("home-mount", IMAGE);
@@ -323,7 +336,10 @@ mod tests {
         again(&backend, &env, Request::default(), false)
             .await
             .unwrap_err();
-        assert_eq!(calls(&backend), ["pull debian", "create"]);
+        assert_eq!(
+            calls(&backend),
+            ["pull debian", "volume brood-git-alpha", "create"]
+        );
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
@@ -337,6 +353,7 @@ mod tests {
                 &[
                     "pull debian",
                     "pause new0",
+                    "volume brood-git-alpha",
                     "create",
                     "remove new1",
                     "remove new0",
@@ -350,7 +367,13 @@ mod tests {
             ),
             (
                 "no-create",
-                &["pull debian", "pause new0", "create", "unpause new0"],
+                &[
+                    "pull debian",
+                    "pause new0",
+                    "volume brood-git-alpha",
+                    "create",
+                    "unpause new0",
+                ],
             ),
             ("no-pause", &["pull debian", "pause new0"]),
         ] {
@@ -492,7 +515,7 @@ mod tests {
             assert!(error.contains("since brood checked it"), "{error}");
             let expected: &[&str] = match late {
                 false => &[],
-                true => &["create", "remove new1"],
+                true => &["volume brood-git-alpha", "create", "remove new1"],
             };
             // The old container stays, or else the clone would pass for a local folder.
             let expected = [&["pull debian", "pause new0"], expected, &["unpause new0"]].concat();
@@ -500,7 +523,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-38
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -523,7 +546,100 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace
+    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-git-config-in-a-volume
+    // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
+    #[tokio::test]
+    async fn a_rebuild_without_options_keeps_each_choice_of_the_old_container() {
+        use crate::git_config::Git;
+        let definition = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320",
+            "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        let (alpha, env) = source("kept", definition);
+        let backend = FakeBackend::default();
+        let request = Request {
+            logins: Some(Logins::parse("host:claude").unwrap()),
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        let source = alpha.display().to_string();
+        start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1:1",
+            &env,
+            request,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let mut backend = backend;
+        let made = backend
+            .created
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .labels
+            .clone();
+        backend.info.labels = made;
+        // The display is the user's, and no host here gives it, so the rebuild names it.
+        let labels = &mut backend.info.labels;
+        labels.insert(DISPLAY_LABEL.into(), "1".into());
+        let old = Kept::read(&backend.info.labels, "alpha", Chosen::default()).unwrap();
+        let notes = Mutex::new(Vec::new());
+        let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
+        rebuild(
+            &backend,
+            "alpha",
+            "1:1",
+            &env,
+            Request::default(),
+            false,
+            &progress,
+        )
+        .await
+        .unwrap();
+        let created = backend
+            .created
+            .lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .labels
+            .clone();
+        let new = Kept::read(&created, "alpha", Chosen::default()).unwrap();
+        let notes = notes.into_inner().unwrap();
+        // Each field the old container kept, none of them a new Workspace's choice, and that the
+        // new one has it. The logins, git, and the display carry over by `Kept::again`. The folder
+        // of Claude Code's data follows the setting and the name, and the addresses and the host's
+        // ports follow the Definition (OPS-claude-data-kept-per-workspace §1, §9,
+        // API-workspace-rebuilt-from-its-definition §6): with those unchanged here, their equality
+        // pins that the rebuild keeps them. A field added to `Kept` fails to compile here until it
+        // is treated.
+        let Kept {
+            logins,
+            display,
+            git,
+            claude_data,
+            exposed,
+            host_ports,
+        } = old;
+        assert_eq!(logins, Some(Logins::parse("host:claude").unwrap()));
+        assert_eq!(new.logins, logins);
+        assert!(display);
+        assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
+        assert_eq!(git, Some(Git::None));
+        assert_eq!(new.git, git);
+        assert!(claude_data.is_some());
+        assert_eq!(new.claude_data, claude_data);
+        assert!(!exposed.is_empty());
+        assert_eq!(new.exposed, exposed);
+        assert_eq!(host_ports, [9222]);
+        assert_eq!(new.host_ports, host_ports);
+    }
+
+    // Verifies: OPS-claude-data-kept-per-workspace G-34 G-38
     #[tokio::test]
     async fn a_login_withheld_from_root_comes_back_by_a_rebuild_with_logins_host() {
         let (alpha, env) = source("root", r#"{ "image": "debian" }"#);
@@ -595,7 +711,7 @@ mod tests {
         assert_eq!(label(&backend), "host");
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn the_git_configuration_carries_over_and_an_option_wins() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -640,7 +756,166 @@ mod tests {
         assert_eq!(label(&backend), "none");
     }
 
-    // Verifies: SEC-git-config-given-read-only
+    // Verifies: SEC-git-config-in-a-volume G-38
+    #[tokio::test]
+    async fn a_rebuild_writes_the_volume_once_the_old_container_is_gone_and_none_removes_it() {
+        use crate::git_config::Git;
+        let (alpha, env) = source("git-volume", IMAGE);
+        let mut backend = started(&alpha, &env).await;
+        let at = |calls: &[String], call: &str| {
+            calls
+                .iter()
+                .position(|c| c == call)
+                .unwrap_or_else(|| panic!("{call}: {calls:?}"))
+        };
+        let old = backend.containers.lock().unwrap()[0].id.clone();
+        // An engine that cannot pull the writer's image keeps the old container (§8).
+        backend.pull_fails = Some((crate::git::HELPER_IMAGE.into(), "offline".into()));
+        let error = again(&backend, &env, Request::default(), false)
+            .await
+            .map(|up| up.name)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("brood-git-alpha") && error.contains("offline"),
+            "{error}"
+        );
+        let calls = backend.calls.lock().unwrap().clone();
+        assert!(!calls.contains(&format!("remove {old}")), "{calls:?}");
+        assert_eq!(backend.containers.lock().unwrap()[0].id, old);
+        backend.pull_fails = None;
+        backend.calls.lock().unwrap().clear();
+        again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap();
+        let calls = backend.calls.lock().unwrap().clone();
+        // Made before any container mounts it, the trial's included; written once the old
+        // container, which mounts it too, is gone (§5, §6).
+        assert!(
+            at(&calls, "volume brood-git-alpha") < at(&calls, "create"),
+            "{calls:?}"
+        );
+        let removed = at(&calls, &format!("remove {old}"));
+        assert!(removed < at(&calls, "write brood-git-alpha"), "{calls:?}");
+        // A rebuild to none removes it after the old container (§13).
+        let old = backend.containers.lock().unwrap()[0].id.clone();
+        backend.calls.lock().unwrap().clear();
+        let request = Request {
+            git: Some(Git::None),
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+        let calls = backend.calls.lock().unwrap().clone();
+        let gone = at(&calls, "remove volume brood-git-alpha");
+        assert!(at(&calls, &format!("remove {old}")) < gone, "{calls:?}");
+        assert!(!calls.iter().any(|c| c.starts_with("write ")), "{calls:?}");
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(
+            !created
+                .mounts
+                .iter()
+                .any(|m| m.target.starts_with("/brood/git"))
+        );
+        assert!(
+            backend
+                .made_volumes
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|(n, _)| n != "brood-git-alpha")
+        );
+    }
+
+    // Verifies: SEC-git-config-in-a-volume G-38
+    #[tokio::test]
+    async fn a_container_from_before_the_volume_starts_with_its_copy_and_a_rebuild_moves_it() {
+        use crate::git_config::{GIT_LABEL, HOST_TARGET, PROFILE_TARGET};
+        use std::os::unix::fs::PermissionsExt;
+        let (alpha, env) = source("git-before", IMAGE);
+        let home = alpha.parent().unwrap().to_path_buf();
+        std::fs::create_dir_all(home.join(".config/git")).unwrap();
+        std::fs::write(home.join(".config/git/config"), "[user]\n\tname = Host\n").unwrap();
+        let work = serde_json::json!({ "work": { "name": "Me", "email": "me@work" } });
+        crate::settings::change(
+            &env,
+            &[(crate::settings::GIT_PROFILES.into(), Some(work.clone()))],
+        )
+        .unwrap();
+        let mut backend = started(&alpha, &env).await;
+        // The container as a brood before the volume made it: a bind of the copy and of the git
+        // profile's folder, and no volume (§17).
+        let git = home.join(".config/brood/git");
+        let bind = |folder: &str, target: &str| {
+            (git.join(folder).display().to_string(), target.to_string())
+        };
+        backend.info.binds = vec![bind("host", HOST_TARGET), bind("work", PROFILE_TARGET)];
+        backend.info.labels.insert(GIT_LABEL.into(), "work".into());
+        for container in backend.containers.lock().unwrap().iter_mut() {
+            container.state = "exited".into();
+        }
+        let writes = backend.git_writes.lock().unwrap().len();
+        let source = alpha.display().to_string();
+        let up = start(
+            || Ok(&backend),
+            &source,
+            None,
+            "1000:1000",
+            &env,
+            Request::default(),
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(up.outcome, Outcome::Started);
+        // Its copy on the host is written anew, each folder 0700 and each file 0600; its volume,
+        // which it has not, is not written.
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes);
+        let mode = |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        for folder in ["host", "work"] {
+            assert_eq!(mode(&git.join(folder)), 0o700, "{folder}");
+        }
+        for file in ["host/config", "host/system", "work/config"] {
+            assert_eq!(mode(&git.join(file)), 0o600, "{file}");
+        }
+        let text = std::fs::read_to_string(git.join("work/config")).unwrap();
+        assert!(text.contains("me@work"), "{text}");
+        // A rebuild makes it anew with the volume, and binds nothing under brood/git.
+        let settled = Settled {
+            request: Request::default(),
+            filled: crate::settings::Filled {
+                git_profiles: crate::git_config::profiles_of(&work).unwrap(),
+                ..crate::settings::Filled::default()
+            },
+        };
+        rebuild(
+            &backend,
+            "alpha",
+            "1000:1000",
+            &env,
+            settled,
+            false,
+            &|_| {},
+        )
+        .await
+        .unwrap();
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert_eq!(created.labels[GIT_LABEL], "work");
+        let mounted: Vec<_> = created
+            .mounts
+            .iter()
+            .filter(|m| m.target.starts_with("/brood/git"))
+            .map(|m| (m.kind, m.source.clone().unwrap(), m.target.as_str()))
+            .collect();
+        let volume = (
+            brood_devcontainer::MountKind::Volume,
+            "brood-git-alpha".to_string(),
+            "/brood/git",
+        );
+        assert_eq!(mounted, [volume]);
+        assert_eq!(backend.git_writes.lock().unwrap().len(), writes + 1);
+    }
+
+    // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
         use crate::git_config::{GIT_LABEL, Git};
@@ -702,7 +977,7 @@ mod tests {
         assert_eq!(label(), "host");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-given-from-host
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none
     #[tokio::test]
     async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
         // One that names a profile of an older brood, and one that is no choice at all.
@@ -740,7 +1015,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-home-mounted-by-named-folders G-38
+    // Verifies: SEC-home-reached-by-named-folders G-38
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
         let (alpha, env) = source("held", IMAGE);
@@ -794,7 +1069,7 @@ mod tests {
         assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {
         let (alpha, env) = source("display", IMAGE);
@@ -819,7 +1094,7 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
     #[tokio::test]
     async fn the_display_an_image_names_is_no_display_of_the_old_container() {
         let (alpha, env) = source("display-of-image", IMAGE);
@@ -872,6 +1147,7 @@ mod tests {
             format!("tag {tag} {aside}"),
             format!("untag {tag}"),
             format!("build {tag}"),
+            "volume brood-git-alpha".into(),
             "create".into(),
             "remove new3".into(),
             "remove new2".into(),
@@ -920,7 +1196,7 @@ mod tests {
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
             // The data lies outside the home, which no mount reaches
-            // (SEC-home-mounted-by-named-folders §1).
+            // (SEC-home-reached-by-named-folders §1).
             let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
             let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();

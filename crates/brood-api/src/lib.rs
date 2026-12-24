@@ -426,6 +426,7 @@ fn router_with<B: Backend + 'static>(
         )
         .route("/api/v1/usage", get(usage_of_all::<B>))
         .route("/api/v1/usage/brood", get(usage_of_brood::<B>))
+        .route("/api/v1/version", get(version))
         .route("/api/v1/workspaces/{name}/usage", get(usage_of_one::<B>))
         .route(
             "/api/v1/workspaces/{name}/storage",
@@ -566,14 +567,43 @@ pub struct WorkspaceView {
     /// The logins its container was created with, so that a client can create it anew with them.
     pub logins: Option<String>,
     /// The choice of git its container was created with, so that a client can start it with it
-    /// (SEC-git-config-given-read-only §11, §14).
+    /// (SEC-git-config-in-a-volume §12, §18).
     pub git: Option<String>,
     /// Its folder of Claude Code's data, which its removal may keep
     /// (OPS-claude-data-kept-per-workspace §10).
     #[serde(rename = "claudeData")]
     pub claude_data: Option<String>,
+    /// The fields of a start that give a new container the choices this one kept, for a client
+    /// whose rebuild found the container gone (API-workspace-rebuilt-from-its-definition §5).
+    pub again: AgainView,
     /// The ports the daemon forwards for it, each with the error that keeps it closed.
     pub forwards: Vec<ForwardView>,
+}
+
+/// The choices of `kept::Again`, named as the fields of a start (`StartOptions`) name them.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct AgainView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub logins: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub display: bool,
+}
+
+impl From<brood_core::kept::Again> for AgainView {
+    fn from(again: brood_core::kept::Again) -> Self {
+        let brood_core::kept::Again {
+            logins,
+            git,
+            display,
+        } = again;
+        Self {
+            logins: logins.map(|l| l.to_string()),
+            git: git.map(|g| g.to_string()),
+            display,
+        }
+    }
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
@@ -623,6 +653,7 @@ impl From<Workspace> for WorkspaceView {
             logins: w.logins,
             git: w.git,
             claude_data: w.claude_data,
+            again: w.again.into(),
             forwards: Vec::new(),
         }
     }
@@ -1107,6 +1138,11 @@ async fn usage_of_brood<B: Backend>(State(shared): State<Arc<Shared<B>>>) -> Res
     .into_response()
 }
 
+/// `GET /api/v1/version`: the version of this `brood serve`, which the web UI's *About* shows.
+async fn version() -> Response {
+    axum::Json(serde_json::json!({ "version": env!("CARGO_PKG_VERSION") })).into_response()
+}
+
 /// `GET /api/v1/workspaces/{name}/usage`: what the running Workspace `name` uses now, with the
 /// peaks and the limit of CPUs its Brood Server reads (API-workspace-usage §2, §3).
 async fn usage_of_one<B: Backend>(
@@ -1441,13 +1477,13 @@ struct StartOptions {
     #[serde(rename = "allowExposure", default)]
     allow_exposure: bool,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:gh`
-    /// (SEC-logins-given-from-host §2).
+    /// (SEC-logins-host-or-none §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
     share_logins: bool,
     /// The git configuration a new Workspace gets: `host`, `none`, or a git profile's name;
-    /// `git.default` where left out (SEC-git-config-given-read-only §2).
+    /// `git.default` where left out (SEC-git-config-in-a-volume §2).
     git: Option<String>,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     #[serde(default)]
@@ -1597,7 +1633,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 
 /// Why a start ended: its message, and what a client can allow or give for another start
 /// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
-/// SEC-logins-given-from-host §4).
+/// SEC-logins-host-or-none §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
@@ -1869,6 +1905,7 @@ async fn claude<B: Backend>(
         logins: None,
         git: None,
         claude_data: None,
+        again: Default::default(),
     };
     args.extend(request.args);
     let argv = claude_argv(&shared.claude, &args);
@@ -2054,7 +2091,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-given-from-host §10).
+    // The file of a login is refused there (SEC-logins-host-or-none §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -2430,6 +2467,18 @@ async fn remove<B: Backend>(
         Ok(removed) => removed,
         Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
     };
+    // Its volume of git's configuration goes without a question; a fault is answered, and stops
+    // nothing else of the removal (SEC-git-config-in-a-volume §14).
+    let git_volume =
+        match brood_core::git_config::remove_after_workspace(&shared.backend, &name).await {
+            brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
+            brood_core::git_config::VolumeGone::Removed(volume) => {
+                serde_json::json!({ "removed": volume })
+            }
+            brood_core::git_config::VolumeGone::Stays { volume, why } => {
+                serde_json::json!({ "kept": volume, "error": why })
+            }
+        };
     // The folder goes only once the container is gone, and only where it was asked for.
     let label = removed.claude_data.clone().filter(|l| !l.is_empty());
     let data = match (label, remove_data) {
@@ -2472,6 +2521,7 @@ async fn remove<B: Backend>(
         "container": removed.container,
         "source": removed.source,
         "claudeData": data,
+        "gitVolume": git_volume,
     }))
     .into_response()
 }
@@ -2851,7 +2901,7 @@ mod tests {
 
     #[test]
     fn an_exposed_app_port_is_served_on_its_address_at_its_host_port_and_linked_there() {
-        //! Verifies: API-daemon-exposes-app-ports
+        //! Verifies: API-daemon-exposes-app-ports G-42
         use brood_core::AppPort;
         let pair = |host, container| AppPort {
             host,

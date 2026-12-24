@@ -1,6 +1,6 @@
 # SEC-git-config-given-read-only: Each new Workspace gets a git configuration, chosen at its start among the host's and git profiles, mounted read-only, with `gh` as git's credential helper for GitHub
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md)
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the folder `brood/git` in the host user's configuration, the keys `git.*` of `brood/settings.json`, every command that creates a Workspace

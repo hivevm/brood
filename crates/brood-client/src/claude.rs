@@ -1,5 +1,5 @@
 //! Claude Code in a Workspace: whether its user has it, its install from the host's copy or with
-//! Anthropic's own installer, and the command that runs it (OPS-programs-brought-from-host-copies).
+//! Anthropic's own installer, and the command that runs it (OPS-programs-installed-from-host-copies).
 
 use crate::{ClientError, Connection, ProcessEvent};
 
@@ -324,7 +324,7 @@ impl Connection {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-programs-brought-from-host-copies
+    //! Verifies: OPS-programs-installed-from-host-copies
     use super::*;
     use std::path::{Path, PathBuf};
 
