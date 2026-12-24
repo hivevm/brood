@@ -135,6 +135,16 @@ impl Page {
         Some(page)
     }
 
+    /// Loads the page again, and waits until it loaded. A page that navigates while it is asked
+    /// fails the question, so the reload is the browser's, not one of the page's scripts.
+    async fn reload(&mut self) {
+        self.loaded = false;
+        self.call("Page.reload", json!({})).await;
+        while !self.loaded {
+            self.next("the load of the page again").await;
+        }
+    }
+
     /// The next message of the browser, which notes what it says of the page.
     async fn next(&mut self, waiting_for: &str) -> Value {
         loop {
@@ -1682,11 +1692,9 @@ async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
     page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
         .await;
     assert_eq!(offered(&mut page).await, kept);
-    page.run("window.before = true; location.reload()").await;
-    page.until(
-        r##"window.before === undefined && document.querySelector('#workspaces [data-name="alpha"]') !== null"##,
-    )
-    .await;
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
     page.run(OPEN_CHAT).await;
     assert_eq!(offered(&mut page).await, kept);
     let initialized = controls_until(&home, &["initialize"], |_| true).await;
@@ -2253,14 +2261,12 @@ async fn kept_with_gone(served: &Served, case: &str) -> Option<Page> {
         .await;
     page.run(&format!(
         r#"localStorage.setItem("brood.chat.alpha", JSON.stringify({{
-            form: 2, conversation: "{GONE}", messages: [], options: {CHOSEN} }}));
-           window.before = true; location.reload()"#
+            form: 2, conversation: "{GONE}", messages: [], options: {CHOSEN} }}))"#
     ))
     .await;
-    page.until(
-        r##"window.before === undefined && document.querySelector('#workspaces [data-name="alpha"]') !== null"##,
-    )
-    .await;
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
     page.run(OPEN_CHAT).await;
     // A dialog would stop the page; what it says shows in the failure.
     page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
