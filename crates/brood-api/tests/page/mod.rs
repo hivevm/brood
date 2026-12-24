@@ -1374,6 +1374,23 @@ async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
     assert_eq!(started.lines().count(), 1, "{started}");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn the_sidebar_is_as_wide_as_claude_s() {
+    let (home, _, claude) = conversations("page-sidebar");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "sidebar").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    // In a window wider than 64rem, as the page tests open it.
+    assert_eq!(
+        page.ask("document.getElementById('sidebar').getBoundingClientRect().width")
+            .await,
+        Ok(json!(288))
+    );
+}
+
 /// The page of a question of `AskUserQuestion` that shows, and its rows.
 const SHOWN: &str = "document.querySelector('#questions .question .page:not([hidden])')";
 
