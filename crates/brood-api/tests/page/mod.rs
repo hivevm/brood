@@ -1639,6 +1639,7 @@ async fn a_refused_model_gives_back_the_effort_it_dropped() {
     })
     .await;
     assert_eq!(asked[0]["subtype"], "set_model", "{asked:?}");
+    assert_eq!(asked[0]["model"], "haiku", "{asked:?}");
     let last = asked.last().unwrap();
     assert_eq!(last["settings"]["effortLevel"], "high", "{asked:?}");
     assert_eq!(
@@ -1704,7 +1705,8 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
     let width = |id: &str| format!("document.getElementById('{id}').getBoundingClientRect().width");
     // In a window wider than 64rem, as the page tests open it.
     assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
-    // In one of 60rem too, at the page's rem of 15, where the details keep their 16rem.
+    // In a window of 900 pixels too, inside the 64rem (1024 pixels) of the narrow block, where the
+    // details keep their 16rem.
     page.call(
         "Emulation.setDeviceMetricsOverride",
         json!({ "width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false }),
