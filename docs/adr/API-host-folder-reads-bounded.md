@@ -1,6 +1,6 @@
 # API-host-folder-reads-bounded: Brood gives up a host folder that does not answer within 10 seconds, and runs at most 16 reads of folders at once
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-24
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/src/bounded.rs` and each read of a host folder through it in `crates/brood-core/` and `crates/brood-api/`, the folders, disks, and start preview endpoints of the API, and every command that starts or rebuilds a Workspace or clones a Git URL into a host folder
