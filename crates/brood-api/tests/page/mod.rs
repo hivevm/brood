@@ -2119,10 +2119,19 @@ async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
     //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
-    let (home, _, claude) = conversations("page-gone-unknown");
+    use std::os::unix::fs::PermissionsExt;
+    let (home, transcripts, claude) = conversations("page-gone-unknown");
     speaking(&home, &claude);
-    // Without it, nobody knows which conversations run, and the list says so.
-    std::fs::remove_file(home.join("agents.json")).unwrap();
+    // A folder of transcripts that cannot be read fails the list; its mode comes back however the
+    // test ends, so that the next run can remove it.
+    struct Unreadable(std::path::PathBuf);
+    impl Drop for Unreadable {
+        fn drop(&mut self) {
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+    std::fs::set_permissions(&transcripts, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let _unreadable = Unreadable(transcripts);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = kept_with_gone(&served, "gone-unknown").await else {
         return;

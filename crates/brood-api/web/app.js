@@ -2624,7 +2624,6 @@ async function openClaude(workspace, chat) {
         if (claude.over) {
           // A conversation whose transcript the list could not tell is gone, as Claude Code says.
           if (chat.conversation && claude.startupFailure === "resume_target_not_found") {
-            forget(chat);
             begunAnew(name, chat);
             isCopy = false;
             continue;
