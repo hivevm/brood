@@ -33,11 +33,10 @@ pub async fn within<T: Send + 'static>(
     within_of(&PENDING, patience, read).await
 }
 
-/// `within`, but counted in `pending` in place of the process's count, such as one a test makes.
+/// `within`, but counted in `pending` in place of the process's count, such as a hold's.
 /// A read takes its place before its thread starts, and frees it when its thread ends, also by a
 /// panic: a place stands for a thread.
-#[doc(hidden)]
-pub async fn within_of<T: Send + 'static>(
+async fn within_of<T: Send + 'static>(
     pending: &'static Pending,
     patience: Duration,
     read: impl FnOnce() -> Result<T, Error> + Send + 'static,
@@ -95,15 +94,13 @@ pub const MOST_PENDING: usize = 16;
 /// The bounded reads that have not answered yet: the process has one such count for all its reads,
 /// `PENDING`, and a test may make one of its own. A read of a folder a test holds counts in the
 /// hold's count, so that the holds of tests side by side never fill the process's count.
-#[doc(hidden)]
 #[derive(Default)]
-pub struct Pending {
+struct Pending {
     reads: Mutex<usize>,
 }
 
 /// The count of the process.
-#[doc(hidden)]
-pub static PENDING: Pending = Pending {
+static PENDING: Pending = Pending {
     reads: Mutex::new(0),
 };
 
