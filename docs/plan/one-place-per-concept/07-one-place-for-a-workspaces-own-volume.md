@@ -42,5 +42,5 @@ fix.
 
 ## Mode
 
-with the human: the module's name and whether removal moves with it are a choice of shape no ADR
-decides.
+with the human: the module's name is a choice of shape no ADR decides; the removal moves in
+ticket 08.

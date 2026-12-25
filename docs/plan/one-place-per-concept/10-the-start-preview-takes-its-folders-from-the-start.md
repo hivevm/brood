@@ -10,13 +10,13 @@ record. It composes that folder itself:
 - for a local folder, `workspace::source_folder` and `name_of_folder`, as `plan_folder` does in
   `workspace.rs`.
 
-So the two agree only while both sides are kept in step by hand. One function of `brood-core`
-names the folder and the name of a start from its request, and both the start and the preview
-call it. The page keeps no path rule of its own: `app.js` still cuts a trailing slash as a
-fallback (about line 945).
+So the two agree only while both sides are kept in step by hand. One function of `brood-core`,
+beside the steps before a start of ticket 09, names the folder and the name of a start from its
+request, and both the start and the preview call it. The page keeps no path rule of its own:
+`app.js` still cuts a trailing slash as a fallback (about line 945).
 
-Evidence: three fixes in scope were each a preview that named another folder than the start
-recorded: 431d64a4, 97074bff, and 97495457.
+Evidence: three fixes of the design revision of 2026-12-25 were each a preview that named another
+folder than the start recorded: 431d64a4, 97074bff, and 97495457.
 
 ## Acceptance criteria
 
@@ -36,7 +36,7 @@ recorded: 431d64a4, 97074bff, and 97495457.
 
 ## Blocked by
 
-- None (can start immediately)
+- docs/plan/one-place-per-concept/09-the-steps-before-a-start-stand-once-in-core.md
 
 ## Mode
 
