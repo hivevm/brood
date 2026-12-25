@@ -4023,6 +4023,11 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     }
     std::fs::write(&go, "").unwrap();
     logged(&served, &received, &["after-the-client-left"]).await;
+    // The watcher that takes the Session up reads its kept output from the start, which it sends
+    // after the line ahead of it, so the line sent before the client left arrives twice. The
+    // maintainer accepted the second copy for now; ticket 15 of one-place-per-concept removes it.
+    assert_eq!(times_logged(&received, "before-the-client-left"), 2);
+    assert_eq!(times_logged(&received, "after-the-client-left"), 1);
 }
 
 /// The answer of `GET /api/v1/telemetry` once `holds` is true of it, within 20 seconds.
