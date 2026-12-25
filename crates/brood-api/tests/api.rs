@@ -3925,7 +3925,7 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
     let watched = scratch().join("watched-for-the-export");
     let _ = std::fs::remove_file(&watched);
     let script = format!(
-        "until [ -e {} ]; do sleep 0.05; done; echo left-by-its-client; exit 5",
+        "until [ -e '{}' ]; do sleep 0.05; done; echo left-by-its-client; exit 5",
         watched.display()
     );
     let argv = ["sh".to_string(), "-c".to_string(), script];
