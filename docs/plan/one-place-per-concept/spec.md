@@ -116,7 +116,7 @@ Three suspected defects are verified first, since each could change what the lat
 - The backlog entry on the checks of a start that read the folder unbounded. Ticket 13 touches the
   same checks and names it to the human.
 - Any change of what a start, a rebuild, or a removal does for the user, except the drifts the
-  human decides.
+  human decides, and ticket 21, which the maintainer added on 2026-12-25 from a backlog entry.
 
 ## ADR impact
 

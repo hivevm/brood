@@ -24,8 +24,8 @@ Evidence: three fixes in a row in these functions after 146ed171 brought them: f
 
 - Touches: `crates/brood-api/web/claude.js`, `crates/brood-api/web/app.js`,
   `crates/brood-api/tests/page/mod.rs`
-- API-chat-on-one-open-claude; the backlog entry
-  `docs/backlog/an-older-claude-code-in-a-workspace-stays.md`, which touches the same functions
+- API-chat-on-one-open-claude; ticket 21 of this plan, on an older Claude Code, comes after this
+  one and changes these functions
 
 ## Blocked by
 
@@ -33,6 +33,8 @@ Evidence: three fixes in a row in these functions after 146ed171 brought them: f
 
 ## Mode
 
-with the human: the page tests that decide it run only where a browser is found, which CI has.
+with the human: the page tests that decide it run only where a browser is found, which only CI
+has, so a session sees them decide only after a push, and each push needs the human's instruction
+(NUC-main-only-via-pr §2).
 On 2026-12-25 the maintainer decided that this ticket goes before ticket 21, which fixes the model
 list a new chat takes over in the functions this one moves.
