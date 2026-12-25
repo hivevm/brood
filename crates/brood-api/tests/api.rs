@@ -214,6 +214,12 @@ impl Log {
         lines.len()
     }
 
+    /// Opens the log before any line is written, as a running container's is: a reader waits for
+    /// its first line, rather than reading the one line of a log nobody writes.
+    fn open(&self) {
+        self.0.lines.lock().unwrap().get_or_insert_default();
+    }
+
     /// Holds every reader before its next line, or lets them go on.
     fn hold(&self, held: bool) {
         self.0.held.store(held, std::sync::atomic::Ordering::SeqCst);
@@ -3901,6 +3907,63 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     );
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
+    //! Verifies: API-sessions-resume-where-stopped OPS-one-collector-shown-per-signal G-30
+    let (url, received) = collector().await;
+    let fake = Fake::with(TWO);
+    let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
+    let auth = [("Authorization", served.bearer())];
+    let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, _, _) = served.get("/api/v1/workspaces/alpha/sessions", &auth).await;
+    assert_eq!(status, 200);
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    // It ends only once the look for Sessions watches it, while its client is gone.
+    let watched = scratch().join("watched-for-the-export");
+    let _ = std::fs::remove_file(&watched);
+    let script = format!(
+        "until [ -e '{}' ]; do sleep 0.05; done; echo left-by-its-client; exit 5",
+        watched.display()
+    );
+    let argv = ["sh".to_string(), "-c".to_string(), script];
+    let running = own.run_session(&argv, &[], "", false).await.unwrap();
+    let id = running.id().expect("the Session's id");
+    running.detach().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let sessions = own.sessions().await.unwrap();
+        let session = sessions.iter().find(|s| s.id == id).expect("the Session");
+        if session.watchers > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no watcher of the export came");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::write(&watched, "").unwrap();
+    let ended = format!("Session {id} ended with 5");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !holds(&received, "/v1/logs", &ended) {
+        assert!(Instant::now() < deadline, "the collector lacks {ended:?}");
+        let flushed = served.telemetry.clone();
+        tokio::task::spawn_blocking(move || flushed.flush())
+            .await
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    // The client that comes back after the exit still finds the Session, its output, and its exit.
+    let path = format!("/api/v1/workspaces/alpha/process?session={id}");
+    let mut socket = served.socket(&path).await.unwrap();
+    let printed = next_text(&mut socket).await;
+    assert!(
+        printed.to_string().contains("left-by-its-client"),
+        "{printed}"
+    );
+    assert_eq!(next_text(&mut socket).await["exit"]["code"], 5);
+}
+
 /// The answer of `GET /api/v1/telemetry` once `holds` is true of it, within 20 seconds.
 async fn telemetry_once(
     served: &Served,
@@ -4106,7 +4169,13 @@ async fn exporting_logs(
     std::fs::create_dir_all(&home).unwrap();
     let (url, received) = collector().await;
     let program = stub().display().to_string();
+    // Open before `brood serve` follows it, so that no read of it ends before the first line.
+    fake.log.open();
+    let log = fake.log.clone();
     let served = Served::start_at(fake, &program, false, Some(&url), &home).await;
+    // `brood serve` sends what was written from its start on, which it takes in a task of its own;
+    // once it reads the log, that start is taken, and every line written from then on is sent.
+    log.opened(1).await;
     let home = home.display().to_string();
     let env = move |name: &str| (name == "HOME").then(|| home.clone());
     let kept = brood_core::settings::Kept::read(&env).unwrap_or_default();
