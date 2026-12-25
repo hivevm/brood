@@ -3921,11 +3921,28 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     tokio::spawn(brood_server::serve_shared(server_end, server));
     let mut own = brood_client::Connection::connect(client_end).await.unwrap();
-    // It runs past the next look for Sessions, whose watcher sends it, while its client is gone.
-    let argv = ["sh", "-c", "sleep 3; echo left-by-its-client; exit 5"].map(String::from);
+    // It ends only once the look for Sessions watches it, while its client is gone.
+    let watched = scratch().join("watched-for-the-export");
+    let _ = std::fs::remove_file(&watched);
+    let script = format!(
+        "until [ -e {} ]; do sleep 0.05; done; echo left-by-its-client; exit 5",
+        watched.display()
+    );
+    let argv = ["sh".to_string(), "-c".to_string(), script];
     let running = own.run_session(&argv, &[], "", false).await.unwrap();
     let id = running.id().expect("the Session's id");
     running.detach().await;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let sessions = own.sessions().await.unwrap();
+        let session = sessions.iter().find(|s| s.id == id).expect("the Session");
+        if session.watchers > 0 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no watcher of the export came");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::write(&watched, "").unwrap();
     let ended = format!("Session {id} ended with 5");
     let deadline = Instant::now() + Duration::from_secs(20);
     while !holds(&received, "/v1/logs", &ended) {
