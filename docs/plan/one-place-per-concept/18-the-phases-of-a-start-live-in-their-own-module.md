@@ -31,7 +31,8 @@ unattended:
 - A test decides it: the suites as they stand, unchanged.
 - Its scope is a move of three types, and a wrong result costs one revert.
 - It touches none of the parts OPS-agents-work-tickets-in-parallel §6 keeps with the maintainer,
-  and counts toward its cap of two.
+  and is claimed only while fewer than two agent tickets are open
+  (OPS-agents-work-tickets-in-parallel §5).
 - A wrong result shows as a red suite or build; the green suite, unchanged, proves it right.
 - Stop: two runs of `scripts/check-all.sh --changed` red on the same test, or a change of a
   public name the API's or CLI's output shows, hand off to the human.

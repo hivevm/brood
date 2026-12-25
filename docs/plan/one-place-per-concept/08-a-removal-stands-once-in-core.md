@@ -12,8 +12,7 @@ data answers and where the settings file is found.
 as the ADR of ticket 04 decides. The CLI and the API call them and keep their output. Each drift is
 settled as that ADR says.
 
-Evidence: bf6426ff fixed the removal of a volume by its label in both callers and in core at once;
-0a307165 touched the guard on both sides.
+Evidence: bf6426ff fixed the removal of a volume by its label in both callers and in core at once.
 
 ## Acceptance criteria
 

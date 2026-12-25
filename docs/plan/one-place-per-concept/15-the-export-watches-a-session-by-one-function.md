@@ -2,18 +2,18 @@
 
 ## What to build
 
-Three places of `brood-api` claim and watch a process Session for the export of telemetry:
-the claim of a detached Session in `crates/brood-api/src/lib.rs` (about line 2000), the headless
-prompt of the Claude Code endpoint (about line 1926), and the look for Sessions in
-`crates/brood-api/src/telemetry.rs` (about line 1042). Each calls `watch_process`, then
-`leave_exit`, then `send_process`. The headless prompt claims by the bare `claim()`, not by the
-guard `Claim`. `leave_exit` of `brood-client` is a switch set after the
-watcher exists, and a watcher without it confirms the exit, so that the Brood Server lets the
-Session go.
+Three places of `brood-api` claim and watch a process Session for the export of telemetry: the claim
+of a detached Session in `crates/brood-api/src/lib.rs` (about line 2000), the headless prompt of the
+Claude Code endpoint (about line 1926), and the look for Sessions in
+`crates/brood-api/src/telemetry.rs` (about line 1042). The detached claim and the look for Sessions
+each call `watch_process`, then `leave_exit`, then `send_process`. The headless prompt reads its own
+process and claims by the bare `claim()`, not by the guard `Claim`. `leave_exit` of `brood-client`
+is a switch set after the watcher exists, and a watcher without it confirms the exit, so that the
+Brood Server lets the Session go.
 
-One function of `telemetry` claims and watches a Session for the export, returns the guard, and
-all three places call it. `claim()` leaves the module's interface. A watcher of the export so
-cannot confirm an exit, and no claim outlives its watch.
+One function of `telemetry` claims and watches a Session for the export. Both watchers call it, and
+the headless prompt takes the guard `Claim`. `claim()` leaves the module's interface. A watcher of
+the export so cannot confirm an exit, and no claim outlives its watch.
 
 Evidence: ed91067f. The look for Sessions watched without `leave_exit`, took the exit of the
 chat's detached Session, and the client that attached after it was refused, against

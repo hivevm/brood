@@ -3,10 +3,10 @@
 ## What to build
 
 The CLI (`StartOptions::asked`, `up`, `rebuild`) and the API (`run_start_steps`) each settle a
-start's options: they parse the logins and git, read the record by `Kept::read`, take
-`kept.start`, build `Wanted`, and choose between `workspace::start` and `rebuild::rebuild`. The
-copies differ in the host ports, the pin of a host command, the conflict of the logins and the
-shared logins, the collector, and the mask of Claude Code.
+start's options: they parse the logins and git, read the settings by `settings::Kept::read`, take
+`settings::Kept::start`, build `Wanted`, and choose between `workspace::start` and
+`rebuild::rebuild`. The copies differ in the host ports, the pin of a host command, the conflict of
+the logins and the shared logins, the collector, and the mask of Claude Code.
 
 `brood-core` holds one function from the asked options to the call of a start or a rebuild, as the
 ADR of ticket 04 decides. The CLI and the API parse and call it, and `after_start` follows as
@@ -20,9 +20,11 @@ landed a start option twice; the API lacks the host ports (ticket 03).
 - [ ] Given the start and rebuild tests of the CLI, the API, and the page, when the change lands,
       then they pass unchanged, or each test changed names the drift the ADR settles.
 - [ ] Given each option of a start, when it is given by the CLI and by the API, then one test per
-      option shows both reach the same `Wanted`.
-- [ ] Given the CLI and the API, when the change lands, then neither calls `Kept::read`,
-      `workspace::start`, or `rebuild::rebuild` but through the one function.
+      option shows that both hand the same request to the start or the rebuild, as the fake
+      `Backend` records it.
+- [ ] Given the CLI and the API, when the change lands, then neither calls
+      `settings::Kept::start`, `workspace::start`, or `rebuild::rebuild` for a start but through
+      the one function.
 
 ## Read first
 

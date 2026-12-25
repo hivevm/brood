@@ -13,7 +13,8 @@ An engine test, for Docker and for rootful and rootless Podman as CI runs them, 
 whose Definition mounts `<folder>/l/..` with `l` a link to a folder in a scratch home. It reads in
 the container which folder is bound. Where an engine binds the link's side, the ticket fixes the
 home's rule to judge the path the kernel resolves, at once and with a regression test, before
-ticket 05. The finding goes into the ticket's hand-off for ticket 05.
+ticket 05. The fix changes the home's rule alone; `resolved` keeps its other callers until ticket
+12. The finding goes into the ticket's hand-off for ticket 05.
 
 ## Acceptance criteria
 

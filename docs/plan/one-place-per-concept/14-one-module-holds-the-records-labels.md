@@ -25,6 +25,7 @@ container's display has one rule. `kept` and `workspace` no longer depend on eac
 ## Blocked by
 
 - docs/plan/one-place-per-concept/06-propose-one-module-for-the-records-labels.md
+- docs/plan/one-place-per-concept/07-one-place-for-a-workspaces-own-volume.md
 
 ## Mode
 

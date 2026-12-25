@@ -26,11 +26,7 @@ Behaviour stays as it is.
 
 ## Mode
 
-unattended:
-- A test decides it: the suites as they stand, unchanged.
-- Its scope is isolated to the plan's type, and a wrong result costs one revert.
-- It touches none of the parts OPS-agents-work-tickets-in-parallel §6 keeps with the maintainer,
-  and counts toward its cap of two.
-- A wrong result shows as a red suite; the green suite, unchanged, proves it right.
-- Stop: two runs of `scripts/check-all.sh --changed` red on the same test, or a test that must
-  change, hand off to the human.
+with the human: the two flags gate the refusals of a Git URL, such as its host ports, its
+exposure, its host access, and the volume of clones (SEC-logins-host-or-none §17). Every such
+refusal is re-expressed by the new type, and a wrong case is caught only where a test per source
+pins that refusal.

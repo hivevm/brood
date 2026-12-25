@@ -5,9 +5,9 @@
 The folders of the host that Brood reads from `HOME`, `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and
 `XDG_STATE_HOME` are worked out in about nine places: `settings.rs`, `claude_data.rs` (twice),
 `home.rs` (twice), `git_config.rs`, `display.rs`, `socket.rs`, `claude.rs` (`Login::host_folder`
-and `candidate_folders`), and `host_copy.rs`. Their rules differ. `display.rs` takes a relative
-`HOME` and names a relative folder. `home.rs` copies `claude_data::default_folder`, as its comment
-says.
+and `candidate_folders`), `host_copy.rs`, and `workspace.rs` (`current_file_in`). Their rules
+differ. `display.rs` takes a relative `HOME` and names a relative folder. `home.rs` works out the
+default data folder again.
 
 One module of `brood-core` works out each folder by the rule of
 SEC-home-reached-by-named-folders §2, a relative variable counted as unset, and every caller uses

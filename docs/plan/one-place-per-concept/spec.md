@@ -37,7 +37,8 @@ Three suspected defects are verified first, since each could change what the lat
   names why.
 - The drifts between the two UIs are each decided by the human in the ticket that removes them:
   the API's missing host ports, the conflict of two choices of logins, the telemetry collector of a
-  start, the pin of a host command, and how a failed removal of data answers.
+  start, the pin of a host command, whether Claude Code is installed at a start, how a failed
+  removal of data answers, and where a removal of data finds the settings file.
 - The tickets 01 to 04 of revision-2026-12-25 are taken up here as tickets 07, 10, 15, and 16, and
   this plan deletes them.
 - Nothing is migrated: the labels and volumes on existing containers stay as they are.
@@ -46,8 +47,8 @@ Three suspected defects are verified first, since each could change what the lat
 
 - G-14, G-37, and G-38 name the CLI and the UI alike, and both must hold alike. G-3, G-4, and
   G-41 hold for a start by either.
-- Q-1 and the threat that a Workspace reaches the host's home: the home's rule judges the path the
-  engine binds.
+- No criterion names the home; SEC-home-reached-by-named-folders decides it, and the home's rule
+  judges the path the engine binds.
 - The rest serves no criterion directly. It is the simplicity of
   [`AGENTS.md` §1](../../../AGENTS.md#1-principles), asked for by the maintainer, with the cost the
   architecture review of 2026-12-25 found.
@@ -76,7 +77,7 @@ Three suspected defects are verified first, since each could change what the lat
 - One path module of `brood-core` resolves a host path as the kernel does: links first, then `..`.
   The home's rule, a clone target, and the start preview use it. This needs a `proposed` ADR first
   (ticket 05), after ticket 01 has shown what the engines bind.
-- One module writes and reads every label of a Workspace's record. `Kept` holds every choice the
+- One module writes and reads every label of a Workspace's record. One type holds every choice the
   record keeps. The list of Workspaces and the API read through it. This needs a `proposed` ADR or
   a revision of ARC-workspaces-recorded-as-container-labels first (ticket 06).
 - The host's folders from `HOME` and the XDG variables are worked out once, by the rule of
@@ -86,8 +87,8 @@ Three suspected defects are verified first, since each could change what the lat
   kind.
 - The kind of a source is one type with three cases: a local folder, a Git URL cloned into a host
   folder, and a Git URL cloned into the volume.
-- The phases of a start live in a module of their own, so that the modules a start calls no longer
-  import from the module that calls them.
+- The phases of a start live in a module of their own, so that no module a start calls takes its
+  phases from the module that calls it.
 - The start's two long functions are split into named steps that each return what the next needs.
 - The export watches a Session by one function that leaves its exit, and its claim is released
   whatever ends the watch.
@@ -102,7 +103,7 @@ Three suspected defects are verified first, since each could change what the lat
 - Ticket 01 is an engine test, ignored by default and run by the integration check, since only an
   engine shows what it binds. The Dev Container has none, so it is decided in CI.
 - A new single function gets its tests at its own seam. A test of each UI shows that it calls it,
-  as the tests of `after_start` show for the steps after a start.
+  as the tests of the steps after a start show.
 
 ## Out of scope
 
@@ -125,7 +126,7 @@ Three suspected defects are verified first, since each could change what the lat
   SEC-host-access-asked-each-start, SEC-git-config-in-a-volume, OPS-claude-data-kept-per-workspace,
   SEC-logins-host-or-none, SEC-host-ports-refuse-the-engine, API-chat-on-one-open-claude,
   OPS-one-collector-shown-per-signal, API-ui-through-local-http-api, and the `NUC-` ADRs of the
-  base. Each ticket's session reads them by `scripts/sensor-binding-adrs.sh --sections`.
+  base. Each ticket's session reads them by the binding-ADRs sensor.
 - New `proposed` ADRs before the implementation they bind:
   - the steps before a start and of a removal in `brood-core` (ticket 04);
   - one rule for a host path, as the kernel resolves it (ticket 05);

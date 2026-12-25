@@ -4,8 +4,9 @@
 
 The ADR of ticket 05 decides one rule for a host path. One module of `brood-core` holds it:
 `resolved`, `unfollowed`, `create_missing`, and `create_missing_files` leave `claude.rs`,
-`git::host_parent` uses the same rule, and the lexical cleaners `lib::mount_target` and the use of
-`brood_devcontainer::normal` as a path helper are named for what they clean. Its reads go within
+`git::host_parent` uses the same rule, and `brood-core`'s lexical cleaners, `lib::mount_target`
+and its uses of `brood_devcontainer::normal` as a path helper, go through the module under names
+that say what they clean. `brood-devcontainer` is left as it is. Its reads go within
 the budget of API-host-folder-reads-bounded.
 
 ## Acceptance criteria
@@ -20,12 +21,14 @@ the budget of API-host-folder-reads-bounded.
 ## Read first
 
 - Touches: `crates/brood-core/src/claude.rs`, `crates/brood-core/src/git.rs`,
+  `crates/brood-api/src/start_preview.rs`,
   `crates/brood-core/src/home.rs`, `crates/brood-core/src/lib.rs`, and the callers of `resolved`
 - The ADR of ticket 05; API-host-folder-reads-bounded; the hand-off of ticket 01
 
 ## Blocked by
 
 - docs/plan/one-place-per-concept/05-propose-one-rule-for-a-host-path.md
+- docs/plan/one-place-per-concept/10-the-start-preview-takes-its-folders-from-the-start.md
 - docs/plan/one-place-per-concept/11-the-hosts-folders-are-worked-out-once.md
 
 ## Mode
