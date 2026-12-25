@@ -8,10 +8,10 @@
 - the spans test
   `serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector`, which
   waits by `sleep 3; …; sleep 2`;
-- waits of 300 ms to 4 s after a close, a detach, or a round of the follower, at about lines
-  3361, 3673, 3712, 3744, and 4110;
-- waits for something not to happen, at about lines 1346, 4093, and 4123, which keep a time and
-  name the poll interval they outlast.
+- waits of 300 ms to 500 ms after a close or a detach, at about lines 3361, 3673, 3712, and 3744;
+- waits that keep a time: for something not to happen, at about lines 1346, 4093, and 4123, and
+  the 4 s at about line 4110, which lets time pass between two settings. Each names what it
+  outlasts, such as the poll interval.
 
 Each waits for the state it reads next instead: a watcher attached, a line read, a setting taken
 up. The deadline loop written about 30 times by hand, in `api.rs` and `tests/page/mod.rs`, becomes
@@ -25,11 +25,11 @@ the state it reads next, never for a time* in this revision.
 
 ## Acceptance criteria
 
-- [ ] Given each wait listed above, when the change lands, then it waits on a state it observes,
-      with a deadline that only fails a run that hangs.
+- [ ] Given each wait of the first two bullets above, when the change lands, then it waits on a
+      state it observes, with a deadline that only fails a run that hangs.
 - [ ] Given the API tests, when they run in a loop under load as #137 ran them, then none fails.
-- [ ] Given a wait for something not to happen, when it stays, then it names the poll interval
-      it outlasts.
+- [ ] Given a wait that keeps a time, when it stays, then it names what it outlasts, such as the
+      poll interval.
 
 ## Read first
 
