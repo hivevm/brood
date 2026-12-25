@@ -576,7 +576,9 @@ fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
     // Verifies: SEC-home-reached-by-named-folders
     // The Workspace folder holds a link `l` to a folder in the home. Its text `<folder>/l/..`
     // names the Workspace folder; the kernel follows `l` first and names the folder that holds
-    // the link's target, in the home. Each engine's start records which of them it binds.
+    // the link's target, in the home. Each engine's start records which of them it binds. On
+    // 2026-12-25, before the home's rule judged a source as the kernel resolves it, Kiri 0.3.0
+    // bound the home's folder; Docker and Podman bound the Workspace folder.
     let scratch = Scratch::new("dots-link");
     let name = format!("brood-it-dotslink-{}", std::process::id());
     let folder = scratch.definition_of(
