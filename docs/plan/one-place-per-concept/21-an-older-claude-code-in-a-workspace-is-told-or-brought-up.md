@@ -1,4 +1,4 @@
-# Ticket: an older Claude Code in a Workspace is told or brought up, and a new chat asks its own
+# Ticket: an older Claude Code in a Workspace is told or brought up, and a new chat's menu is decided
 
 ## What to build
 
