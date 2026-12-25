@@ -33,5 +33,6 @@ Evidence: three fixes in a row in these functions after 146ed171 brought them: f
 
 ## Mode
 
-with the human: the backlog entry on an older Claude Code touches the same functions, and the
-human decides whether it goes first.
+with the human: the page tests that decide it run only where a browser is found, which CI has.
+On 2026-12-25 the maintainer decided that this ticket goes before ticket 21, which fixes the model
+list a new chat takes over in the functions this one moves.
