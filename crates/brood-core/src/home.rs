@@ -1,7 +1,7 @@
 //! A Definition reaches the host user's home only through the Workspace folder and the logins
 //! (SEC-home-reached-by-named-folders).
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use brood_devcontainer::{Definition, Mount};
 
@@ -46,6 +46,29 @@ fn absolute_home(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
 /// Whether `a` and `b` are one path, or one lies in the other.
 pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
     a.starts_with(b) || b.starts_with(a)
+}
+
+/// Where the kernel resolves the mount source `source`: each link followed where it stands, so a
+/// `..` after a link leaves the link's target; a part that does not exist is taken as a folder an
+/// engine may create, and a `..` after it leaves it (SEC-home-reached-by-named-folders §2).
+fn as_the_kernel(source: &Path) -> PathBuf {
+    let mut real = PathBuf::new();
+    for part in source.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                real.pop();
+            }
+            part => {
+                let next = real.join(part);
+                match std::fs::canonicalize(&next) {
+                    Ok(next) => real = next,
+                    Err(_) => real = next,
+                }
+            }
+        }
+    }
+    real
 }
 
 /// Refuses, before any call to the engine, the Workspace folder `workspace` where it is or holds
@@ -93,11 +116,12 @@ pub(crate) fn refuse(
             )));
         }
     }
-    // The logins leave out a login's folder of `mounts` alone, never the Workspace's own mount.
+    // The logins leave out a login's folder of `mounts` alone, never the Workspace's own mount;
+    // one whose text names a login's folder and the kernel another folder is judged here.
     let left_out = |mount: &Mount| {
-        crate::host_path(mount)
-            .map(resolved)
-            .is_some_and(|source| logins.contains(&source))
+        crate::host_path(mount).is_some_and(|source| {
+            logins.contains(&resolved(source)) && logins.contains(&as_the_kernel(source))
+        })
     };
     let mounts = definition.mounts.iter().filter(|m| !left_out(m));
     for mount in std::iter::once(&definition.workspace_mount).chain(mounts) {
@@ -228,6 +252,10 @@ impl Held {
             own_data.is_some() && resolved(Path::new(source)).parent() == own_data.as_deref()
         });
         let brood_own = |source: &Path, target: &str| {
+            // A source whose text names Brood's own mount and the kernel another folder is none.
+            if as_the_kernel(source) != resolved(source) {
+                return false;
+            }
             let source = resolved(source);
             let profile = target == crate::git_config::PROFILE_TARGET
                 && source.parent() == self.git.as_deref()
@@ -301,7 +329,8 @@ impl Held {
 }
 
 /// Why `mount` may not reach the host, or `None` where it may: it is no mount from the host, or
-/// it lies in the Workspace folder, or apart from the home and Brood's own folders.
+/// it lies in the Workspace folder, or apart from the home and Brood's own folders. Its source is
+/// judged by its text and as the kernel resolves it, since an engine may bind either (§2).
 fn refused(
     mount: &Mount,
     home: Option<&Path>,
@@ -319,19 +348,22 @@ fn refused(
                 .into(),
         );
     };
-    let (source, home) = (resolved(source), resolved(home));
-    if workspace.is_some_and(|w| source.starts_with(w)) {
-        return None;
-    }
-    if source.starts_with(&home) {
-        return Some(format!("lies in the home ({})", home.display()));
-    }
-    if home.starts_with(&source) {
-        return Some(format!("holds the home ({})", home.display()));
-    }
-    own.iter()
-        .find(|o| overlap(&source, o))
-        .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+    let home = resolved(home);
+    let judged = |source: PathBuf| {
+        if workspace.is_some_and(|w| source.starts_with(w)) {
+            return None;
+        }
+        if source.starts_with(&home) {
+            return Some(format!("lies in the home ({})", home.display()));
+        }
+        if home.starts_with(&source) {
+            return Some(format!("holds the home ({})", home.display()));
+        }
+        own.iter()
+            .find(|o| overlap(&source, o))
+            .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+    };
+    judged(resolved(source)).or_else(|| judged(as_the_kernel(source)))
 }
 
 #[cfg(test)]
@@ -512,6 +544,108 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("lies in the home"), "{error}");
+    }
+
+    #[test]
+    fn dots_after_a_link_are_judged_where_the_kernel_resolves_them() {
+        // The text `<project>/l/..` names the project; the kernel follows `l` first and names the
+        // folder that holds the link's target, in the home.
+        let (home, project, _root) = scratch("dots-link");
+        let env = env_of(&home);
+        std::fs::create_dir_all(home.join("secret/inner")).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), project.join("l")).unwrap();
+        let dots = format!("{}/l/..", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&dots, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // The text of a login's folder, which the logins leave out, binds the home the same way.
+        let claude = home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), claude.join("l")).unwrap();
+        let login = format!("{}/l/..", claude.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&login, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A container that binds it starts no more (§5).
+        let binds = [(dots, "/probe".to_string())];
+        let error = Held::of(&env)
+            .refuse(
+                "alpha",
+                &project.join(".devcontainer.json"),
+                &binds,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Nor does one whose text names Brood's own mount of `gh`'s `hosts.yml` (§4).
+        let gh = home.join(".config/gh");
+        std::fs::create_dir_all(&gh).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), gh.join("l")).unwrap();
+        let hosts = format!("{}/l/../hosts.yml", gh.display());
+        let binds = [(hosts, "/home/me/.config/gh/hosts.yml".to_string())];
+        let error = Held::of(&env)
+            .refuse(
+                "alpha",
+                &project.join(".devcontainer.json"),
+                &binds,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Dots after a link out of the home are refused by their text, which Docker and
+        // Podman bind, though the kernel names a folder outside the home.
+        let away = project.parent().unwrap().join("away/inner");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::create_dir_all(home.join("x")).unwrap();
+        std::os::unix::fs::symlink(&away, home.join("x/l")).unwrap();
+        let out = format!("{}/l/..", home.join("x").display());
+        let error = refuse(
+            &definition(&project, vec![bind(&out, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A part that does not exist, and a `..` after it, leave the link after them to the kernel.
+        let missing = format!("{}/missing/../l/..", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&missing, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Dots after a link that stay in the project pass, as the kernel resolves them too.
+        std::fs::create_dir_all(project.join("sub/deeper")).unwrap();
+        std::os::unix::fs::symlink(project.join("sub/deeper"), project.join("m")).unwrap();
+        let inside = format!("{}/m/..", project.display());
+        refuse(
+            &definition(&project, vec![bind(&inside, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap();
     }
 
     #[test]
