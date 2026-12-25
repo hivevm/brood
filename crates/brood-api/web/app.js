@@ -5,7 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as renderMarkdown } from "/markdown.js";
-import { Held, isHeld, start as startHeld } from "/claude.js";
+import { Held, defaultModel, effortsOf, fixedModels, isHeld, listedModels, modelOf, moreModels, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 import "/pick.js";
 import { isImage } from "/tools.js";
@@ -1336,36 +1336,15 @@ const offered = {
 };
 
 function nameOf(key, value, chat = selected && chatOf(selected.name)) {
-  const listed = key === "model" && chat ? modelOf(chat, value)?.displayName : null;
+  const listed = key === "model" && chat ? modelOf(modelsOf(chat), value)?.displayName : null;
   const known = listed ?? offered[key].find(([v]) => v === value)?.[1] ?? (key === "model" ? modelName(value) : value);
   return known[0].toUpperCase() + known.slice(1);
 }
 
 // The models the Claude Code of the Workspace offers, as it answered `initialize` last; the fixed
-// list where none answered yet. Each has its `value`, its `displayName`, the model `resolvedModel`
-// it stands for, whether it belongs under *More models* (`overflow`), and its effort levels.
+// list where none answered yet. `claude.js` reads them, and gives their form.
 function modelsOf(chat) {
-  return chat.models ?? offered.model.map(([value, displayName]) => ({ value, displayName, resolvedModel: value }));
-}
-
-// The models of Claude Code's answer, with what the menus take of each.
-function keptModels(models) {
-  return models.filter((m) => typeof m?.value === "string" && typeof m.displayName === "string")
-    .map(({ value, displayName, resolvedModel, overflow, supportsEffort, supportedEffortLevels }) => ({
-      value,
-      displayName,
-      resolvedModel: resolvedModel ?? value,
-      overflow: overflow === true,
-      efforts: supportsEffort ? supportedEffortLevels ?? null : [],
-    }));
-}
-
-// The entry of `model`, by its value, or else by the model it stands for; the default by "".
-function modelOf(chat, model) {
-  const models = modelsOf(chat);
-  const value = model || "default";
-  return models.find((m) => m.value === value)
-    ?? models.find((m) => m.value !== "default" && m.resolvedModel === value);
+  return chat.models ?? fixedModels(offered.model);
 }
 
 // The buttons under the prompt show what is chosen. The default model shows the one Claude Code
@@ -1386,7 +1365,7 @@ function setOption(key, value) {
   const options = optionsOf(chat);
   options[key] = value;
   // A model that does not take the chosen effort gets its own default.
-  const efforts = key === "model" ? modelOf(chat, value)?.efforts ?? null : null;
+  const efforts = key === "model" ? effortsOf(modelsOf(chat), value) : null;
   const { effort } = options;
   const dropped = Boolean(effort && efforts && !efforts.includes(effort));
   if (dropped) options.effort = "";
@@ -1451,9 +1430,9 @@ function icon(path, className = "") {
 // What the menu of `key` offers in the chat: the models outside *More models*, the effort levels
 // of the chosen model, or the modes.
 function offeredIn(chat, key) {
-  if (key === "model") return modelsOf(chat).filter((m) => !m.overflow && m.value !== "default").map((m) => [m.value, m.displayName]);
+  if (key === "model") return listedModels(modelsOf(chat));
   if (key !== "effort") return offered[key];
-  const levels = modelOf(chat, optionsOf(chat).model)?.efforts ?? null;
+  const levels = effortsOf(modelsOf(chat), optionsOf(chat).model);
   return levels === null ? offered.effort : levels.map((level) => [level, nameOf("effort", level)]);
 }
 
@@ -1461,7 +1440,7 @@ function offeredIn(chat, key) {
 // such as one of the fixed list, is the entry Claude Code names it by.
 function chosenOf(chat, key) {
   const value = optionsOf(chat)[key];
-  return key === "model" && value ? modelOf(chat, value)?.value ?? value : value;
+  return key === "model" && value ? modelOf(modelsOf(chat), value)?.value ?? value : value;
 }
 
 // The entries of one option: each value, the one chosen with a check, the others with the digit
@@ -1472,11 +1451,11 @@ function choicesOf(key, menu, more = null) {
   const value = chosenOf(chat, key);
   const entries = more ?? [...offeredIn(chat, key)];
   if (!more) {
-    const elsewhere = key === "model" ? moreModels(chat) : [];
+    const elsewhere = key === "model" ? moreModels(modelsOf(chat)) : [];
     // One given by its command, such as another model.
     if (value && ![...entries, ...elsewhere].some(([v]) => v === value)) entries.push([value, nameOf(key, value)]);
     // The model the default stands for, as Claude Code names it, or else the one it picked last.
-    const model = (chat.models && modelOf(chat, "")?.resolvedModel) || chat.model;
+    const model = (chat.models && defaultModel(chat.models)) || chat.model;
     entries.push(["", key === "model" && model ? `Default (${nameOf("model", model)})` : "Default"]);
   }
   return entries.map(([v, name], i) => {
@@ -1518,11 +1497,6 @@ function menuKeys(menu, event) {
   event.preventDefault();
 }
 
-// The models of the chat under *More models*.
-function moreModels(chat) {
-  return modelsOf(chat).filter((m) => m.overflow).map((m) => [m.value, m.displayName]);
-}
-
 function effortEntry() {
   const effort = optionsOf(chatOf(selected.name)).effort;
   return subMenu("effort", "Effort", effort ? nameOf("effort", effort) : "Default", choicesOf("effort", $("model-menu")));
@@ -1531,7 +1505,7 @@ function effortEntry() {
 // The entry *More models*, where Claude Code names models there.
 function moreEntry() {
   const chat = chatOf(selected.name);
-  const more = moreModels(chat);
+  const more = moreModels(modelsOf(chat));
   if (!more.length) return [];
   const chosen = more.find(([v]) => v === chosenOf(chat, "model"));
   return subMenu("more", "More models", chosen?.[1] ?? "", choicesOf("model", $("model-menu"), more));
@@ -2618,9 +2592,8 @@ async function openClaude(workspace, chat) {
       saveChat(name, chat);
       const claude = await attachTo(workspace, chat, session, given);
       try {
-        const { models } = await claude.ask({ subtype: "initialize" });
         // The menus offer what this Claude Code knows, from now on and after a reload.
-        const kept = Array.isArray(models) ? keptModels(models) : [];
+        const kept = await claude.initialize();
         if (kept.length) {
           chat.models = kept;
           saveChat(name, chat);
