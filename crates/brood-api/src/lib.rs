@@ -1922,14 +1922,16 @@ async fn claude<B: Backend>(
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
         // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-one-collector-shown-per-signal §6).
+        // by (OPS-one-collector-shown-per-signal §6). The claim goes with this read, also where
+        // the client leaves first, so that the look for Sessions takes the rest up.
         let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
-        let mut lines = match (telemetry, session) {
-            (Some(telemetry), Some(id)) if telemetry.claim(&container, id) => {
-                Some(telemetry::SessionLines::new(telemetry, &workspace, id))
-            }
-            _ => None,
-        };
+        let claimed = telemetry
+            .zip(session)
+            .and_then(|(t, id)| telemetry::Claim::of(t, &container, id));
+        let mut lines = claimed
+            .as_ref()
+            .zip(session)
+            .map(|(_, id)| telemetry::SessionLines::new(&shared.telemetry, &workspace, id));
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
