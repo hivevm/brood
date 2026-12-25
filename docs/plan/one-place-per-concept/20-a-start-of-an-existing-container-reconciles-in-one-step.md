@@ -2,16 +2,19 @@
 
 ## What to build
 
-`bring_up` of `workspace.rs` (about 385 lines) keeps six mutable values (`logins`, `git`,
-`git_bound`, `remade`, `has_display`, `claude_phases`) and changes the plan after planning: the
-layout of Claude Code's data is set inside it. Fixes of orders of steps inside it: 815c673a,
-92b058a1, b21930f7, and 5eddd370.
+`bring_up` of `workspace.rs` (about 385 lines) takes the plan by value and changes it: it withholds
+Claude Code's login from root and sets the layout of Claude Code's data, its mounts, variables,
+read-only entries, and volume. Both depend on the decision to create a container and on the
+engine, whether it is rootless and which volumes it has. It also keeps six mutable values
+(`logins`, `git`, `git_bound`, `remade`, `has_display`, `claude_phases`). Fixes of orders of steps
+inside it: 815c673a, 92b058a1, b21930f7, and 5eddd370.
 
-The layout of Claude Code's data moves into planning, so that `bring_up` takes the plan unchanged.
-One function reconciles an existing container with the plan and returns what it keeps: its logins,
-its git, the bind of git's old copy (SEC-git-config-in-a-volume §17), whether it was made anew,
-and its display. `bring_up` calls it and passes its result on. Behaviour stays as it is, and
-`docs/ARCHITECTURE.md` names the step.
+An async step between the decision and `bring_up`, in both callers (the start and the rebuild),
+settles the withheld login and the layout of Claude Code's data, so that `bring_up` takes the plan
+unchanged. One function reconciles an existing container with the plan and returns what it keeps:
+its logins, its git, the bind of git's old copy (SEC-git-config-in-a-volume §17), what Claude
+Code's data binds need at the start of a stopped container, and its display. `bring_up` calls it
+and passes its result on. Behaviour stays as it is, and `docs/ARCHITECTURE.md` names the steps.
 
 ## Acceptance criteria
 
