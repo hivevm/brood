@@ -303,6 +303,30 @@ fn labels_of(name: &str) -> std::collections::HashMap<String, String> {
     })
 }
 
+/// The sources the engine names for the mounts at `target` of the Workspace `name`'s container.
+fn mount_sources_of(name: &str, target: &str) -> Vec<String> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        let docker = Docker::connect_with_defaults().unwrap();
+        let label = format!("brood.workspace={name}");
+        let filters = std::collections::HashMap::from([("label", vec![label.as_str()])]);
+        let options = ListContainersOptionsBuilder::new()
+            .all(true)
+            .filters(&filters)
+            .build();
+        let containers = docker.list_containers(Some(options)).await.unwrap();
+        containers
+            .into_iter()
+            .flat_map(|c| c.mounts.unwrap_or_default())
+            .filter(|m| m.destination.as_deref() == Some(target))
+            .filter_map(|m| m.source)
+            .collect()
+    })
+}
+
 #[test]
 #[ignore = "needs a container engine"]
 fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_digest() {
@@ -544,6 +568,51 @@ fn a_workspace_on_the_hosts_network_starts_and_is_named() {
         shown.contains(&format!("[{}]", host.display())),
         "{shown} / {host:?}"
     );
+}
+
+#[test]
+#[ignore = "needs a container engine"]
+fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
+    // Verifies: SEC-home-reached-by-named-folders
+    // The Workspace folder holds a link `l` to a folder in the home. Its text `<folder>/l/..`
+    // names the Workspace folder; the kernel follows `l` first and names the folder that holds
+    // the link's target, in the home. Each engine's start records which of them it binds.
+    let scratch = Scratch::new("dots-link");
+    let name = format!("brood-it-dotslink-{}", std::process::id());
+    let folder = scratch.definition_of(
+        "a",
+        &name,
+        r#"{ "image": "debian:bookworm-slim",
+            "mounts": [ "type=bind,source=${localWorkspaceFolder}/l/..,target=/probe" ] }"#,
+    );
+    std::fs::write(folder.join("workspace-marker"), "").unwrap();
+    let secret = scratch.root.join("home/secret");
+    std::fs::create_dir_all(secret.join("inner")).unwrap();
+    std::fs::write(secret.join("home-marker"), "").unwrap();
+    std::os::unix::fs::symlink(secret.join("inner"), folder.join("l")).unwrap();
+
+    let (ok, _, stderr) = scratch.up(&folder);
+    if !ok {
+        eprintln!(
+            "record: the start of {}/l/.. was refused: {stderr}",
+            folder.display()
+        );
+        assert!(stderr.contains("lies in the home"), "{stderr}");
+        assert!(stderr.contains("/probe"), "{stderr}");
+        return;
+    }
+    let (ok, _, stderr) = scratch.brood(&["use", &name]);
+    assert!(ok, "brood use failed: {stderr}");
+    let shown = scratch.shell("echo \"[$(ls -A /probe | tr '\\n' ' ')]\"; exit\n");
+    eprintln!(
+        "record: the engine names the source {:?}; the container sees at /probe: {shown}",
+        mount_sources_of(&name, "/probe")
+    );
+    assert!(
+        !shown.contains("home-marker"),
+        "the home's folder was bound: {shown}"
+    );
+    assert!(shown.contains("workspace-marker"), "{shown}");
 }
 
 #[test]
