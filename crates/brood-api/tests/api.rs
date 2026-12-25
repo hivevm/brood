@@ -214,6 +214,12 @@ impl Log {
         lines.len()
     }
 
+    /// Opens the log before any line is written, as a running container's is: a reader waits for
+    /// its first line, rather than reading the one line of a log nobody writes.
+    fn open(&self) {
+        self.0.lines.lock().unwrap().get_or_insert_default();
+    }
+
     /// Holds every reader before its next line, or lets them go on.
     fn hold(&self, held: bool) {
         self.0.held.store(held, std::sync::atomic::Ordering::SeqCst);
@@ -4146,7 +4152,13 @@ async fn exporting_logs(
     std::fs::create_dir_all(&home).unwrap();
     let (url, received) = collector().await;
     let program = stub().display().to_string();
+    // Open before `brood serve` follows it, so that no read of it ends before the first line.
+    fake.log.open();
+    let log = fake.log.clone();
     let served = Served::start_at(fake, &program, false, Some(&url), &home).await;
+    // `brood serve` sends what was written from its start on, which it takes in a task of its own;
+    // once it reads the log, that start is taken, and every line written from then on is sent.
+    log.opened(1).await;
     let home = home.display().to_string();
     let env = move |name: &str| (name == "HOME").then(|| home.clone());
     let kept = brood_core::settings::Kept::read(&env).unwrap_or_default();
