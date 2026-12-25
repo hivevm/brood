@@ -2504,7 +2504,7 @@ async fn a_preview_names_the_folder_a_start_of_a_local_folder_records_through_a_
 const HELD_FOR: Duration = Duration::from_millis(20);
 const MARGIN: Duration = Duration::from_secs(3);
 
-// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+// Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets Q-6
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_of_a_folder_that_does_not_answer_fails_within_the_bound() {
     let source = scratch().join("src").join("does-not-answer");
@@ -2533,7 +2533,7 @@ async fn a_start_of_a_folder_that_does_not_answer_fails_within_the_bound() {
     assert!(took < HELD_FOR + MARGIN, "{took:?}");
 }
 
-// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+// Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets Q-6
 #[tokio::test(flavor = "multi_thread")]
 async fn a_clone_into_a_host_folder_that_does_not_answer_fails_within_the_bound() {
     let into = scratch().join("clones-that-do-not-answer");
@@ -2564,7 +2564,7 @@ async fn a_clone_into_a_host_folder_that_does_not_answer_fails_within_the_bound(
     assert!(!into.join("held-app").exists(), "{failed}");
 }
 
-// Verifies: API-host-folders-listed-by-name ARC-workspace-paths-and-clone-targets
+// Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets Q-6
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_of_a_folder_that_does_not_answer_is_answered_with_504() {
     let root = scratch().join("preview-that-does-not-answer");

@@ -1,5 +1,5 @@
 //! A read of the host's folders bounded in time, since a folder on a network mount that does not
-//! answer blocks whoever reads it (API-host-folders-listed-by-name §5).
+//! answer blocks whoever reads it (API-host-folder-reads-bounded).
 
 use std::io::Error;
 use std::path::{Path, PathBuf};
@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 use crate::CoreError;
 
 /// How long a folder of the host may take to answer, such as one on a network mount: the bound of
-/// the listing of the host's folders (API-host-folders-listed-by-name §5). A start and the start
-/// preview follow the same bound; no ADR decides it for them.
+/// the listing of the host's folders, the start preview, and the budget of a start
+/// (API-host-folder-reads-bounded §1, §2).
 pub const PATIENCE: Duration = Duration::from_secs(10);
 
 /// Why a bounded read has no answer.
@@ -33,11 +33,10 @@ pub async fn within<T: Send + 'static>(
     within_of(&PENDING, patience, read).await
 }
 
-/// `within`, but counted in `pending` in place of the process's count, such as one a test makes.
+/// `within`, but counted in `pending` in place of the process's count, such as a hold's.
 /// A read takes its place before its thread starts, and frees it when its thread ends, also by a
 /// panic: a place stands for a thread.
-#[doc(hidden)]
-pub async fn within_of<T: Send + 'static>(
+async fn within_of<T: Send + 'static>(
     pending: &'static Pending,
     patience: Duration,
     read: impl FnOnce() -> Result<T, Error> + Send + 'static,
@@ -95,15 +94,13 @@ pub const MOST_PENDING: usize = 16;
 /// The bounded reads that have not answered yet: the process has one such count for all its reads,
 /// `PENDING`, and a test may make one of its own. A read of a folder a test holds counts in the
 /// hold's count, so that the holds of tests side by side never fill the process's count.
-#[doc(hidden)]
 #[derive(Default)]
-pub struct Pending {
+struct Pending {
     reads: Mutex<usize>,
 }
 
 /// The count of the process.
-#[doc(hidden)]
-pub static PENDING: Pending = Pending {
+static PENDING: Pending = Pending {
     reads: Mutex::new(0),
 };
 
@@ -318,9 +315,9 @@ impl Drop for Held {
 
 /// For tests: holds every bounded read of `folder`, and of what lies below it, until the result is
 /// dropped, and gives each such read up after `patience`, in place of the bound its caller passed.
-/// A test of a start, a clone, or the start preview so meets a folder that does not answer, under
-/// a short bound, and no other test does. The held reads count in a count of the hold's own, not
-/// in the process's, which the tests side by side share.
+/// A test of a start, a clone, the start preview, or the listing of the host's folders so meets a
+/// folder that does not answer, under a short bound, and no other test does. The held reads count
+/// in a count of the hold's own, not in the process's, which the tests side by side share.
 #[doc(hidden)]
 pub fn hold(folder: &Path, patience: Duration) -> Held {
     hold_after(folder, patience, 0)
@@ -361,7 +358,7 @@ mod tests {
         Box::leak(Box::default())
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name Q-6
     #[tokio::test]
     async fn a_read_that_hangs_is_given_up() {
         let (hold, held) = std::sync::mpsc::channel::<()>();
@@ -382,6 +379,7 @@ mod tests {
         );
     }
 
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_folder_that_does_not_answer_fails_its_read_with_the_folder_and_the_bound() {
         let pending = own();
@@ -415,7 +413,7 @@ mod tests {
         assert!(matches!(failed, Ok(Err(_))), "{failed:?}");
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn the_reads_of_a_budget_share_its_bound_and_the_time_between_them_is_not_counted() {
         let folder = Path::new("/mnt/net/budget");
@@ -491,7 +489,7 @@ mod tests {
         assert!(!called.load(Ordering::SeqCst));
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_read_beyond_the_given_up_reads_that_are_pending_fails_at_once_and_is_not_called() {
         let pending = own();
@@ -513,7 +511,7 @@ mod tests {
         drop(held);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn reads_that_run_count_before_they_are_given_up() {
         let pending = own();
@@ -539,7 +537,7 @@ mod tests {
         assert_eq!(*pending.reads(), 0);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_given_up_read_that_answers_late_frees_its_place() {
         let pending = own();
@@ -564,7 +562,7 @@ mod tests {
         drop(held_many);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_given_up_read_that_panics_frees_its_place() {
         let pending = own();
@@ -588,7 +586,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_hold_lets_the_reads_it_was_told_answer_and_holds_the_later_ones() {
         let folder = Path::new("/mnt/held-after-a-read/src");
@@ -604,7 +602,7 @@ mod tests {
         drop(held);
     }
 
-    // Verifies: API-host-folders-listed-by-name
+    // Verifies: API-host-folder-reads-bounded Q-6
     #[tokio::test]
     async fn a_folder_a_test_holds_is_given_up_under_its_bound_and_no_other() {
         let folder = Path::new("/mnt/held-by-a-test/src");

@@ -14,6 +14,8 @@ use tokio_tungstenite::tungstenite::Message;
 
 use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
 
+mod navigation;
+
 type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 

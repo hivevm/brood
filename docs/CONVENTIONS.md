@@ -38,8 +38,6 @@ none. Few entries that hold beat many that are skimmed; which go is
   included, such as `crates/brood-api/tests/engine.rs`, which the Dev Container does not run.
 - **An integration test reads a terminal as a terminal** — a test that drives `brood shell`
   compares a line without its end, since the pseudo-terminal ends each line with CR LF.
-- **A slip only an engine shows costs a round of CI** — the Dev Container has no engine and skips
-  the engine tests, so the entries above that name them are read before a push, not after.
 - **Engine tests share one engine** — CI runs them in parallel against one engine. So a step that
   makes, tags, lists, or measures what another start may make or remove at the same moment, such
   as the Features' image of one tag or a container being removed, expects the other start. The

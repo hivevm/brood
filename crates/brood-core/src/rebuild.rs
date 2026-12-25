@@ -1318,7 +1318,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-host-folders-listed-by-name API-workspace-rebuilt-from-its-definition
+    // Verifies: API-host-folder-reads-bounded API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_rebuild_gives_up_its_folder_at_any_read_after_the_first() {
         let held_for = std::time::Duration::from_millis(20);

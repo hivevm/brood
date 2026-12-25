@@ -11,7 +11,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use brood_core::Backend;
-use brood_core::bounded::{PATIENCE, PENDING, Pending, Unanswered, full, late, within_of};
+use brood_core::bounded::{PATIENCE, within_folder};
 use serde::{Deserialize, Serialize};
 
 use crate::{Shared, error};
@@ -57,19 +57,14 @@ pub(crate) async fn list<B: Backend>(
             format!("'{path}' is no absolute folder; the API takes no relative path"),
         );
     }
-    listed(&PENDING, path).await
+    listed(path).await
 }
 
-/// The answer for `path`, its read counted in `pending`: `504` where the folder does not answer
-/// in time, or where so many bounded reads have not answered yet that Brood does not read it.
-async fn listed(pending: &'static Pending, path: String) -> Response {
-    let folder = PathBuf::from(&path);
-    match within_of(pending, PATIENCE, move || listing(&folder, Path::is_dir)).await {
-        Err(Unanswered::Late) => error(
-            StatusCode::GATEWAY_TIMEOUT,
-            late(Path::new(&path), PATIENCE),
-        ),
-        Err(Unanswered::Full) => error(StatusCode::GATEWAY_TIMEOUT, full(Path::new(&path))),
+/// The answer for `path`: `504` where the folder does not answer in time, or where so many
+/// bounded reads have not answered yet that Brood does not read it.
+async fn listed(path: String) -> Response {
+    match within_folder(Path::new(&path), PATIENCE, |f| listing(f, Path::is_dir)).await {
+        Err(unanswered) => error(StatusCode::GATEWAY_TIMEOUT, unanswered),
         Ok(Ok(listing)) => axum::Json(listing).into_response(),
         Ok(Err(e)) => error(status_of(e.kind()), format!("{path}: {e}")),
     }
@@ -223,31 +218,63 @@ mod tests {
         assert_eq!(found.unwrap().len(), 800);
     }
 
-    // Verifies: API-host-folders-listed-by-name
-    #[tokio::test]
-    async fn a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once() {
-        let pending: &'static Pending = Box::leak(Box::default());
-        let (hold, held) = channel::<()>();
-        let held = Arc::new(Mutex::new(held));
-        for _ in 0..brood_core::bounded::MOST_PENDING {
-            let held = held.clone();
-            let read = brood_core::bounded::within_of(pending, Duration::ZERO, move || {
-                let _ = held.lock().map(|held| held.recv());
-                Ok(())
-            });
-            assert_eq!(read.await.unwrap_err(), Unanswered::Late);
-        }
-        let began = Instant::now();
-        let answer = listed(pending, "/".into()).await;
-        let took = began.elapsed();
-        drop(hold);
+    /// A folder of a test's own, which no other test holds.
+    fn own_folder(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("brood-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// The error of a listing answered with `504`.
+    async fn timed_out(answer: Response) -> String {
         assert_eq!(answer.status(), StatusCode::GATEWAY_TIMEOUT);
         let body = axum::body::to_bytes(answer.into_body(), usize::MAX)
             .await
             .unwrap();
         let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_eq!(body["error"], full(Path::new("/")));
+        body["error"].as_str().unwrap().to_owned()
+    }
+
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_held_folder_is_listed_with_504_under_the_bound_of_its_hold() {
+        let folder = own_folder("listing-held");
+        let bound = Duration::from_millis(50);
+        let held = brood_core::bounded::hold(&folder, bound);
+        let began = Instant::now();
+        let answer = listed(folder.to_string_lossy().into_owned()).await;
+        let took = began.elapsed();
+        drop(held);
+        assert_eq!(
+            timed_out(answer).await,
+            brood_core::bounded::late(&folder, bound)
+        );
         assert!(took < Duration::from_secs(1), "{took:?}");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    // Verifies: API-host-folder-reads-bounded API-host-folders-listed-by-name
+    #[tokio::test]
+    async fn a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once() {
+        let folder = own_folder("listing-full");
+        let held = brood_core::bounded::hold(&folder, Duration::from_millis(1));
+        for _ in 0..brood_core::bounded::MOST_PENDING {
+            let read = within_folder(&folder, PATIENCE, |_| Ok(())).await;
+            assert_eq!(
+                read.unwrap_err(),
+                brood_core::bounded::late(&folder, Duration::from_millis(1))
+            );
+        }
+        while held.reads() < brood_core::bounded::MOST_PENDING {
+            tokio::task::yield_now().await;
+        }
+        let began = Instant::now();
+        let answer = listed(folder.to_string_lossy().into_owned()).await;
+        let took = began.elapsed();
+        drop(held);
+        assert_eq!(timed_out(answer).await, brood_core::bounded::full(&folder));
+        assert!(took < Duration::from_secs(1), "{took:?}");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     // Verifies: API-host-folders-listed-by-name
