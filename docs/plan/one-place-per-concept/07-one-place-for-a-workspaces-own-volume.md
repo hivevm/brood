@@ -4,13 +4,13 @@
 
 Brood keeps two volumes of a Workspace's own, `brood-git-<name>` and `brood-claude-<name>`. Each
 carries the label `brood.source`, and a start refuses one without it as none of Brood's. The code
-that names such a volume, gives it its labels, tells Brood's own from a foreign one, and removes
-it stands twice: `volume_of`, `has_own_volume`, and `remove_own_volume` in
-`crates/brood-core/src/git_config.rs` (about lines 562 to 605) copy those of
-`crates/brood-core/src/claude_data.rs` (about lines 307 to 375). Only the prefix of the name and
-the check of the source label differ. The two copies already lean on each other: the git volume
-takes `claude_data::volume_labels`, in `bring_up`'s step `replace` of `workspace.rs` and in a test
-of `git_config.rs`.
+that names such a volume, gives it its labels, tells Brood's own from a foreign one, and removes it
+stands twice: `volume_of`, `has_own_volume`, and `remove_own_volume` in
+`crates/brood-core/src/git_config.rs` (about lines 562 to 647) copy those of
+`crates/brood-core/src/claude_data.rs` (about lines 307 to 375). Only the prefix of the name and the
+check of the source label differ. The two copies already lean on each other: the git volume takes
+`claude_data::volume_labels`, in the step `replace` of `create` in `workspace.rs` and in a test of
+`git_config.rs`.
 
 One module of `brood-core` holds a volume of a Workspace's own by its kind, and both callers use
 it. The behaviour stays as it is.
@@ -42,5 +42,5 @@ fix.
 
 ## Mode
 
-with the human: the module's name and whether removal moves with it are a choice of shape no ADR
-decides.
+with the human: the module's name is a choice of shape no ADR decides; the removal moves in
+ticket 08.
