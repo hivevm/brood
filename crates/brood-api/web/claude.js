@@ -448,7 +448,8 @@ function modelsIn(models) {
     }));
 }
 
-// The models of a fixed list of `[value, displayName]`, in the form of `modelsIn`.
+// The models of a fixed list of `[value, displayName]`, in the form of `modelsIn` without `overflow`
+// and `efforts`: each listed, and taking each effort.
 export function fixedModels(list) {
   return list.map(([value, displayName]) => ({ value, displayName, resolvedModel: value }));
 }
