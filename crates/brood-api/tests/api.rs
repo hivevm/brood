@@ -3964,6 +3964,72 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
     assert_eq!(next_text(&mut socket).await["exit"]["code"], 5);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_headless_prompt_whose_client_left_is_sent_on() {
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-30
+    use std::os::unix::fs::PermissionsExt;
+    let (url, received) = collector().await;
+    let fake = Fake::with(TWO);
+    // It writes on only once its client is gone and the look for Sessions watches it.
+    let go = scratch().join("headless-left-go");
+    let _ = std::fs::remove_file(&go);
+    let path = scratch().join("claude-headless-left");
+    let script = format!(
+        "#!/bin/sh\necho before-the-client-left\n\
+         until [ -e '{}' ]; do sleep 0.05; done\necho after-the-client-left\nexit 4\n",
+        go.display()
+    );
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let served = Served::start_exporting(fake.clone(), &path.display().to_string(), &url).await;
+    let auth = [("Authorization", served.bearer())];
+    let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let (status, _, _) = served.get("/api/v1/workspaces/alpha/sessions", &auth).await;
+    assert_eq!(status, 200);
+    let server = Arc::clone(fake.server.get().expect("the fake's server"));
+    let (client_end, server_end) = tokio::io::duplex(64 * 1024);
+    tokio::spawn(brood_server::serve_shared(server_end, server));
+    let mut own = brood_client::Connection::connect(client_end).await.unwrap();
+    // A client that asks without `detach`, and goes once the endpoint read the first line.
+    let json = r#"{ "prompt": "say hi" }"#;
+    let mut client = tokio::net::TcpStream::connect(served.address)
+        .await
+        .unwrap();
+    let request = format!(
+        "POST /api/v1/workspaces/alpha/claude HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+         Authorization: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{json}",
+        served.address,
+        served.bearer(),
+        json.len()
+    );
+    client.write_all(request.as_bytes()).await.unwrap();
+    logged(&served, &received, &["before-the-client-left"]).await;
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let sessions = own.sessions().await.unwrap();
+        let running = sessions
+            .iter()
+            .find(|s| s.kind == "process" && s.exit.is_none())
+            .expect("the Session runs on without its client");
+        if running.watchers > 0 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the look for Sessions never took up the Session its client left"
+        );
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    std::fs::write(&go, "").unwrap();
+    logged(&served, &received, &["after-the-client-left"]).await;
+    // The watcher that takes the Session up reads its kept output from the start, which it sends
+    // before the line after it, so the line sent before the client left arrives twice. The
+    // maintainer accepted the second copy for now; ticket 15 of one-place-per-concept removes it.
+    assert_eq!(times_logged(&received, "before-the-client-left"), 2);
+    assert_eq!(times_logged(&received, "after-the-client-left"), 1);
+}
+
 /// The answer of `GET /api/v1/telemetry` once `holds` is true of it, within 20 seconds.
 async fn telemetry_once(
     served: &Served,
