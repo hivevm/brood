@@ -1984,7 +1984,8 @@ async fn claude_detached<B: Backend>(
 ) -> Result<u64, brood_client::ClientError> {
     let process = connection.run_session(argv, &[], folder, true).await?;
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
-    // Claimed at once, before the look for Sessions finds it, whose watcher would take its exit.
+    // Claimed at once, so that it is read from its start, which the next look for Sessions may
+    // come too late for.
     let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
     let claimed = telemetry.and_then(|t| telemetry::Claim::of(t, &workspace.container, id));
     let closed = if open {

@@ -1004,7 +1004,8 @@ impl Stopped {
 /// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
 /// after a wait that doubles up to a minute. The Sessions of the server it reached are
 /// forgotten, since a server started again numbers its Sessions anew. While no logs are sent, it
-/// holds no tunnel and looks for none.
+/// holds no tunnel and looks for none. Its watcher leaves each exit to the clients of the Session,
+/// so that the export never decides when the Brood Server lets a Session go.
 async fn follow_sessions<S: Served>(
     shared: Arc<S>,
     telemetry: Arc<Telemetry>,
@@ -1037,7 +1038,10 @@ async fn follow_sessions<S: Served>(
                         let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
                             continue;
                         };
+                        // Its exit stays with its client, which may attach after it
+                        // (API-sessions-resume-where-stopped §6).
                         if let Ok(process) = open.watch_process(info.id).await {
+                            let process = process.leave_exit();
                             tokio::spawn(send_process(claim, w.clone(), process));
                         }
                     }
