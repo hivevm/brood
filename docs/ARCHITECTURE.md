@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-12-23, due after 50 changes. The number is this project's to set
+> **Last design revision:** 2026-12-25, due after 50 changes. The number is this project's to set
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
 
 ## Context
@@ -105,6 +105,8 @@ The seven crates and the edges allowed between them are
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
   ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
+  Its module `kept` reads the choices a container keeps by its labels
+  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
   what its `.dockerignore` names. Its module `features` fetches Features by a helper container and
@@ -242,7 +244,11 @@ The seven crates and the edges allowed between them are
   Claude Code ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)),
   `conversations.js`, `tools.js`, and `markdown.js` what the chat shows, `markdown.js` building
   nodes and parsing no HTML, `pick.js` the page's own menus and segments, `settings.js` the settings
-  dialog, and `vendor/` xterm and the font.
+  dialog, and `vendor/` xterm and the font. `app.js` also holds the dialog *About*, which shows the
+  version that `GET /api/v1/version` reports of this `brood serve`. The chat's menus offer the
+  models and effort levels that the Workspace's Claude Code names in its answer to `initialize`,
+  and a fixed list until it has answered. A chat whose conversation Claude Code no longer has
+  begins anew.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and
@@ -270,7 +276,9 @@ The seven crates and the edges allowed between them are
   fake `Backend`. The page tests of `crates/brood-api/tests/page/mod.rs`, a module of the API
   tests, drive the page in a headless Chromium over the DevTools protocol; they skip where no
   browser is found, and fail so in CI. `crates/brood-cli/tests/handbook.rs` holds the handbook's
-  tables to the commands and properties `brood` has.
+  tables to the commands and properties `brood` has. A test meets a host folder that does not answer
+  through `bounded::hold` of `brood-core`, which holds every bounded read below that folder under a
+  short bound, counted apart from the process's reads.
 
 ## How it runs
 
@@ -524,8 +532,9 @@ The files and processes services ride the same tunnel (G-7):
    volume `brood-git-<name>` without the label `brood.source` exists. The module `git_config` writes
    the volume anew, each folder `0755` and each file `0644`: for each new container, a rebuild's
    once the old container is gone, and at each start of a stopped one; a rebuild to `none` removes
-   it. For a container from before the volume, which its bind under `brood/git` tells, it writes
-   that copy on the host instead, `0700` and `0600`
+   it. A stopped container without such a volume of Brood's own starts with what it has, and the
+   phase `not-applied` says so. For a container from before the volume, which its bind under
+   `brood/git` tells, it writes that copy on the host instead, `0700` and `0600`
    ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). Then it runs
    `initializeCommand` on the host, for a Git URL only on request
    ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). It
@@ -637,16 +646,22 @@ through a symbolic link, and a build reads nothing outside it.
    its error, as the daemon reports them. The API holds no forward itself.
 7. Where `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or the setting `telemetry.otlp` name a
    collector, the module `telemetry` of `brood-api` exports over OTLP from the SDK's threads, by the
-   protocol and to the signals that `Kept::telemetry` of `brood-core` reads of the settings and
-   their variables. A task reads the settings every 2 seconds, within the Tokio runtime that the
-   client of gRPC needs, and a change of them ends the export and begins the next one
+   protocol and to the signals that `settings::Kept::telemetry` of `brood-core` reads of the
+   settings and their variables. A task reads the settings every 2 seconds, within the Tokio
+   runtime that the client of gRPC needs, and a change of them ends the export and begins the next
+   one
    ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md),
    [OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). A layer makes a
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
    log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
-   process Session found running through a watcher on a tunnel of its own
-   ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
+   process Session found running, looked for every 2 seconds, and after a failed connection at a
+   wait that doubles up to a minute, through a watcher on a tunnel of its own. A Session the API
+   starts detached, such as the chat's Claude Code, is read from its start. Every watcher of the
+   export leaves the Session's exit to its clients, so that the export never decides when the
+   Brood Server lets a Session go
+   ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md),
+   [API-chat-on-one-open-claude §4](adr/API-chat-on-one-open-claude.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
 
@@ -689,13 +704,15 @@ after the refusals of a start, as a new Workspace whatever state the old contain
 request of a rebuild holds no mark of one: what differs reaches those steps as
 `workspace::Replacing`, the old container, the images set aside, and its display. The label
 `brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which
-needs no permission for the host. Once the image is there, it creates a container like the new one
-on trial and without the Workspace's labels, removes both it and the old one, and creates the new
-one. With `--no-cache`, the module `aside` moves the tags of its images to names
-under `brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST` on `rebuild`
-does the same with `force`, and answers with the messages of a start, one a line. The new
-container takes up the Workspace's folder of Claude Code's data, or its volume, as the old one had
-it
+needs no permission for the host. Once the image is there, it creates the volumes
+`brood-git-<name>` and `brood-claude-<name>` where the new container mounts them, each with the
+label `brood.source`, so that the engine makes neither without it. Then it creates a container like
+the new one on trial and without the Workspace's labels, removes both it and the old one, writes
+git's configuration into its volume, and creates the new one. With `--no-cache`, the module
+`aside` moves the tags of its images to names under `brood-replaced` meanwhile, and back where
+the rebuild fails. The API's `POST` on `rebuild` does the same with `force`, and answers with
+the messages of a start, one a line. The new container takes up the Workspace's folder of Claude
+Code's data, or its volume, as the old one had it
 ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of
