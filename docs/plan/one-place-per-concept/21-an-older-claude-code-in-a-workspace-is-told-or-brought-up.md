@@ -34,7 +34,7 @@ The human decides, at the start of this ticket:
 ## Read first
 
 - Touches: `crates/brood-api/src/after_start.rs` (`provide_claude`, `has_claude`),
-  `crates/brood-api/web/claude.js`, `crates/brood-api/web/app.js` (`keptModels`, the chat's
+  `crates/brood-api/web/claude.js` (`modelsIn`), `crates/brood-api/web/app.js` (the chat's
   `models`, `newChat`), `crates/brood-api/tests/page/mod.rs`
 - OPS-programs-installed-from-host-copies, API-chat-on-one-open-claude; the reading of
   `initialize` as ticket 16 leaves it in `claude.js`
