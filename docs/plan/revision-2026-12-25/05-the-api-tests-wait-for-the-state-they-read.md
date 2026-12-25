@@ -8,8 +8,10 @@
 - the spans test
   `serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector`, which
   waits by `sleep 3; …; sleep 2`;
-- waits of 300 ms to 5 s after a close, a detach, or a write of the settings, at about lines
-  1346, 3361, 3673, 3712, 3744, 4110, and 4123.
+- waits of 300 ms to 4 s after a close, a detach, or a round of the follower, at about lines
+  3361, 3673, 3712, 3744, and 4110;
+- waits for something not to happen, at about lines 1346, 4093, and 4123, which keep a time and
+  name the poll interval they outlast.
 
 Each waits for the state it reads next instead: a watcher attached, a line read, a setting taken
 up. The deadline loop written about 30 times by hand, in `api.rs` and `tests/page/mod.rs`, becomes

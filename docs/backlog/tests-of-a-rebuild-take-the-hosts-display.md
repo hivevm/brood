@@ -10,5 +10,5 @@ display from the process's environment, ran `xauth`, which the container lacks, 
 display as not applied. A test that passes or fails by the session's environment is a defect
 ([`AGENTS.md` §5](../../AGENTS.md#5-quality-bar--definition-of-done)).
 
-**Where:** the tests of `crates/brood-core/src/rebuild.rs`, about lines 652, 1163, and 1193, and
+**Where:** the tests of `crates/brood-core/src/rebuild.rs`, about lines 574, 1143, and 1168, and
 the read of the display in `crates/brood-core/src/display.rs`; SEC-host-display-for-workspace.

@@ -3,17 +3,21 @@
 ## What to build
 
 A check, run by `scripts/check-all.sh` or as a test of the suite, that fails where a test under
-`crates/brood-api/tests/` calls `tokio::time::sleep` outside the wait helper of ticket 05, the
+`crates/brood-api/tests/` waits by `tokio::time::sleep`, `std::thread::sleep`, or a `sleep` in
+the command of a Session it runs, outside the wait helper of ticket 05, the
 fakes' named delays, and the waits for something not to happen that name the interval they
 outlast.
 
-Evidence: the same as ticket 05. A fixed wait cost a flake chain of five pull requests and a
-second round of review in #137, and no check saw the new `sleep 3` there.
+Evidence: the same as ticket 05. Fixed waits cost two red runs of CI on `main`, a backlog entry,
+a ticket and its fix (#135 to #137), and a second round of review in #137, and no check saw the
+new `sleep 3` in the command of a Session there.
 
 ## Acceptance criteria
 
 - [ ] Given a test that calls `tokio::time::sleep` outside those places, when the check runs,
       then it fails and names the file and the line.
+- [ ] Given a test that runs a Session whose command holds `sleep 3`, outside those places, when
+      the check runs, then it fails and names the file and the line.
 - [ ] Given the tests as ticket 05 leaves them, when the check runs, then it passes.
 - [ ] Given the check's cases, when its self-test runs, then each case above is a row of its
       table, as `docs/CONVENTIONS.md` asks of a check.

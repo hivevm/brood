@@ -105,10 +105,7 @@ The seven crates and the edges allowed between them are
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
   ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
-  Its module `kept` reads the choices a container keeps by its labels: its logins, display, git
-  configuration, folder of Claude Code's data, exposed addresses, and ports of the host. A start of
-  an existing container, a rebuild, and the list of Workspaces read them there alone, and
-  `Kept::again` names what a new container is asked for to keep them
+  Its module `kept` reads the choices a container keeps by its labels
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
@@ -658,10 +655,11 @@ through a symbolic link, and a build reads nothing outside it.
    span of each request, and the start stream one with its phases as events. One task reads the
    counts of `usage` at least every 10 seconds. Another follows each running Workspace: the engine's
    log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
-   process Session found running, looked for every 2 seconds, through a watcher on a tunnel of
-   its own. A Session the API starts detached, such as the chat's Claude Code, is read from its
-   start. Every watcher of the export leaves the Session's exit to its clients, so that the export
-   never decides when the Brood Server lets a Session go
+   process Session found running, looked for every 2 seconds, and after a failed connection at a
+   wait that doubles up to a minute, through a watcher on a tunnel of its own. A Session the API
+   starts detached, such as the chat's Claude Code, is read from its start. Every watcher of the
+   export leaves the Session's exit to its clients, so that the export never decides when the
+   Brood Server lets a Session go
    ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md),
    [API-chat-on-one-open-claude §4](adr/API-chat-on-one-open-claude.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the

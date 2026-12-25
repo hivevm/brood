@@ -16,8 +16,9 @@ One module of `brood-core` holds a volume of a Workspace's own by its kind, and 
 it. The behaviour stays as it is.
 
 Evidence: 9f7f9a6b. A rebuild's trial create made the volume of Claude Code's data without its
-label, the same fault that f4393a7d had fixed for the volume of git a commit earlier. The second
-volume needed its own backlog entry and its own fix.
+label: the fault that f4393a7d had avoided for the volume of git, which it introduced, and filed
+for the volume of Claude Code's data. The second volume needed its own backlog entry and its own
+fix.
 
 ## Acceptance criteria
 

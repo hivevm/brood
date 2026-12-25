@@ -5,14 +5,14 @@
 `crates/brood-api/web/claude.js` holds the forms of Claude Code's control requests. The reading of
 its answer to `initialize` stands in `app.js` instead: `keptModels`, `modelOf`, `modelsOf`,
 `offeredIn`, `chosenOf`, `moreModels`, and the drop of an effort in `applyOption` (about lines
-1338 to 1470 of a file of over 5000 lines). The answer's form is Claude Code's, undocumented, and
+1344 to 1540 of a file of over 5000 lines). The answer's form is Claude Code's, undocumented, and
 changes with its version.
 
 `claude.js` reads the answer into the models and effort levels the menus offer, and `app.js`
 builds the menus from that alone. The behaviour stays as it is.
 
-Evidence: four fixes in a row in these functions: 146ed171, ff87589c, 4c9a171d (#127), and
-000e47df (patch 0.10.2).
+Evidence: three fixes in a row in these functions after 146ed171 brought them: ff87589c,
+4c9a171d (#127), and 000e47df (patch 0.10.2).
 
 ## Acceptance criteria
 
