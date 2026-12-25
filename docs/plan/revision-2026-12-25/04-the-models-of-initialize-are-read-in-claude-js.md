@@ -1,0 +1,37 @@
+# Ticket: the chat reads the models of Claude Code's `initialize` in `claude.js`
+
+## What to build
+
+`crates/brood-api/web/claude.js` holds the forms of Claude Code's control requests. The reading of
+its answer to `initialize` stands in `app.js` instead: `keptModels`, `modelOf`, `modelsOf`,
+`offeredIn`, `chosenOf`, `moreModels`, and the drop of an effort in `applyOption` (about lines
+1338 to 1470 of a file of over 5000 lines). The answer's form is Claude Code's, undocumented, and
+changes with its version.
+
+`claude.js` reads the answer into the models and effort levels the menus offer, and `app.js`
+builds the menus from that alone. The behaviour stays as it is.
+
+Evidence: four fixes in a row in these functions: 146ed171, ff87589c, 4c9a171d (#127), and
+000e47df (patch 0.10.2).
+
+## Acceptance criteria
+
+- [ ] Given the page tests of the model and effort menus, when the change lands, then they pass
+      unchanged.
+- [ ] Given `app.js`, when the change lands, then it reads no field of the answer to `initialize`.
+
+## Read first
+
+- Touches: `crates/brood-api/web/claude.js`, `crates/brood-api/web/app.js`,
+  `crates/brood-api/tests/page/mod.rs`
+- API-chat-on-one-open-claude; the backlog entry
+  `docs/backlog/an-older-claude-code-in-a-workspace-stays.md`, which touches the same functions
+
+## Blocked by
+
+- None (can start immediately)
+
+## Mode
+
+with the human: the backlog entry on an older Claude Code touches the same functions, and the
+human decides whether it goes first.

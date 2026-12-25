@@ -57,6 +57,11 @@ none. Few entries that hold beat many that are skimmed; which go is
   the criterion says, and it is seen to fail with only that branch undone. A test of a list that
   could not be read removed a file the list did not need, passed through another branch, and cost
   a round of review.
+- **A test waits for the state it reads next, never for a time** — where a poll, a spawned task,
+  or the page has to act first, the test waits until it sees that act: a watcher attached, a line
+  read, a control enabled, a record gone. A fixed sleep and a bound tighter than the product's
+  stand in for "the poll found it" and fail under load. Such waits cost a flake chain of five pull
+  requests, a red run of CI, and a second round of review for a new test's `sleep 3`.
 - **A gRPC error is matched by its code, never its message** — tonic's `Unimplemented` of an older
   server carries no message, so a hint keyed to its text never showed.
 - **A choice in the web UI has the page's own look** — what is on or off is a switch
