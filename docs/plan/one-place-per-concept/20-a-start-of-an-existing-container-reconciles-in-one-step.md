@@ -11,10 +11,12 @@ inside it: 815c673a, 92b058a1, b21930f7, and 5eddd370.
 
 An async step between the decision and `bring_up`, in both callers (the start and the rebuild),
 settles the withheld login and the layout of Claude Code's data, so that `bring_up` takes the plan
-unchanged. One function reconciles an existing container with the plan and returns what it keeps:
-its logins, its git, the bind of git's old copy (SEC-git-config-in-a-volume §17), what Claude
-Code's data binds need at the start of a stopped container, and its display. `bring_up` calls it
-and passes its result on. Behaviour stays as it is, and `docs/ARCHITECTURE.md` names the steps.
+unchanged. The step returns the phases of Claude Code's data it makes, and `bring_up` reports them
+at the same point as today, after the logins' phases, so that the order of what a start says stays.
+One function reconciles an existing container with the plan and returns what it keeps: its logins,
+its git, the bind of git's old copy (SEC-git-config-in-a-volume §17), what Claude Code's data binds
+need at the start of a stopped container, and its display. `bring_up` calls it and passes its result
+on. Behaviour stays as it is, and `docs/ARCHITECTURE.md` names the steps.
 
 ## Acceptance criteria
 
