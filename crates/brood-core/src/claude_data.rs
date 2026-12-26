@@ -10,8 +10,6 @@ use crate::CoreError;
 use crate::claude::{Login, candidate_folders, resolved};
 use crate::own_volume::Kind;
 
-/// The label that names a container's folder of Claude Code's data (§2).
-pub const DATA_LABEL: &str = "brood.claudeData";
 /// Where the host's `plugins/` lies, read-only, as Claude Code's seed of plugins (§6).
 pub const SEED_TARGET: &str = "/brood/claude-plugins";
 /// The variable that names the seed to Claude Code (§6).
@@ -942,7 +940,10 @@ mod tests {
             format!("{}\n", source.display())
         );
         let spec = created(&backend);
-        assert_eq!(spec.labels[DATA_LABEL], folder.display().to_string());
+        assert_eq!(
+            spec.labels[crate::labels::CLAUDE_DATA_LABEL],
+            folder.display().to_string()
+        );
         // No bind reaches the record, nor the data folder but the Workspace's own places.
         for (from, _, _) in binds(&spec) {
             let from = PathBuf::from(from);
@@ -1347,7 +1348,7 @@ mod tests {
         let planned = plan(&source, &host.env()).unwrap();
         let binds: Vec<(String, String)> =
             binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
-        let labelled = PathBuf::from(&spec.labels[DATA_LABEL]);
+        let labelled = PathBuf::from(&spec.labels[crate::labels::CLAUDE_DATA_LABEL]);
         let refuse = |binds: &[(String, String)], label: Option<&Path>| {
             let file = &planned.definition.file;
             planned
@@ -1562,7 +1563,7 @@ mod tests {
         );
         assert!(spec.env.iter().all(|e| !e.starts_with(SEED_VARIABLE)));
         assert_eq!(
-            spec.labels[DATA_LABEL],
+            spec.labels[crate::labels::CLAUDE_DATA_LABEL],
             host.data().join("alpha").display().to_string()
         );
     }
@@ -1694,7 +1695,7 @@ mod tests {
             let claude = up.logins.map(|l| l.claude);
             let expected = if withheld { Source::None } else { Source::Host };
             assert_eq!(claude, Some(expected), "{at}");
-            let label = &spec.labels[crate::logins::LOGINS_LABEL];
+            let label = &spec.labels[crate::labels::LOGINS_LABEL];
             assert_eq!(label, if withheld { "host:gh" } else { "host" }, "{at}");
             let phases = phases.into_inner().unwrap();
             let said = phases.iter().find(|(k, _)| k == "claude-login-withheld");
@@ -1932,15 +1933,12 @@ mod tests {
     /// Code folder bound, without the label `brood.claudeData`.
     fn from_before(host: &Host, source: &Path) -> FakeBackend {
         let labels: std::collections::HashMap<String, String> = [
+            (crate::labels::NAME_LABEL.to_string(), "alpha".to_string()),
             (
-                crate::workspace::NAME_LABEL.to_string(),
-                "alpha".to_string(),
-            ),
-            (
-                crate::workspace::SOURCE_LABEL.to_string(),
+                crate::labels::SOURCE_LABEL.to_string(),
                 source.display().to_string(),
             ),
-            (crate::logins::LOGINS_LABEL.to_string(), "host".to_string()),
+            (crate::labels::LOGINS_LABEL.to_string(), "host".to_string()),
         ]
         .into();
         FakeBackend {
@@ -2005,7 +2003,10 @@ mod tests {
             "x"
         );
         let spec = created(&backend);
-        assert_eq!(spec.labels[DATA_LABEL], own.display().to_string());
+        assert_eq!(
+            spec.labels[crate::labels::CLAUDE_DATA_LABEL],
+            own.display().to_string()
+        );
         // And the new container starts again.
         backend.info.labels = spec.labels.clone();
         backend.info.binds = binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
@@ -2061,7 +2062,7 @@ mod tests {
         let mut with_base: Vec<(String, String)> =
             binds(&spec).into_iter().map(|(s, t, _)| (s, t)).collect();
         with_base.push((host.claude().display().to_string(), "/x".into()));
-        let label = PathBuf::from(&spec.labels[DATA_LABEL]);
+        let label = PathBuf::from(&spec.labels[crate::labels::CLAUDE_DATA_LABEL]);
         let file = &planned.definition.file;
         let error = planned
             .held

@@ -105,8 +105,10 @@ The seven crates and the edges allowed between them are
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
   ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
-  Its module `kept` reads the choices a container keeps by its labels
-  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `labels` holds the key of every label Brood writes, on containers, volumes, and
+  derived images. It writes a new container's record and reads the choices a container keeps as
+  `Kept`, which the list, a start, a rebuild, and `brood-api` read alone
+  ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
   what its `.dockerignore` names. Its module `features` fetches Features by a helper container and
@@ -484,13 +486,14 @@ The files and processes services ride the same tunnel (G-7):
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
    step 1 that check the Definition stand once, in `workspace::Checking`, for each source. The
    choices a container keeps by its labels, its logins, display, git configuration, folder of
-   Claude Code's data, exposed addresses, and ports of the host, are read once, by `Kept::read` of
-   the module `kept`; a start of an existing container names each that it asks otherwise. A start
-   of an existing container and a rebuild each refuse a label of the logins or of git it cannot
-   read, such as one that names a profile of an older Brood, and name it; a rebuild that names a
-   choice makes it anew. A start of an existing container refuses, before anything runs in it, each
-   bind its inspection shows that the module `home` lets pass by no rule but as Brood's own mount:
-   for a container labelled `brood.claudeData` and the login, Claude Code's folder and each entry at
+   Claude Code's data, exposed addresses, ports of the host, pairs of `appPort`, and collector's
+   port, are read once, by `Kept::read` of the module `labels`; a start of an existing container
+   names each that it asks otherwise. A start of an existing container and a rebuild each refuse a
+   label of the logins or of git it cannot read, such as one that names a profile of an older
+   Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
+   container refuses, before anything runs in it, each bind its inspection shows that the module
+   `home` lets pass by no rule but as Brood's own mount: for a container labelled
+   `brood.claudeData` and the login, Claude Code's folder and each entry at
    its top and the places of that Workspace's own folder of Claude Code's data, so that one of an
    older Brood, which mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s
    `hosts.yml`, the copy of git's configuration of a container from before its volume, and the

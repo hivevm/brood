@@ -2,7 +2,6 @@
 //! volume `dc-projects` or into a host folder the user names (ARC-git-urls-cloned-by-helper,
 //! ARC-workspace-paths-and-clone-targets §5).
 
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -18,9 +17,6 @@ pub const VOLUME: &str = "dc-projects";
 /// The image of the helper, named with its digest; a change of the digest is a reviewed change
 /// (ARC-git-urls-cloned-by-helper §1).
 pub const HELPER_IMAGE: &str = "cgr.dev/chainguard/git@sha256:e214aaddefe33d09a130d7aef99d8a569bb6bd05571c01b701d892d37b83bf52";
-
-/// The label that marks a helper container, so that one left behind can be found.
-pub const HELPER_LABEL: &str = "brood.helper";
 
 /// Where the helper mounts the volume or the host folder.
 const MOUNTED_AT: &str = "/target";
@@ -680,7 +676,7 @@ async fn helper<B: Backend>(
 fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSpec {
     ContainerSpec {
         image: HELPER_IMAGE.into(),
-        labels: HashMap::from([(HELPER_LABEL.to_string(), "clone".to_string())]),
+        labels: crate::labels::of_helper("clone"),
         env: Vec::new(),
         user,
         working_dir: MOUNTED_AT.into(),

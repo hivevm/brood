@@ -580,7 +580,7 @@ pub struct WorkspaceView {
     pub forwards: Vec<ForwardView>,
 }
 
-/// The choices of `kept::Again`, named as the fields of a start (`StartOptions`) name them.
+/// The choices of `labels::Again`, named as the fields of a start (`StartOptions`) name them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct AgainView {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -591,9 +591,9 @@ pub struct AgainView {
     pub display: bool,
 }
 
-impl From<brood_core::kept::Again> for AgainView {
-    fn from(again: brood_core::kept::Again) -> Self {
-        let brood_core::kept::Again {
+impl From<brood_core::labels::Again> for AgainView {
+    fn from(again: brood_core::labels::Again) -> Self {
+        let brood_core::labels::Again {
             logins,
             git,
             display,
@@ -803,9 +803,11 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             .unwrap()
             .insert(w.name.clone(), views);
     };
-    let app_ports = workspace::app_ports_of(&info.labels);
+    // What the container keeps, read through `Kept` alone (ARC-record-labels-in-one-module §9).
+    let kept = brood_core::labels::Kept::listed(&info.labels);
+    let app_ports = kept.app_ports;
     // The pairs exposed on a host address by the label (API-daemon-exposes-app-ports §15).
-    let exposed = workspace::exposed_of(&info.labels);
+    let exposed = kept.exposed;
     // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
     // (API-daemon-exposes-app-ports §13).
     let mut named = info.forward_ports.clone();
@@ -816,8 +818,8 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     }
     // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3), and the
     // collector's port of the telemetry, held alike (OPS-one-collector-shown-per-signal §9).
-    let mut reached = workspace::host_ports_of(&info.labels);
-    if let Some(port) = workspace::collector_port_of(&info.labels)
+    let mut reached = kept.host_ports;
+    if let Some(port) = kept.collector_port
         && !reached.contains(&port)
     {
         reached.push(port);
@@ -1551,7 +1553,7 @@ fn in_own_task<B: Backend + 'static>(
             span.into(),
             opentelemetry::trace::SpanKind::Internal,
             vec![opentelemetry::KeyValue::new(
-                "brood.source",
+                telemetry::SOURCE_ATTRIBUTE,
                 telemetry::without_userinfo(&request.source),
             )],
         );

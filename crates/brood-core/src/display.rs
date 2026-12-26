@@ -14,13 +14,6 @@ pub const WAYLAND_TARGET: &str = "/tmp/brood-wayland-0";
 pub const X11_SOCKETS: &str = "/tmp/.X11-unix";
 /// Where the X11 cookie lies in the container.
 pub const XAUTHORITY_TARGET: &str = "/tmp/brood-xauthority";
-/// The label of a container given the host's display (§5).
-pub const DISPLAY_LABEL: &str = "brood.display";
-
-/// Whether `labels`, of a container, say that it was given the display.
-pub(crate) fn has_display(labels: &std::collections::HashMap<String, String>) -> bool {
-    labels.get(DISPLAY_LABEL).is_some_and(|value| value == "1")
-}
 
 /// What a container needs to show its windows on the host.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -166,7 +159,7 @@ pub fn give(spec: &mut ContainerSpec, display: &Display, keep_groups: bool) {
                 .extend(display.groups.iter().map(u32::to_string));
         }
     }
-    spec.labels.insert(DISPLAY_LABEL.to_string(), "1".into());
+    crate::labels::give_display(&mut spec.labels);
 }
 
 /// Where a start reads the host's display from: this process's environment and files, those of

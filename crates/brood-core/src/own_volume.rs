@@ -6,7 +6,6 @@
 
 use std::collections::HashMap;
 
-use crate::workspace::SOURCE_LABEL;
 use crate::{Backend, CoreError, VolumeEntry};
 
 /// The kind of a volume of a Workspace's own.
@@ -22,12 +21,12 @@ pub enum Kind {
 /// Code's data names it (OPS-claude-data-kept-per-workspace §3, SEC-git-config-in-a-volume §5).
 pub fn labels(source: &str) -> HashMap<String, String> {
     let source = crate::claude_data::recorded(source);
-    HashMap::from([(SOURCE_LABEL.to_string(), source)])
+    crate::labels::of_own_volume(source)
 }
 
 /// The source the label of `volume` names, where it has one.
 pub fn source_of(volume: &VolumeEntry) -> Option<&str> {
-    volume.labels.get(SOURCE_LABEL).map(String::as_str)
+    crate::labels::source_of(&volume.labels).map(String::as_str)
 }
 
 impl Kind {

@@ -19,7 +19,7 @@ mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;
-pub mod kept;
+pub mod labels;
 pub mod logins;
 pub mod opener;
 pub mod own_volume;
