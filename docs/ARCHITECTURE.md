@@ -89,7 +89,7 @@ The seven crates and the edges allowed between them are
   the ports' attributes, `brood` reads `appPort` and `customizations.brood`, `lifecycle` the
   lifecycle commands, and `vscode` a Workspace's `.vscode`. It knows no engine and no async
   runtime.
-- **brood-core** — the `Backend` trait and the Docker Backend
+- **brood-core** — the `Backend` trait and the Docker Backend, its module `docker`
   ([ARC-backends-open-to-new-operations](adr/ARC-backends-open-to-new-operations.md)), and in its
   module `place` `open_tunnel`, which places the Brood Server, starts it where none runs, and opens
   a tunnel through its relay, and `restart_server`, which ends it
@@ -102,7 +102,8 @@ The seven crates and the edges allowed between them are
   removes them
   ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `phases` holds the phases a start reports, where it reports them, and what it
-  reached, which `workspace`, `build`, `features`, `display`, and `rebuild` take from it alone.
+  reached, which `workspace`, `start_steps`, `build`, `features`, `display`, and `rebuild` take
+  from it alone.
   Its module `start_steps` settles what a UI asked of a start or a rebuild with the settings,
   and calls `workspace::start` or `rebuild::rebuild`.
   Its module `removal` removes a Workspace with its container, git's volume, and its folder of
@@ -119,9 +120,9 @@ The seven crates and the edges allowed between them are
   `Kept`, which the list, a start, a rebuild, and `brood-api` read alone
   ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `build` builds a Definition's Dockerfile
-  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
-  what its `.dockerignore` names. Its module `features` fetches Features by a helper container and
-  commits them into a derived image
+  ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and by its module
+  `build::ignore` leaves out what its `.dockerignore` names. Its module `features` fetches
+  Features by a helper container and commits them into a derived image
   ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)), and its module
   `ids` gives the remote user of a host folder the host user's IDs
   ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Its module
@@ -299,12 +300,13 @@ The seven crates and the edges allowed between them are
   `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine
   and skips it. The jobs `integration`, `podman`, and `kiri` of CI require it, each on its own
   engine, and the weekly workflow `idle-tunnel` runs it with `--idle`. The core is tested through a
-  fake `Backend`. The page tests of `crates/brood-api/tests/page/mod.rs`, a module of the API
-  tests, drive the page in a headless Chromium over the DevTools protocol; they skip where no
-  browser is found, and fail so in CI. `crates/brood-cli/tests/handbook.rs` holds the handbook's
-  tables to the commands and properties `brood` has. A test meets a host folder that does not answer
-  through `bounded::hold` of `brood-core`, which holds every bounded read below that folder under a
-  short bound, counted apart from the process's reads.
+  fake `Backend`, its test module `fake`. The page tests of
+  `crates/brood-api/tests/page/mod.rs`, a module of the API tests, drive the page in a headless
+  Chromium over the DevTools protocol; they skip where no browser is found, and fail so in CI.
+  `crates/brood-cli/tests/handbook.rs` holds the handbook's tables to the commands and properties
+  `brood` has. A test meets a host folder that does not answer through `bounded::hold` of
+  `brood-core`, which holds every bounded read below that folder under a short bound, counted
+  apart from the process's reads.
 
 ## How it runs
 
@@ -678,7 +680,8 @@ through a symbolic link, and a build reads nothing outside it.
 5. The start stream calls `start_steps::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs `gh` and Claude Code, and runs the lifecycle commands. The chat
-   starts Claude Code as a process Session by `run_session` and follows it by `watch_process`
+   starts Claude Code as a process Session by `run_session` and attaches to it by `attach_process`
+   as the writer of its input
    ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)). The endpoints for the
    files call `list_dir` and `show_file_up_to`, and an upload calls `write_file`
    ([API-uploads-written-into-workspace](adr/API-uploads-written-into-workspace.md)). The
