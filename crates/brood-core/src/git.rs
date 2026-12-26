@@ -86,35 +86,7 @@ pub struct Cloned {
 /// written, a `..` in it taken away with the name before it. Each component is read on the host,
 /// so a caller reads it within the bound of a folder that does not answer.
 pub fn host_parent(parent: &Path) -> PathBuf {
-    use std::path::Component;
-    let parent = std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
-    // The part that exists, resolved, and the names after it that do not exist yet.
-    let mut real = PathBuf::new();
-    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
-    for component in parent.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => real.push(component),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if rest.pop().is_none() {
-                    real.pop();
-                }
-            }
-            Component::Normal(name) => {
-                // Below a name that does not exist, no name exists, and none is read.
-                let resolved = if rest.is_empty() {
-                    std::fs::canonicalize(real.join(name)).ok()
-                } else {
-                    None
-                };
-                match resolved {
-                    Some(resolved) => real = resolved,
-                    None => rest.push(name),
-                }
-            }
-        }
-    }
-    rest.iter().fold(real, |path, name| path.join(name))
+    crate::paths::as_the_kernel(parent)
 }
 
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
@@ -328,7 +300,7 @@ pub async fn read_file<B: Backend>(
 /// link lies on the way from `root` down to it, by `lstat`
 /// (SEC-url-sources-read-within-clone §2, §3).
 pub(crate) fn refuse_host_links(root: &Path, path: &Path) -> Result<(), CoreError> {
-    let path = brood_devcontainer::normal(path);
+    let path = crate::paths::without_dots(path);
     let below = path.strip_prefix(root).map_err(|_| {
         CoreError::Workspace(format!(
             "{} lies outside the clone {}",
@@ -537,7 +509,7 @@ fn value_of(config: &str, section: &str, wanted: &str) -> Option<String> {
 /// The folder is looked up by its real path, so that neither `..` nor a link leads to the
 /// repository of another folder.
 pub(crate) fn github_remote(folder: &Path) -> Option<(String, String)> {
-    let folder = std::fs::canonicalize(folder).ok()?;
+    let folder = crate::paths::existing(folder).ok()?;
     let config = std::fs::read_to_string(config_of_repository(&folder)?).ok()?;
     remotes_of(&config)
         .into_iter()

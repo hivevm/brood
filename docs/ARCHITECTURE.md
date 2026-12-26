@@ -151,6 +151,16 @@ The seven crates and the edges allowed between them are
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
+  `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, and
+  counts a relative or empty variable as unset, and its module `paths` alone resolves a host path,
+  by the kernel's reading and by the text's: a source an engine binds is judged by both, and a path
+  Brood opens or names itself reads as the kernel resolves it
+  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
+  `mount_rules` alone calls the rules of a mount from the host, in one order for each source of a
+  start: the engine's socket, the home, the seed of Claude Code's plugins, the logins and git's
+  configuration, and a Git URL's host access, then the clones of other repositories it may
+  reach. It runs them within the start's `Budget`, and judges the Features' mounts once they are
+  fetched. Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
@@ -500,7 +510,7 @@ The files and processes services ride the same tunnel (G-7):
    container without that label counts as such where `clones.json` names the folder. Brood looks
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
-   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. The
+   step 1 that check the Definition stand once, in `mount_rules::Checking`, for each source. The
    choices a container keeps by its labels, its logins, display, git configuration, folder of
    Claude Code's data, exposed addresses, ports of the host, pairs of `appPort`, and collector's
    port, are read once, by `Kept::read` of the module `labels`; a start of an existing container

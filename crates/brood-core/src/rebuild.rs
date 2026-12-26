@@ -576,6 +576,29 @@ mod tests {
         }
     }
 
+    // Verifies: SEC-host-paths-as-kernel-resolves API-workspace-rebuilt-from-its-definition
+    #[tokio::test]
+    async fn a_login_mount_that_passes_by_one_reading_is_refused_before_the_create_of_a_rebuild() {
+        let (alpha, env) = source("gh-link", IMAGE);
+        let backend = started(&alpha, &env).await;
+        let home = alpha.parent().unwrap();
+        let gh = crate::workspace::tests::gh_config_through_a_link(home, "rebuild");
+        let env = move |name: &str| match name {
+            "GH_CONFIG_DIR" => Some(gh.clone()),
+            name => env(name),
+        };
+        let request = Request {
+            logins: Some(Logins::parse("host:gh").unwrap()),
+            ..Request::default()
+        };
+        let error = again(&backend, &env, request, false).await.unwrap_err();
+        let error = error.to_string();
+        let said = "the new container of 'alpha' would bind";
+        assert!(error.contains(said), "{error}");
+        // The old container stays, and the engine creates none.
+        assert_eq!(calls(&backend), ["pull debian"]);
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-38
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
@@ -1383,7 +1406,7 @@ mod tests {
             failed += 1;
         }
         // After the folder's marks of a clone, the reads of a start: the first, its links, its
-        // GitHub remote, its Definition, and the container it has.
-        assert_eq!(failed, 5);
+        // GitHub remote, its Definition, the rules of its mounts, and the container it has.
+        assert_eq!(failed, 6);
     }
 }
