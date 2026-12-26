@@ -976,7 +976,8 @@ that speaks only TLS is not recognised, but it asks for a client certificate the
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
 `--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rebuild <name>`
-creates it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+creates it anew, for a Git URL whose definition still names host ports only with
+`--allow-host-ports`, and for a Git URL `brood up --allow-host-ports` starts it as it is.
 The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
 named, and the container reaches it once created anew
 ([SEC-host-ports-allowed-per-start §4](adr/SEC-host-ports-allowed-per-start.md)).
