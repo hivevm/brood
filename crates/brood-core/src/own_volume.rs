@@ -31,12 +31,22 @@ pub fn source_of(volume: &VolumeEntry) -> Option<&str> {
 }
 
 impl Kind {
+    /// The prefix of the name of a volume of this kind, before the Workspace's name.
+    fn prefix(self) -> &'static str {
+        match self {
+            Self::Git => "brood-git-",
+            Self::ClaudeData => "brood-claude-",
+        }
+    }
+
     /// The volume of this kind of the Workspace `name`.
     pub fn volume(self, name: &str) -> String {
-        match self {
-            Self::Git => format!("brood-git-{name}"),
-            Self::ClaudeData => format!("brood-claude-{name}"),
-        }
+        format!("{}{name}", self.prefix())
+    }
+
+    /// The Workspace whose volume of this kind `volume` names, where it names one.
+    pub fn workspace_of(self, volume: &str) -> Option<&str> {
+        volume.strip_prefix(self.prefix())
     }
 
     /// Whether `volumes` hold Brood's volume of this kind of the Workspace `name`: one of its name
@@ -120,6 +130,20 @@ mod tests {
     }
 
     #[test]
+    fn the_workspace_of_a_volume_is_read_back_from_its_name_by_its_kind() {
+        for kind in KINDS {
+            assert_eq!(
+                kind.workspace_of(&kind.volume("alpha")),
+                Some("alpha"),
+                "{kind:?}"
+            );
+            let other = KINDS.into_iter().find(|k| *k != kind).unwrap();
+            assert_eq!(kind.workspace_of(&other.volume("alpha")), None, "{kind:?}");
+            assert_eq!(kind.workspace_of("dc-projects"), None, "{kind:?}");
+        }
+    }
+
+    #[test]
     fn a_volume_without_the_label_is_refused_by_name_for_either_kind() {
         for kind in KINDS {
             let volume = kind.volume("alpha");
@@ -177,8 +201,9 @@ mod tests {
     }
 
     // Every volume of a Workspace's own is made here, so that a create elsewhere cannot leave out
-    // its label, as a rebuild's trial once did for Claude Code's (9f7f9a6b). The others name the
-    // one volume `dc-projects`, shared by the clones (ARC-git-urls-cloned-by-helper §1).
+    // its label, as a rebuild's trial once did for Claude Code's (9f7f9a6b).
+    // The others name a shared volume by their constant `VOLUME`: `dc-projects` of the clones
+    // (ARC-git-urls-cloned-by-helper §1) and `brood-features`.
     #[test]
     fn no_other_module_makes_a_volume_of_a_workspace_s_own() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");

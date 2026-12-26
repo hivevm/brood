@@ -561,7 +561,7 @@ pub fn list(
     // A volume whose folder is gone, as where `claude.dataFolder` moved, is listed by its label;
     // one without the label is none of Brood's.
     for volume in volumes {
-        let Some(name) = volume.name.strip_prefix("brood-claude-") else {
+        let Some(name) = Kind::ClaudeData.workspace_of(&volume.name) else {
             continue;
         };
         let Some(source) = crate::own_volume::source_of(volume) else {

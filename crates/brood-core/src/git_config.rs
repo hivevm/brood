@@ -1097,7 +1097,7 @@ mod tests {
             labels,
             ..Default::default()
         };
-        // The functions it calls stand in `own_volume` for both kinds of volume (ticket 07).
+        // The functions it calls stand in `own_volume` for both kinds of volume.
         let own = volume(crate::own_volume::labels("/src/other"));
         assert!(Kind::Git.has_own(std::slice::from_ref(&own), "alpha"));
         // One of another source is taken up, since Brood writes it anew (§5).
