@@ -1476,6 +1476,10 @@ struct StartOptions {
     /// (API-daemon-exposes-app-ports §15).
     #[serde(rename = "allowExposure", default)]
     allow_exposure: bool,
+    /// Let a Git URL's Workspace reach the host's ports its definition names
+    /// (SEC-host-ports-allowed-per-start §4).
+    #[serde(rename = "allowHostPorts", default)]
+    allow_host_ports: bool,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:gh`
     /// (SEC-logins-host-or-none §2).
     logins: Option<String>,
@@ -1633,7 +1637,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 
 /// Why a start ended: its message, and what a client can allow or give for another start
 /// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
-/// SEC-logins-host-or-none §4).
+/// SEC-logins-host-or-none §4, SEC-host-ports-allowed-per-start §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
@@ -1642,7 +1646,10 @@ struct StartError {
     logins: Option<Vec<brood_core::claude::Login>>,
     /// The host addresses a Git URL's container exposes on, which the start does not allow
     /// (API-daemon-exposes-app-ports §15).
-    exposure: Option<Vec<std::net::SocketAddr>>,
+    exposure: Option<Box<[std::net::SocketAddr]>>,
+    /// The host's ports a Git URL's Definition or container reaches, which the start does not
+    /// allow (SEC-host-ports-allowed-per-start §4).
+    host_ports: Option<Box<[u16]>>,
 }
 
 impl StartError {
@@ -1666,6 +1673,9 @@ impl StartError {
             let addresses = exposure.iter().map(ToString::to_string);
             value["exposure"] = addresses.collect::<Vec<_>>().into();
         }
+        if let Some(ports) = &self.host_ports {
+            value["hostPorts"] = ports.to_vec().into();
+        }
         value
     }
 }
@@ -1678,6 +1688,7 @@ impl From<String> for StartError {
             host_access: None,
             logins: None,
             exposure: None,
+            host_ports: None,
         }
     }
 }
@@ -1699,7 +1710,10 @@ impl From<brood_core::CoreError> for StartError {
             }
             brood_core::CoreError::Logins { logins, .. } => refused.logins = Some(logins),
             brood_core::CoreError::Exposure { addresses, .. } => {
-                refused.exposure = Some(addresses);
+                refused.exposure = Some(addresses.into());
+            }
+            brood_core::CoreError::HostPorts { ports, .. } => {
+                refused.host_ports = Some(ports.into())
             }
             _ => {}
         }
@@ -1761,6 +1775,7 @@ async fn run_start_steps<B: Backend>(
                 },
                 display: options.display,
                 allow_exposure: options.allow_exposure,
+                allow_host_ports: options.allow_host_ports,
                 ..workspace::Request::default()
             },
         },
