@@ -1,7 +1,7 @@
 //! The host's folders that Brood finds from `HOME` and the XDG variables, each by one rule: a
 //! variable names a folder only where it names an absolute path, and a relative or empty one counts
-//! as unset (SEC-host-paths-as-kernel-resolves §2). Every module of `brood-core` finds these
-//! folders here.
+//! as unset (SEC-host-paths-as-kernel-resolves §2). Every module of `brood-core`, `brood-api`, and
+//! `brood-cli` finds these folders here.
 
 use std::path::PathBuf;
 

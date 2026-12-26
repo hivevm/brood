@@ -88,23 +88,21 @@ async fn of_url(
 /// the preview names a relative one by its text alone, without a read, and gives it no folder.
 async fn of_folder(source: &str) -> Result<serde_json::Value, Refused> {
     let folder = PathBuf::from(source);
-    let (name, folder) = if folder.is_absolute() {
-        let named = read(&folder, |folder| {
+    let named = if folder.is_absolute() {
+        read(&folder, |folder| {
             Ok(start_steps::named(Source::Folder(folder)))
         })
-        .await?;
-        (named.name, named.folder.ok().flatten())
+        .await?
     } else {
-        let named = start_steps::named(Source::Text(&folder));
-        (named.name, named.folder.ok().flatten())
+        start_steps::named(Source::Text(&folder))
     };
     Ok(json!({
         "gitUrl": false,
         "into": null,
         "intoFromSetting": false,
-        "name": name.ok(),
+        "name": named.name.ok(),
         "clonesTo": null,
-        "folder": folder,
+        "folder": named.folder.ok().flatten(),
     }))
 }
 

@@ -8737,6 +8737,20 @@ pub(crate) mod tests {
         assert_eq!(preview.name.unwrap(), planned.name);
     }
 
+    // Verifies: ARC-workspace-paths-and-clone-targets API-host-folder-reads-bounded
+    #[test]
+    fn a_folder_named_by_its_text_keeps_the_name_of_its_link_and_has_no_folder() {
+        use crate::start_steps::{Source, named};
+        let real = folder("named-by-text", "real", IMAGE);
+        let link = real.parent().unwrap().join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let named = named(Source::Text(&link));
+        assert_eq!(named.name.unwrap(), "link");
+        assert_eq!(named.folder.unwrap(), None);
+        assert_eq!(named.into, None);
+    }
+
     #[tokio::test]
     async fn a_clone_into_a_host_folder_runs_as_the_host_user_and_starts_as_a_folder() {
         let root = folder("into-host-user", "unused", IMAGE)

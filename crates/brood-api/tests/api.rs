@@ -5870,7 +5870,7 @@ async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
     }
 }
 
-// Verifies: API-host-folders-listed-by-name, SEC-host-paths-as-kernel-resolves
+// Verifies: API-host-folders-listed-by-name SEC-host-paths-as-kernel-resolves
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_or_relative_home_is_no_home_to_list() {
     for home in ["", "relative"] {

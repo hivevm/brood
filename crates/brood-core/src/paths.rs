@@ -447,6 +447,28 @@ mod tests {
     }
 
     #[test]
+    fn a_test_of_a_variable_is_found_where_it_is_read_and_where_it_is_passed() {
+        let read_and_tested = "let home = (shared.env)(\"HOME\").filter(|h| !h.is_empty());\n";
+        assert_eq!(
+            tests_of_a_variable(read_and_tested),
+            ["HOME in the statement that reads it"]
+        );
+        let passed_and_tested = "fn dir_of(runtime: Option<&OsStr>) -> PathBuf {\n\
+             runtime.filter(|r| Path::new(r).is_absolute()).map(PathBuf::from).unwrap()\n\
+             }\n\
+             fn dir() -> PathBuf {\n\
+             dir_of(std::env::var_os(\"XDG_RUNTIME_DIR\").as_deref())\n\
+             }\n";
+        assert_eq!(
+            tests_of_a_variable(passed_and_tested),
+            ["XDG_RUNTIME_DIR in fn dir_of, which it is passed to"]
+        );
+        let through_xdg = "let home = xdg::home(env).filter(|h| !h.is_empty());\n\
+             let refused = xdg::missing(\"HOME\").is_empty();\n";
+        assert!(tests_of_a_variable(through_xdg).is_empty());
+    }
+
+    #[test]
     fn no_other_source_tests_a_variable_for_a_folder() {
         let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let mut found = Vec::new();

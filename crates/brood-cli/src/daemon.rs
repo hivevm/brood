@@ -27,7 +27,8 @@ pub const LOG: &str = "daemon.log";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// The daemon's directory: `$XDG_RUNTIME_DIR/brood`, or `/tmp/brood-<uid>` where that variable is
-/// unset, empty, or relative (§8; SEC-host-paths-as-kernel-resolves §2).
+/// unset, empty, relative, or no UTF-8, as `xdg::runtime` reads it (§8;
+/// SEC-host-paths-as-kernel-resolves §2).
 pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
     let runtime = runtime.and_then(|r| r.to_str()).map(String::from);
     let env = |name: &str| {
