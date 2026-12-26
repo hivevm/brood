@@ -11,12 +11,12 @@ name: Checks
 # the reviewer. Each rule's 'nuc explain' text, or each script's header, says what it checks.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
-# accepted ADRs give them (OPS-engines-tested-by-ci):
+# accepted ADRs give them (OPS-engines-gated-by-nuc):
 #
 #   build        the checks, and the workspace's format, lint, build, and test, without an engine
-#                (OPS-rust-workspace-without-protoc)
+#                (OPS-rust-workspace-checked-by-nuc)
 #   integration  the tests that need an engine as well, on the runner's Docker
-#                (OPS-engines-tested-by-ci §4)
+#                (OPS-engines-gated-by-nuc §4)
 #   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
 #                (ARC-host-ids-gated-per-engine §8)
 #
@@ -31,10 +31,10 @@ name: Checks
 # in ships with that image too. The git hooks hand their work to nuc, and nuc gate runs the
 # checks, so each job installs nuc first, from a release no older
 # than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
-# hivevm/nuc-tools is not used: its major tag, the one form SEC-release-actions-pinned-by-sha §1
-# allows here, moves to a new nuc unseen, and turned these jobs red on main on 2026-12-15. The jobs
-# read NUC_VERSION and NUC_SHA256 below, which move by hand. Dependabot moves only the Feature nuc
-# of the Dev Container.
+# hivevm/nuc-tools is not used: its major tag, the one form
+# SEC-actions-pinned-checked-by-adapter §1 allows here, moves to a new nuc unseen, and turned these
+# jobs red on main on 2026-12-15. The jobs read NUC_VERSION and NUC_SHA256 below, which move by
+# hand. Dependabot moves only the Feature nuc of the Dev Container.
 #
 # On a pull request nuc gate gets its range with --ci: the branch it goes into, its base, and its
 # head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the

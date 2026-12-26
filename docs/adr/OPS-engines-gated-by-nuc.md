@@ -1,6 +1,6 @@
 # OPS-engines-gated-by-nuc: CI decides the engine tests on each engine Brood is tested on, each check by `nuc gate --ci`, and the integration check reads its options from the environment
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `.devcontainer/`, `.github/workflows/`, `nuc.toml`, `scripts/check-integration.sh`, the required checks named in `CONTRIBUTING.md`, every change that reaches the container engine

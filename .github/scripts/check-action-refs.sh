@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 #
-# Check: how the workflows reference their actions (SEC-release-actions-pinned-by-sha §4). Every
-# workflow but the release workflow by major version tag, kept current by Dependabot; the release
-# workflow, which holds the rights to publish, by full commit SHA.
+# Check: how the workflows reference their actions (SEC-actions-pinned-checked-by-adapter §4).
+# Every workflow but the release workflow by major version tag, kept current by Dependabot; the
+# release workflow, which holds the rights to publish, by full commit SHA.
 #
 # It runs the template's sensor, 'nuc sense action-refs', twice, each time on a temporary git
 # repository that holds only the workflows of one form and the minimum of this repository's
@@ -11,7 +11,7 @@
 # Each SHA there must be followed by the release it is, as '# vX.Y.Z'. The sensor itself stays the
 # template's.
 #
-# Verifies: SEC-release-actions-pinned-by-sha — fails on an action outside release.yml not
+# Verifies: SEC-actions-pinned-checked-by-adapter — fails on an action outside release.yml not
 # referenced by its major tag, and on one in release.yml not pinned by commit SHA.
 #
 # Usage:

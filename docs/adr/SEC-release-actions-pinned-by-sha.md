@@ -1,6 +1,6 @@
 # SEC-release-actions-pinned-by-sha: Workflows reference actions by major tag, the release workflow by commit SHA, checked in the GitHub adapter
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [SEC-actions-pinned-checked-by-adapter](SEC-actions-pinned-checked-by-adapter.md)
 - **Date:** 2026-12-16
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, the check of action references under `scripts/host/github/`

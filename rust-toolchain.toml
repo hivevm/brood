@@ -1,5 +1,5 @@
 # The one Rust release of the workspace, its components, and the targets of the Brood Server
-# (OPS-rust-workspace-without-protoc §1, OPS-server-embedded-in-brood).
+# (OPS-rust-workspace-checked-by-nuc §1, OPS-server-embedded-in-brood).
 [toolchain]
 channel = "1.100.1"
 profile = "minimal"

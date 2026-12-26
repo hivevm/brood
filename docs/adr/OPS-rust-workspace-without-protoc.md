@@ -1,6 +1,6 @@
 # OPS-rust-workspace-without-protoc: One Cargo workspace on a pinned stable Rust, checked by cargo, clippy, and rustfmt, its protocol compiled without protoc
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [OPS-rust-workspace-checked-by-nuc](OPS-rust-workspace-checked-by-nuc.md)
 - **Date:** 2026-11-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `.github/workflows/checks.yml`

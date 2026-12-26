@@ -3,7 +3,7 @@
 # shellcheck disable=SC2016
 #
 # Self-test of .github/scripts/check-action-refs.sh.
-# Verifies: SEC-release-actions-pinned-by-sha NUC-checks-run-by-nuc
+# Verifies: SEC-actions-pinned-checked-by-adapter NUC-checks-run-by-nuc
 #
 # Each case writes a fixture root with workflows and a Dependabot configuration, and runs the
 # check against it: major tags and a release workflow pinned by SHA pass; a SHA outside the

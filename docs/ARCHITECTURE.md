@@ -57,7 +57,7 @@ The seven crates and the edges allowed between them are
 
 - **brood-proto** — the gRPC service `brood.v1.Brood` and `PROTOCOL_VERSION`, compiled by protox
   without a transport
-  ([OPS-rust-workspace-without-protoc](adr/OPS-rust-workspace-without-protoc.md)). It holds no
+  ([OPS-rust-workspace-checked-by-nuc](adr/OPS-rust-workspace-checked-by-nuc.md)). It holds no
   logic.
 - **brood-server** — the Brood Server: a library whose `serve` runs the service on one HTTP/2
   connection over any byte stream, and a binary of five modes. `serve` listens on the user's
