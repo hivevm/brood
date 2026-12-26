@@ -26,8 +26,8 @@ revision-2026-12-25 proposes to drop it.
 - [ ] Given two engine tests of one crate, when each names a Workspace through the helper, then
       the names differ, by a unit test of the helper.
 - [ ] Given a test that builds a name from `std::process::id()` without the helper, when the
-      structural test reads the tests of `brood-cli` and `brood-api`, then it fails and names the
-      test.
+      structural test reads the engine tests of `brood-cli` and `brood-api`, then it fails and
+      names the test.
 - [ ] Given the engine tests after the change, when CI runs them, then each passes as before.
 
 ## Read first

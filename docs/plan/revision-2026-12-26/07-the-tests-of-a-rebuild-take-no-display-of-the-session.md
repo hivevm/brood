@@ -29,8 +29,8 @@ as a ticket in that revision.
 - [ ] Given a session whose environment holds `DISPLAY=:0` and `WAYLAND_DISPLAY`, when the tests
       of `brood-core` run, then the three tests pass.
 - [ ] Given a session without either variable, when the tests run, then they pass as before.
-- [ ] Given a test that asks for the host's display, when it runs, then the display comes from the
-      environment the test gives, never from the process's.
+- [ ] Given the three tests, when each asks for the host's display, then the display comes from
+      the environment the test gives, never from the process's.
 
 ## Read first
 
@@ -48,7 +48,8 @@ unattended:
 - the three tests, run once with both variables set and once without, decide the criteria;
 - the scope is the tests of `rebuild` and at most a seam of `display`, and a wrong result costs
   one revert;
-- it touches nothing the harness ADR keeps with the human;
+- it touches nothing the harness ADR keeps with the human (OPS-agents-work-tickets-in-parallel §6),
+  and it is one ticket under its cap of two open at once (OPS-agents-work-tickets-in-parallel §5);
 - a wrong result shows as one of the three failing under either environment; both runs green prove
   it right;
 - the stop: where the seam needs a new parameter of a public function of `brood-core`, the session

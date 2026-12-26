@@ -48,9 +48,12 @@ keeps under *Doubts*.
 unattended:
 
 - the API tests of the preview, a new one for a relative folder among them, decide the criteria;
+  the review decides the line of `docs/API.md`;
 - the scope is the preview of a relative folder and its line of `docs/API.md`, and a wrong result
   costs one revert;
-- it touches nothing the harness ADR keeps with the human, since the maintainer chose the answer;
+- it touches nothing the harness ADR keeps with the human (OPS-agents-work-tickets-in-parallel §6),
+  and it is one ticket under its cap of two open at once (OPS-agents-work-tickets-in-parallel §5),
+  since the maintainer chose the answer;
 - a wrong result shows as a test of the preview failing, or a relative folder resolved through a
   link; the old tests passing unchanged and the new one passing prove it right;
 - the stop: where naming by text needs a new public function of `brood-core` beyond

@@ -38,9 +38,11 @@ The design revision of 2026-12-26 found the comment as it corrected `docs/ARCHIT
 
 unattended:
 
-- the compiler and the existing tests of `brood-core` decide the criteria;
+- the compiler and the existing tests of `brood-core` decide the criteria; the review decides the
+  comment's wording;
 - the scope is two files, and a wrong result costs one revert;
-- it touches nothing the harness ADR keeps with the human;
+- it touches nothing the harness ADR keeps with the human (OPS-agents-work-tickets-in-parallel §6),
+  and it is one ticket under its cap of two open at once (OPS-agents-work-tickets-in-parallel §5);
 - a wrong result fails to compile or fails a test; the suite passing unchanged proves it right;
 - the stop: where a caller needs the default after all, the session leaves the derive, says why
   here, and hands off.
