@@ -4101,6 +4101,30 @@ pub(crate) mod tests {
         }
     }
 
+    /// The engine's calls of the helpers that clone `URL` into the volume and read its
+    /// Definition, at each plan of it, the first of them `new<first>`; the helpers' image by the
+    /// name `helper`.
+    fn clone_calls(first: usize) -> Vec<String> {
+        let id = |k: usize| format!("new{}", first + k);
+        vec![
+            "volume dc-projects".into(),
+            "pull helper".into(),
+            "create".into(),
+            format!("remove {}", id(0)),
+            "pull helper".into(),
+            "create".into(),
+            format!("start {}", id(1)),
+            format!("wait {}", id(1)),
+            format!("remove {}", id(1)),
+            "pull helper".into(),
+            "create".into(),
+            format!("remove {}", id(2)),
+            "pull helper".into(),
+            "create".into(),
+            format!("remove {}", id(3)),
+        ]
+    }
+
     /// The engine's calls, in order, of a new container of `definition` and of its rebuild once it
     /// runs, from each source: a local folder, a clone in the volume, and a clone in a host folder.
     async fn calls_of_a_creation_and_a_rebuild_per_source(
@@ -4208,28 +4232,6 @@ pub(crate) mod tests {
                 .map(|c| c.replace(helper, "helper"))
                 .collect()
         };
-        // The helpers that clone a URL into the volume and read its Definition, at each plan, the
-        // first of them `new<first>`.
-        let clone_at = |first: usize| -> Vec<String> {
-            let id = |k: usize| format!("new{}", first + k);
-            vec![
-                "volume dc-projects".into(),
-                "pull helper".into(),
-                "create".into(),
-                format!("remove {}", id(0)),
-                "pull helper".into(),
-                "create".into(),
-                format!("start {}", id(1)),
-                format!("wait {}", id(1)),
-                format!("remove {}", id(1)),
-                "pull helper".into(),
-                "create".into(),
-                format!("remove {}", id(2)),
-                "pull helper".into(),
-                "create".into(),
-                format!("remove {}", id(3)),
-            ]
-        };
         let strings =
             |calls: &[&str]| -> Vec<String> { calls.iter().map(|c| c.to_string()).collect() };
         let with = |before: Vec<String>, after: &[&str]| [before, strings(after)].concat();
@@ -4269,7 +4271,7 @@ pub(crate) mod tests {
                 ),
                 "a clone in the volume" => (
                     with(
-                        clone_at(0),
+                        clone_calls(0),
                         &[
                             "pull debian:bookworm-slim",
                             "volume brood-git-hello",
@@ -4283,7 +4285,7 @@ pub(crate) mod tests {
                     ),
                     // Its old container runs on until it goes: it writes no clone on the host.
                     with(
-                        clone_at(5),
+                        clone_calls(5),
                         &[
                             "pull debian:bookworm-slim",
                             "volume brood-git-hello",
@@ -4345,6 +4347,278 @@ pub(crate) mod tests {
                 "{kind}: a rebuild that cannot write git's volume"
             );
         }
+    }
+
+    /// What a start says and the engine's calls, in order, of a new container of `definition`, of
+    /// its start once it stopped, and of its start while it runs, from each source: a local folder,
+    /// a clone in the volume, and a clone in a host folder, each with `request`; and a local folder
+    /// of a root remote user under a rootful engine, with the host's logins.
+    async fn says_and_calls_of_each_start_per_source(
+        case: &str,
+        definition: &str,
+        request: Request,
+    ) -> Vec<(&'static str, [(Vec<&'static str>, Vec<String>); 3])> {
+        let local = folder(case, "alpha", definition);
+        let into = cloned_into(&format!("{case}-into"), definition);
+        let root = definition.replacen('{', r#"{ "remoteUser": "root","#, 1);
+        let rooted = folder(&format!("{case}-root"), "rooted", &root);
+        let (local, rooted) = (local.to_str().unwrap(), rooted.to_str().unwrap());
+        let rootful = FakeBackend {
+            rootful: true,
+            ..FakeBackend::default()
+        };
+        let mut results = Vec::new();
+        for (kind, source, mut backend, target) in [
+            ("a local folder", local, FakeBackend::default(), None),
+            ("a clone in the volume", URL, volume_with(definition), None),
+            (
+                "a clone in a host folder",
+                URL,
+                FakeBackend::default(),
+                Some(into.as_path()),
+            ),
+            ("a root remote user", rooted, rootful, None),
+        ] {
+            // Each source keeps Claude Code's data in a folder of its own: two of them name their
+            // Workspace `hello`. Its home holds a login of Claude Code and an entry Brood does not
+            // know, which a Workspace with the login shares.
+            let data = format!(
+                "{}/{case}-{}",
+                no_env("XDG_DATA_HOME").unwrap(),
+                results.len()
+            );
+            let (home, _) = env_with_home(&format!("{case}-{}", results.len()));
+            std::fs::create_dir_all(home.join(".claude")).unwrap();
+            std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+            std::fs::write(home.join(".claude/notes"), "mine").unwrap();
+            let home = home.display().to_string();
+            let env = move |name: &str| match name {
+                "XDG_DATA_HOME" => Some(data.clone()),
+                "HOME" => Some(home.clone()),
+                _ => None,
+            };
+            let request = match kind {
+                "a root remote user" => Request {
+                    logins: Some(Logins::HOST),
+                    ..request.clone()
+                },
+                _ => request.clone(),
+            };
+            let mut starts = Vec::new();
+            for state in [None, Some("exited"), Some("running")] {
+                if let Some(state) = state {
+                    // The engine answers the container as it was created, in `state`.
+                    let created = backend.created.lock().unwrap().last().unwrap().clone();
+                    backend.info.labels = created.labels.clone();
+                    backend.info.binds = created
+                        .mounts
+                        .iter()
+                        .filter(|m| m.kind == MountKind::Bind)
+                        .map(|m| (m.source.clone().unwrap(), m.target.clone()))
+                        .collect();
+                    for container in backend.containers.lock().unwrap().iter_mut() {
+                        container.state = state.into();
+                    }
+                }
+                let said = std::sync::Mutex::new(Vec::new());
+                let progress = |p: Phase| said.lock().unwrap().push(p.key());
+                let request = request.clone();
+                let up = super::start(
+                    || Ok(&backend),
+                    source,
+                    target,
+                    "1:1",
+                    &env,
+                    request,
+                    &progress,
+                );
+                up.await.unwrap_or_else(|e| panic!("{kind} {state:?}: {e}"));
+                let calls = std::mem::take(&mut *backend.calls.lock().unwrap());
+                let calls = calls
+                    .into_iter()
+                    .map(|c| c.replace(crate::git::HELPER_IMAGE, "helper"))
+                    .collect();
+                starts.push((said.into_inner().unwrap(), calls));
+            }
+            let starts: [_; 3] = starts.try_into().unwrap();
+            results.push((kind, starts));
+        }
+        results
+    }
+
+    // Verifies: ARC-start-steps-in-one-place OPS-claude-data-kept-per-workspace
+    // SEC-git-config-in-a-volume SEC-logins-host-or-none
+    #[tokio::test]
+    async fn each_start_says_and_calls_the_engine_in_one_order_per_source() {
+        let strings =
+            |calls: &[&str]| -> Vec<String> { calls.iter().map(|c| c.to_string()).collect() };
+        let with = |before: Vec<String>, after: &[&str]| [before, strings(after)].concat();
+        for (kind, [new, stopped, running]) in
+            says_and_calls_of_each_start_per_source("start-order", IMAGE, Request::default()).await
+        {
+            // What a start says of Claude Code's data comes after what it says of the logins, and
+            // a new container's git volume is written before it is created.
+            let (want_new, want_stopped, want_running) = match kind {
+                "a local folder" => (
+                    (
+                        vec![
+                            "logins-by-remote",
+                            "claude-data",
+                            "claude-data-shared",
+                            "pulling",
+                            "creating",
+                            "starting",
+                        ],
+                        strings(&[
+                            "pull debian:bookworm-slim",
+                            "volume brood-git-alpha",
+                            "pull helper",
+                            "write brood-git-alpha",
+                            "create",
+                            "start new0",
+                        ]),
+                    ),
+                    (
+                        vec!["starting"],
+                        strings(&["pull helper", "write brood-git-alpha", "start new0"]),
+                    ),
+                    (vec![], vec![]),
+                ),
+                "a clone in the volume" => (
+                    (
+                        vec![
+                            "cloning",
+                            "reading-definition",
+                            "logins-withheld",
+                            "claude-data",
+                            "pulling",
+                            "creating",
+                            "starting",
+                            "giving-clone",
+                        ],
+                        with(
+                            clone_calls(0),
+                            &[
+                                "pull debian:bookworm-slim",
+                                "volume brood-git-hello",
+                                "pull helper",
+                                "volume brood-claude-hello",
+                                "write brood-git-hello",
+                                "create",
+                                "start new4",
+                                "run new4",
+                            ],
+                        ),
+                    ),
+                    (
+                        vec!["cloning", "reading-definition", "starting"],
+                        with(
+                            clone_calls(5),
+                            &["pull helper", "write brood-git-hello", "start new4"],
+                        ),
+                    ),
+                    (vec!["cloning", "reading-definition"], clone_calls(9)),
+                ),
+                "a clone in a host folder" => (
+                    (
+                        vec![
+                            "cloning",
+                            "logins-withheld",
+                            "claude-data",
+                            "pulling",
+                            "creating",
+                            "starting",
+                        ],
+                        strings(&[
+                            "pull debian:bookworm-slim",
+                            "volume brood-git-hello",
+                            "pull helper",
+                            "volume brood-claude-hello",
+                            "write brood-git-hello",
+                            "create",
+                            "start new0",
+                            "run new0",
+                        ]),
+                    ),
+                    (
+                        vec!["cloning", "starting"],
+                        strings(&["pull helper", "write brood-git-hello", "start new0"]),
+                    ),
+                    (vec!["cloning"], vec![]),
+                ),
+                _ => (
+                    // Root under a rootful engine gets no login of Claude Code, and its data lies in
+                    // the volume; its starts name the logins it was asked for and lacks.
+                    (
+                        vec![
+                            "claude-login-withheld",
+                            "claude-data",
+                            "pulling",
+                            "creating",
+                            "starting",
+                            "logins-missing",
+                        ],
+                        strings(&[
+                            "pull debian:bookworm-slim",
+                            "volume brood-git-rooted",
+                            "pull helper",
+                            "volume brood-claude-rooted",
+                            "write brood-git-rooted",
+                            "create",
+                            "start new0",
+                        ]),
+                    ),
+                    (
+                        vec!["not-applied", "starting", "logins-missing"],
+                        strings(&["pull helper", "write brood-git-rooted", "start new0"]),
+                    ),
+                    (vec!["not-applied", "logins-missing"], vec![]),
+                ),
+            };
+            assert_eq!(new, want_new, "{kind}: a new container");
+            assert_eq!(stopped, want_stopped, "{kind}: a stopped container");
+            assert_eq!(running, want_running, "{kind}: a running container");
+        }
+    }
+
+    // Verifies: OPS-claude-data-kept-per-workspace ARC-start-steps-in-one-place
+    #[tokio::test]
+    async fn a_start_whose_claude_data_is_refused_says_first_what_the_definition_asks_unacted() {
+        // A Definition with a property Brood does not act on, the host's network, and a folder
+        // of Claude Code's data of its name that another source holds.
+        let definition =
+            r#"{ "image": "debian", "shutdownAction": "none", "runArgs": ["--network=host"] }"#;
+        let case = "claude-data-refused-says";
+        let source = folder(case, "alpha", definition);
+        let (home, _) = env_with_home(case);
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+        let data = format!("{}/{case}", no_env("XDG_DATA_HOME").unwrap());
+        let folders = PathBuf::from(&data).join("brood/claude");
+        std::fs::create_dir_all(folders.join("alpha")).unwrap();
+        std::fs::write(folders.join("alpha.brood-source"), "/elsewhere/alpha\n").unwrap();
+        let home = home.display().to_string();
+        let env = move |name: &str| match name {
+            "XDG_DATA_HOME" => Some(data.clone()),
+            "HOME" => Some(home.clone()),
+            _ => None,
+        };
+        let backend = FakeBackend::default();
+        let said = std::sync::Mutex::new(Vec::new());
+        let progress = |p: Phase| said.lock().unwrap().push(p.key());
+        let up = super::start(
+            || Ok(&backend),
+            source.to_str().unwrap(),
+            None,
+            "1:1",
+            &env,
+            Request::default(),
+            &progress,
+        );
+        let error = up.await.expect_err("started");
+        assert!(error.to_string().contains("/elsewhere/alpha"), "{error}");
+        assert_eq!(said.into_inner().unwrap(), ["not-applied", "host-network"]);
+        assert!(backend.calls.lock().unwrap().is_empty());
     }
 
     /// Starts a new container of `definition` once from each source: a local folder, a clone in
