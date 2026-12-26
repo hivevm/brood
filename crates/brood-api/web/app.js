@@ -287,6 +287,7 @@ const phaseNames = {
   placing: "Placing the Brood Server",
   "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
+  "claude-brought-up": "Claude Code brought up to the host's copy",
   "claude-kept": "Claude Code as the Workspace has it",
 };
 
@@ -2610,11 +2611,11 @@ async function openClaude(workspace, chat) {
       const claude = await attachTo(workspace, chat, session, given);
       try {
         // The menus offer what this Claude Code knows, from now on and after a reload.
-        // Models kept from the chat before give way to this answer, or to the fixed list.
+        // Models kept from the chat before give way to this answer, and lose their mark; one that
+        // names none leaves them, marked.
         const kept = await claude.initialize();
-        if (kept.length || chat.modelsKept) {
-          if (kept.length) chat.models = kept;
-          else delete chat.models;
+        if (kept.length) {
+          chat.models = kept;
           delete chat.modelsKept;
           saveChat(name, chat);
           if (selected?.name === name && chats[name] === chat) showOptions(chat);

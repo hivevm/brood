@@ -1925,7 +1925,7 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
         "document.getElementById('history').textContent.includes('The folder holds one file.')",
     )
     .await;
-    // A Claude Code that names no models leaves those the last one named.
+    // A Claude Code that names no models leaves those the last one named, still marked as theirs.
     std::fs::remove_file(home.join("models.json")).unwrap();
     // A dialog would stop the page; what it says shows on it.
     page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
@@ -1938,6 +1938,9 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
     page.until(&format!("{QUESTION} !== null")).await;
     assert_eq!(offered(&mut page).await, named);
     assert_eq!(page.ask(stored).await, Ok(kept));
+    let mark = "(document.getElementById('model-menu').showPopover(), \
+                document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

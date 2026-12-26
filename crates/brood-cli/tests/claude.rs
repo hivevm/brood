@@ -360,7 +360,8 @@ const CURL: &str = r#"#!/bin/sh
 out=/dev/stdout
 while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
 binary() {
-  printf '#!/bin/sh\n[ "$1" != install ] || exit 1\necho "copy[$*]"\n'
+  printf '#!/bin/sh\n[ "$1" != --version ] || { echo "9.9.9 (Claude Code)"; exit 0; }\n'
+  printf '[ "$1" != install ] || exit 1\necho "copy[$*]"\n'
 }
 case "$1" in
   */stable) echo 9.9.9 ;;
@@ -423,38 +424,98 @@ fn an_older_claude_code_is_brought_up_to_the_hosts_copy_and_a_newer_one_stays() 
     std::fs::write(bin.join("curl"), CURL).unwrap();
     std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    // Each Workspace has a Claude Code of its own on its PATH, of the version given.
-    for (case, version, brought_up) in [("older", "1.0.0", true), ("newer", "10.0.0", false)] {
-        let name = format!("brood-cl-{case}-{}", std::process::id());
-        let has = scratch.root.join(format!("has-{case}"));
-        std::fs::create_dir_all(&has).unwrap();
-        let claude = format!(
-            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{version} (Claude Code)'; exit 0; }}\n\
-             echo \"had[$*]\"\n"
-        );
-        std::fs::write(has.join("claude"), claude).unwrap();
-        std::fs::set_permissions(has.join("claude"), std::fs::Permissions::from_mode(0o755))
-            .unwrap();
-        let folder = scratch.root.join("src").join(&name);
-        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
-        let definition = format!(
-            r#"{{ "image": "debian:bookworm-slim",
-                 "mounts": ["source={},target=/usr/local/bin,type=bind,readonly"] }}"#,
-            has.display()
-        );
-        std::fs::write(folder.join(".devcontainer/devcontainer.json"), definition).unwrap();
-        let (status, stdout, stderr) =
-            scratch.brood_with_path(&["up", folder.to_str().unwrap()], &path);
+    // Each Workspace has a Claude Code of its own, of the version given, in the folder given: the
+    // copy's own place, or one first on PATH, where the copy does not go.
+    let own = "/root/.local/bin";
+    let first = "/usr/local/bin";
+    for (case, version, at, said) in [
+        (
+            "older",
+            "1.0.0",
+            own,
+            Some("brood: claude-brought-up Claude Code 1.0.0 → 9.9.9"),
+        ),
+        (
+            "first",
+            "1.0.0",
+            first,
+            Some("another Claude Code stands first on PATH and answers 1.0.0"),
+        ),
+        ("newer", "10.0.0", first, None),
+        (
+            "unread",
+            "stub",
+            own,
+            Some(
+                "claude-kept the Workspace's Claude Code stays: `claude --version` printed \
+                 'stub (Claude Code)', which names no version",
+            ),
+        ),
+    ] {
+        let name = format!("brood-cl-up-{case}-{}", std::process::id());
+        let (status, stdout, stderr) = up_with_claude(&scratch, &name, version, at, &path);
         assert_eq!(status, Some(0), "brood up failed: {stderr}");
-        let said = format!("brood: installing-claude Claude Code {version} → 9.9.9");
-        assert_eq!(stderr.contains(&said), brought_up, "{stderr}");
+        assert!(
+            said.is_none_or(|said| stderr.contains(said)),
+            "{said:?}\n{stderr}"
+        );
+        let brought_up = case == "older";
+        assert_eq!(stderr.contains("→"), brought_up, "{stderr}");
+        assert_eq!(
+            stderr.contains("claude-kept"),
+            matches!(case, "first" | "unread"),
+            "{stderr}"
+        );
         let state = if brought_up { "installed" } else { "present" };
         assert!(
             stdout.contains(&format!("claude:    {state}")),
             "{stdout}\n{stderr}"
         );
-        assert!(!stderr.contains("claude-kept"), "{stderr}");
     }
+    // Without a copy to compare, the Claude Code stays, and the start says why.
+    let scratch = Scratch::new("bring-up-none");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), NO_NETWORK).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let name = format!("brood-cl-up-uncompared-{}", std::process::id());
+    let (status, stdout, stderr) = up_with_claude(&scratch, &name, "1.0.0", own, &path);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    assert!(
+        stderr
+            .contains("claude-kept Claude Code 1.0.0 stays, since no copy of the host's compares"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("claude:    present"), "{stdout}\n{stderr}");
+}
+
+/// Starts the Workspace `name`, whose Claude Code of `version` stands in the folder `at`, with the
+/// host's `PATH` `path`: status, output, and error output of `brood up`.
+fn up_with_claude(
+    scratch: &Scratch,
+    name: &str,
+    version: &str,
+    at: &str,
+    path: &str,
+) -> (Option<i32>, String, String) {
+    let has = scratch.root.join(format!("has-{name}"));
+    std::fs::create_dir_all(&has).unwrap();
+    let claude = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{version} (Claude Code)'; exit 0; }}\n\
+         echo \"had[$*]\"\n"
+    );
+    std::fs::write(has.join("claude"), claude).unwrap();
+    std::fs::set_permissions(has.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let folder = scratch.root.join("src").join(name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    let definition = format!(
+        r#"{{ "image": "debian:bookworm-slim",
+             "mounts": ["source={},target={at},type=bind"] }}"#,
+        has.display()
+    );
+    std::fs::write(folder.join(".devcontainer/devcontainer.json"), definition).unwrap();
+    scratch.brood_with_path(&["up", folder.to_str().unwrap()], path)
 }
 
 /// The host's `curl` without its network: each load fails.

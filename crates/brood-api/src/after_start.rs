@@ -82,20 +82,39 @@ fn judged(had: &str, copy: &str) -> Had {
     }
 }
 
-/// The detail of `installing-claude` where the copy of version `copy` replaces Claude Code `had`,
-/// with why the copy was not checked for a newer version, where it was not (§2, §11).
-fn brought_up(had: &str, copy: &str, unchecked: Option<&str>) -> String {
-    let named = format!("Claude Code {had} → {copy}");
-    match unchecked {
-        Some(why) => format!("{named}; {}", not_checked(copy, why)),
-        None => named,
+/// What the start says once the copy of version `copy` went over Claude Code `had`, by the
+/// version `claude --version` reads after it (§2).
+#[derive(Debug, PartialEq)]
+enum Then {
+    /// The copy answers: the phase `claude-brought-up` names both versions.
+    BroughtUp(String),
+    /// Another answers, or none: the phase `claude-kept` says why.
+    Kept(String),
+}
+
+fn after_install(had: &str, copy: &str, read: Result<String, String>) -> Then {
+    match read {
+        Ok(now) if now == copy => Then::BroughtUp(format!("Claude Code {had} → {copy}")),
+        Ok(now) => Then::Kept(format!(
+            "the host's copy {copy} is in ~/.local/bin, but another Claude Code stands first on \
+             PATH and answers {now}"
+        )),
+        Err(why) => Then::Kept(format!(
+            "the host's copy {copy} went over Claude Code {had}, but no version can be read \
+             after: {why}"
+        )),
     }
 }
 
+/// Why Claude Code `had` stays where no copy of the host's compares with it (§2).
+fn uncompared(had: &str, why: &str) -> String {
+    format!("Claude Code {had} stays, since no copy of the host's compares with it: {why}")
+}
+
 /// Brings the Claude Code a Workspace has up to the host's copy where it is older, and names
-/// both versions. One of the copy's version or newer stays without a word, and so does one
-/// without a copy to compare. One whose version cannot be read, or that the copy cannot replace,
-/// stays, and the phase `claude-kept` says why (§2, §9, §11).
+/// both versions once the copy answers. One of the copy's version or newer stays without a word.
+/// One whose version cannot be read or compared, that the copy cannot replace, or that another
+/// stands before on PATH, stays, and the phase `claude-kept` says why (§2, §9, §11).
 async fn bring_up(
     connection: &mut Connection,
     copies: Result<Copies, String>,
@@ -109,21 +128,29 @@ async fn bring_up(
         Ok(had) => had,
         Err(why) => return kept(format!("the Workspace's Claude Code stays: {why}")),
     };
-    let Ok(copy) = copy_for(connection, copies, notice).await else {
-        return ClaudeState::Present;
+    let copy = match copy_for(connection, copies, notice).await {
+        Ok(copy) => copy,
+        Err(why) => return kept(uncompared(&had, &why)),
     };
     match judged(&had, &copy.version) {
         Had::Stays => ClaudeState::Present,
-        Had::Unknown(why) => kept(format!("Claude Code {had} stays: {why}")),
+        Had::Unknown(why) => kept(uncompared(&had, &why)),
         Had::Older => {
-            let detail = brought_up(&had, &copy.version, copy.unchecked.as_deref());
-            installing(notice, Some(&detail));
-            match connection
+            let unchecked = copy.unchecked.as_ref();
+            let unchecked = unchecked.map(|why| not_checked(&copy.version, why));
+            installing(notice, unchecked.as_deref());
+            let installed = connection
                 .install_claude_copy(copy.file, &copy.version)
-                .await
-            {
-                Ok(()) => ClaudeState::Installed,
-                Err(why) => kept(format!("Claude Code {had} stays: {why}")),
+                .await;
+            if let Err(why) = installed {
+                return kept(format!("Claude Code {had} stays: {why}"));
+            }
+            match after_install(&had, &copy.version, connection.claude_version().await) {
+                Then::BroughtUp(both) => {
+                    notice("claude-brought-up", Some(&both));
+                    ClaudeState::Installed
+                }
+                Then::Kept(why) => kept(why),
             }
         }
     }
@@ -199,10 +226,10 @@ fn not_checked(version: &str, why: &str) -> String {
 /// of `gh` and Claude Code that are `wanted`, whichever logins the Workspace has. Then it runs the
 /// create commands, marks them done, and runs the start commands
 /// (SEC-lifecycle-and-host-commands §6). `env` names the host's folder of the copies. `notice` gets
-/// the keys `placing`, `loading-claude`, and `installing-claude` with a detail as each begins,
-/// `progress` the phases of the lifecycle commands and of `gh`. Neither program ends it: the
-/// Workspace runs either way
-/// (OPS-programs-installed-from-host-copies §10).
+/// the keys `placing`, `loading-claude`, `installing-claude`, `claude-brought-up`, and
+/// `claude-kept` with a detail as each begins, `progress` the phases of the lifecycle commands and
+/// of `gh`. Neither program ends it: the Workspace runs either way
+/// (OPS-programs-current-from-host-copies §10).
 pub async fn run<B: Backend>(
     backend: &B,
     up: &Up,
@@ -257,16 +284,31 @@ mod tests {
     }
 
     #[test]
-    fn the_start_names_both_versions_of_one_brought_up() {
+    fn the_start_names_both_versions_only_where_the_copy_answers_after_the_install() {
         assert_eq!(
-            brought_up("2.1.0", "2.1.352", None),
-            "Claude Code 2.1.0 → 2.1.352"
+            after_install("2.1.0", "2.1.352", Ok("2.1.352".into())),
+            Then::BroughtUp("Claude Code 2.1.0 → 2.1.352".into())
         );
-        let unchecked = brought_up("2.1.0", "2.1.352", Some("no network"));
+        // Another Claude Code stands first on PATH, and still answers.
+        let Then::Kept(why) = after_install("2.1.0", "2.1.352", Ok("2.1.0".into())) else {
+            panic!("a Claude Code first on PATH is named brought up");
+        };
         assert!(
-            unchecked.starts_with("Claude Code 2.1.0 → 2.1.352; ")
-                && unchecked.contains("no network"),
-            "{unchecked}"
+            why.contains("first on PATH") && why.contains("2.1.0") && why.contains("2.1.352"),
+            "{why}"
+        );
+        let Then::Kept(why) = after_install("2.1.0", "2.1.352", Err("it hung".into())) else {
+            panic!("an unread version is named brought up");
+        };
+        assert!(why.contains("it hung"), "{why}");
+    }
+
+    #[test]
+    fn a_claude_code_without_a_copy_to_compare_stays_and_the_start_says_why() {
+        let why = uncompared("2.1.0", "the host has no curl");
+        assert!(
+            why.contains("2.1.0") && why.contains("the host has no curl"),
+            "{why}"
         );
     }
 }

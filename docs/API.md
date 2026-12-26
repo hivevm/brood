@@ -701,8 +701,9 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
 | `{"phase":"loading-claude","detail":null}` | Loading the current release of Claude Code on the host, which had no copy of it. |
-| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked, or which it had in an older version than the host's copy. `detail` then names both, as `Claude Code 2.1.0 → 2.1.352` ([OPS-programs-current-from-host-copies §2](adr/OPS-programs-current-from-host-copies.md)). It is a sentence too where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
-| `{"phase":"claude-kept","detail":"<sentence>"}` | The Workspace keeps the Claude Code it has, since Brood cannot read its version or the copy did not replace it; the sentence says why. A Claude Code of the copy's version or newer stays without this phase. The start goes on. |
+| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked, or which it had in an older version than the host's copy ([OPS-programs-current-from-host-copies §2](adr/OPS-programs-current-from-host-copies.md)). `detail` is a sentence where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
+| `{"phase":"claude-brought-up","detail":"Claude Code 2.1.0 → 2.1.352"}` | The host's copy went over an older Claude Code, and answers with its version now; `detail` names both. |
+| `{"phase":"claude-kept","detail":"<sentence>"}` | The Workspace keeps the Claude Code it has, since Brood cannot read its version, has no copy to compare it with, or the copy did not replace it, or another Claude Code stands first on `PATH` after the install; the sentence says why. A Claude Code of the copy's version or newer stays without this phase. The start goes on. |
 | `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
@@ -715,11 +716,11 @@ that is no such request gets an error. The server then sends text messages:
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude
-Code or has an older one, `claude-kept`, and what its Definition holds that Brood does not apply,
-such as `shutdownAction`, as `not-applied`. A start goes on to its end when the client closes the
-socket early, so that no container is left half made. Several starts may run at once, each on a
-socket of its own. Loading Claude Code, and each install, end within 15 minutes; past that, the next
-way is tried, and without one it is `unavailable`.
+Code or has an older one, `claude-brought-up`, `claude-kept`, and what its Definition holds that
+Brood does not apply, such as `shutdownAction`, as `not-applied`. A start goes on to its end when
+the client closes the socket early, so that no container is left half made. Several starts may run
+at once, each on a socket of its own. Loading Claude Code, and each install, end within 15 minutes;
+past that, the next way is tried, and without one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&fork=<bool>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
