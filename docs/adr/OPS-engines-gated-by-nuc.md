@@ -20,17 +20,17 @@ The template release v0.16.0 changed what that ADR rested on:
 - The runner `scripts/check-all.sh` is gone. `nuc gate` runs the template's list and the
   `[[check]]` tables of `nuc.toml`
   ([NUC-checks-run-by-nuc §2](NUC-checks-run-by-nuc.md)).
-- NUC-checks-are-bash is superseded. Its clause 8, which the old ADR read for the word
-  "narrows", has no successor.
+- The template's earlier ADR on the checks is superseded by NUC-checks-run-by-nuc. Its clause 8,
+  which the old ADR read for the word "narrows", has no successor.
 - NUC-host-is-an-adapter §4 changed in meaning. It names `nuc gate --ci` in place of the runner.
   It refuses a gate step with an `if:`, and a job with `needs:`.
 - A table's `run` takes no variable and no shell. An `env:` of the step still reaches the checks.
 - nuc reads `not_gates` in `nuc.toml` for a workflow that runs no gate.
 
-The release's notes ask a project to supersede an ADR that cites clause 8 of NUC-checks-are-bash,
-or a clause changed in meaning (NUC-decisions-are-proposed-then-accepted §6). So this ADR restates
-the decision whole. Clauses 1 to 11 keep their numbers, so that a citation of a clause moves by its
-identifier alone. Clauses 8 to 11 name nuc in place of the runner.
+The release's notes ask a project to supersede an ADR that cites clause 8 of the earlier ADR on the
+checks, or a clause changed in meaning (NUC-decisions-are-proposed-then-accepted §6). So this ADR
+restates the decision whole. Clauses 1 to 11 keep their numbers, so that a citation of a clause
+moves by its identifier alone. Clauses 8 to 11 name nuc in place of the runner.
 
 Four jobs are still neither one job nor a matrix. This narrows clause 4 of the adapter and clause
 3 of NUC-checks-run-by-nuc in the number of jobs alone. Each job runs the one list with the range.

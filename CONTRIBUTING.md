@@ -37,7 +37,10 @@ Authority runs **specification → accepted ADRs → task**
    need the Developer Mode of Windows.
    `ln -s` makes a link there under `MSYS=winsymlinks:nativestrict`; without such a setting it
    copies, and the documentation check refuses the copy.
-3. **Open a pull request** against `main` and fill in the PR template.
+3. **Open a pull request** against `main` and fill in the PR template. Its body and its commits
+   name an issue with a closing keyword of the host, such as `Closes #12`, only where the merge
+   settles the issue whole, since the host closes it at the merge; one settled in part, or closed
+   by hand after a tag, is named without such a keyword.
 
 ## Project Layout
 
@@ -67,8 +70,9 @@ scripts/              # this project's own scripts: the build, the release, and 
                       # check, their self-tests, their library lib/, and their cases fixtures/
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks
                       # before a commit, a merge, and a push; their blob list nuc.blobs
-nuc.toml              # the minimum nuc the hooks need, the rules it runs: the hook/ rules and
-                      # the list of the template release; and the checks the list does not carry
+nuc.toml              # the minimum nuc the hooks need, the rules it runs: the hook/ rules, the
+                      # list of the template release, and comments/width; and the checks the list
+                      # does not carry
 .github/workflows/    # checks.yml: a job per engine, each running the checks by nuc gate --ci
 .github/              # Dependabot, issue & pull request templates, code owners, and the
                       # adapter's scripts under .github/scripts/: the sensor of the repository
@@ -79,7 +83,7 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .gitattributes        # line-ending normalization (LF everywhere), the ADR index merged by its driver
 .gitignore            # what git leaves out, .scratch/ for session artifacts among it
 .agents/skills/       # the procedures of AGENTS.md as Agent Skills, one directory each,
-                      # with their scripts, templates, and maps (claim.sh, remap.sh, ticket.md)
+                      # with their scripts, templates, and maps (remap.sh, ticket.md)
 .agents/lib/          # the library the scripts of the skills and of .github/scripts/ source
 .claude/CLAUDE.md     # pointer for Claude Code to read AGENTS.md
 .claude/skills/       # pointers (one symlink per skill) for Claude Code to read .agents/skills/
@@ -223,8 +227,9 @@ the list `nuc` carries for the template release and the checks `nuc.toml` declar
 `hooks/pin` fails on a hook that differs from its blob.
 Where `nuc` is installed, a hook needs one no older than the `minimum` of [`nuc.toml`](nuc.toml).
 Its `rules` turn on every `hook/` rule, none of which a project removes. They also turn on each
-rule of the list `nuc` carries for the template release, which `nuc gate` runs itself. Its
-`[[check]]` tables declare the checks the list does not carry: ShellCheck on the scripts under
+rule of the list `nuc` carries for the template release, which `nuc gate` runs itself, and
+`comments/width`, which the list leaves off, so that a comment line of code holds to 100 columns.
+Its `[[check]]` tables declare the checks the list does not carry: ShellCheck on the scripts under
 `.agents/`, `.github/scripts/`, and `scripts/`, their self-tests, and this project's build,
 release, and integration checks. The Dev Container installs `nuc` by its Feature, and CI from the
 release [`checks.yml`](.github/workflows/checks.yml) names, verified against the checksum there,
@@ -332,7 +337,10 @@ tickets, as the `plan-feature` skill says. Each step waits for a human's instruc
    the commit that changes `AGENTS.md`, so that neither commit is red alone. Each topic's message
    names the work it folds, such as the reviewed branches and the tickets, as
    `ticket 03 of <spec>` or `tickets 01 and 02 of <spec>`: the revision count reads that form
-   ([NUC-design-is-revised §4](docs/adr/NUC-design-is-revised.md)).
+   ([NUC-design-is-revised §4](docs/adr/NUC-design-is-revised.md)). A rebuild that writes its
+   topic commits anew rather than by the rebase gives the first of them the author date of the
+   branch's earliest commit, by `git commit --date=<date>`, since the work measures sensor reads a
+   branch's hours from the author date of its first commit to its merge.
    `nuc branch ready` then refuses a fixup the rework left,
    a head that is no hand-off commit, and a `Measures:` line that breaks the form of the hand-off.
    It rebases the branch onto the remote's `main` where it lacks it. A rebuild that keeps the
