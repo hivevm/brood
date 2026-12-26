@@ -51,8 +51,8 @@
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
-# BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. A job of
-# CI sets it, and nuc gate leaves it in the environment (OPS-engines-gated-by-nuc §9).
+# BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. The gate
+# step of a CI job sets it in its env:, and nuc gate hands it on (OPS-engines-gated-by-nuc §9).
 #
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]
