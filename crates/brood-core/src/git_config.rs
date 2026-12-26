@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
+use crate::own_volume::Kind;
 
 /// The label with the choice of git a container was created with (§12).
 pub const GIT_LABEL: &str = "brood.git";
@@ -511,7 +512,7 @@ impl HostCopy {
         archive(&files).map_err(|e| {
             CoreError::Workspace(format!(
                 "cannot write git's configuration for the volume {}: {e}",
-                volume_of(workspace)
+                Kind::Git.volume(workspace)
             ))
         })
     }
@@ -558,50 +559,18 @@ fn archive(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
     builder.into_inner()
 }
 
-/// The volume of git's configuration of the Workspace `name` (§5).
-pub fn volume_of(name: &str) -> String {
-    format!("brood-git-{name}")
-}
-
-/// Whether `volumes` hold Brood's volume of git's configuration of the Workspace `name`: one of
-/// its name with the label `brood.source`. One without the label is none of Brood's (§5, §14).
-pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
-    let volume = volume_of(name);
-    volumes
-        .iter()
-        .any(|v| v.name == volume && v.labels.contains_key(crate::workspace::SOURCE_LABEL))
-}
-
-/// Refuses, before the engine pulls, builds, or creates anything, a volume of the name of the
-/// Workspace `name`'s among `volumes` without the label `brood.source`, naming it. One with the
-/// label is taken up, whatever source it names, since Brood writes it anew (§5).
-pub(crate) fn refuse_foreign_volume(
-    volumes: &[crate::VolumeEntry],
-    name: &str,
-) -> Result<(), CoreError> {
-    let volume = volume_of(name);
-    if volumes.iter().any(|v| v.name == volume) && !has_own_volume(volumes, name) {
-        return Err(CoreError::Workspace(format!(
-            "the volume {volume} exists without the label {}, so it is none of brood's, which \
-             keeps git's configuration of '{name}' there; remove or rename that volume, or \
-             --git none (git in the API) starts it without",
-            crate::workspace::SOURCE_LABEL
-        )));
-    }
-    Ok(())
-}
-
-/// Removes Brood's volume of git's configuration of the Workspace `name`, which `has_own_volume`
-/// tells; one without the label stays. Gives whether one went (§13, §14).
-pub async fn remove_own_volume<B: crate::Backend>(
-    backend: &B,
-    name: &str,
-) -> Result<bool, CoreError> {
-    if !has_own_volume(&backend.volumes().await?, name) {
-        return Ok(false);
-    }
-    backend.remove_volume(&volume_of(name)).await?;
-    Ok(true)
+/// The refusal of a volume of the name of the Workspace `name`'s without the label
+/// `brood.source`, naming it, which `own_volume` gives before the engine pulls, builds, or creates
+/// anything. One with the label is taken up, whatever source it names, since Brood writes it anew
+/// (§5).
+pub(crate) fn unlabelled(name: &str) -> CoreError {
+    CoreError::Workspace(format!(
+        "the volume {} exists without the label {}, so it is none of brood's, which keeps git's \
+         configuration of '{name}' there; remove or rename that volume, or --git none (git in \
+         the API) starts it without",
+        Kind::Git.volume(name),
+        crate::workspace::SOURCE_LABEL
+    ))
 }
 
 /// What became of the volume of git's configuration of a Workspace that was removed (§14).
@@ -635,11 +604,11 @@ impl VolumeGone {
 /// gone, without a question. A fault leaves it and says so, and stops nothing else of the
 /// removal (§14).
 pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) -> VolumeGone {
-    match remove_own_volume(backend, name).await {
+    match Kind::Git.remove(backend, name).await {
         Ok(false) => VolumeGone::None,
-        Ok(true) => VolumeGone::Removed(volume_of(name)),
+        Ok(true) => VolumeGone::Removed(Kind::Git.volume(name)),
         Err(e) => VolumeGone::Stays {
-            volume: volume_of(name),
+            volume: Kind::Git.volume(name),
             why: e.to_string(),
         },
     }
@@ -649,7 +618,7 @@ pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) 
 pub(crate) fn mount_of(name: &str) -> Mount {
     Mount {
         kind: MountKind::Volume,
-        source: Some(volume_of(name)),
+        source: Some(Kind::Git.volume(name)),
         target: GIT_TARGET.into(),
         read_only: true,
         subpath: None,
@@ -662,7 +631,7 @@ pub(crate) fn mount_of(name: &str) -> Mount {
 fn write_failed(name: &str, e: CoreError) -> CoreError {
     CoreError::Workspace(format!(
         "cannot write git's configuration into the volume {}: {e}",
-        volume_of(name)
+        Kind::Git.volume(name)
     ))
 }
 
@@ -1128,14 +1097,16 @@ mod tests {
             labels,
             ..Default::default()
         };
-        let own = volume(crate::claude_data::volume_labels("/src/other"));
-        assert!(has_own_volume(std::slice::from_ref(&own), "alpha"));
+        // The functions it calls stand in `own_volume` for both kinds of volume (ticket 07).
+        let own = volume(crate::own_volume::labels("/src/other"));
+        assert!(Kind::Git.has_own(std::slice::from_ref(&own), "alpha"));
         // One of another source is taken up, since Brood writes it anew (§5).
-        refuse_foreign_volume(&[own], "alpha").unwrap();
-        refuse_foreign_volume(&[], "alpha").unwrap();
+        Kind::Git.take_up(&[own], "alpha", "/src/alpha").unwrap();
+        Kind::Git.take_up(&[], "alpha", "/src/alpha").unwrap();
         let foreign = volume(HashMap::new());
-        assert!(!has_own_volume(std::slice::from_ref(&foreign), "alpha"));
-        let error = refuse_foreign_volume(&[foreign], "alpha")
+        assert!(!Kind::Git.has_own(std::slice::from_ref(&foreign), "alpha"));
+        let error = Kind::Git
+            .take_up(&[foreign], "alpha", "/src/alpha")
             .unwrap_err()
             .to_string();
         for said in ["brood-git-alpha", "brood.source", "--git none"] {

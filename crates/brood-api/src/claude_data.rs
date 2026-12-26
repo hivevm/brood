@@ -106,9 +106,9 @@ pub(crate) async fn remove<B: Backend + 'static>(
         Ok(workspaces) => workspaces,
         Err((status, message)) => return error(status, message),
     };
-    let volume = brood_core::claude_data::volume_of(&name);
+    let volume = brood_core::own_volume::Kind::ClaudeData.volume(&name);
     let has_volume = match shared.backend.volumes().await {
-        Ok(volumes) => brood_core::claude_data::has_own_volume(&volumes, &name),
+        Ok(volumes) => brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, &name),
         Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
     };
     // Both judge the same list of Workspaces, so a refusal for a held folder is told apart.

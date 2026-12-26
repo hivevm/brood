@@ -2507,7 +2507,8 @@ async fn remove<B: Backend>(
             // Its volume goes with the folder, where it bears Brood's label, whether or not the
             // folder still has its record (OPS-claude-data-kept-per-workspace §8, §10, §11).
             let removed = match removed {
-                Ok(gone) => brood_core::claude_data::remove_own_volume(&shared.backend, &name)
+                Ok(gone) => brood_core::own_volume::Kind::ClaudeData
+                    .remove(&shared.backend, &name)
                     .await
                     .map(|_| gone),
                 Err(e) => Err(e),

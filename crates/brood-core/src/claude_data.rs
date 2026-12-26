@@ -8,6 +8,7 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 use crate::claude::{Login, candidate_folders, resolved};
+use crate::own_volume::Kind;
 
 /// The label that names a container's folder of Claude Code's data (§2).
 pub const DATA_LABEL: &str = "brood.claudeData";
@@ -262,7 +263,7 @@ impl Data {
         };
         let (Some(host), Some(entries)) = (&self.host, entries) else {
             // Withheld: a volume of its own, no host path, and no place of each use (§8).
-            let volume = volume_of(name);
+            let volume = Kind::ClaudeData.volume(name);
             layout.mounts.push(Mount {
                 kind: MountKind::Volume,
                 source: Some(volume.clone()),
@@ -303,45 +304,6 @@ impl Data {
     }
 }
 
-/// The volume that holds the data of the Workspace `name` without Claude Code's login (§8).
-pub fn volume_of(name: &str) -> String {
-    format!("brood-claude-{name}")
-}
-
-/// The labels Brood creates the volume of §8 with: its source, as the record names it (§3).
-pub fn volume_labels(source: &str) -> std::collections::HashMap<String, String> {
-    let label = crate::workspace::SOURCE_LABEL.to_string();
-    std::collections::HashMap::from([(label, recorded(source))])
-}
-
-/// Whether `volumes` hold Brood's volume of §8 of the Workspace `name`: one of its name with the
-/// label of its source. One without the label is none of Brood's, and stays (§3, §11).
-pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
-    let volume = volume_of(name);
-    volumes
-        .iter()
-        .any(|v| v.name == volume && volume_source(v).is_some())
-}
-
-/// Removes Brood's volume of §8 of the Workspace `name`, which `has_own_volume` tells; one without
-/// the label is none of Brood's, and stays. Gives whether one went (§10, §11).
-pub async fn remove_own_volume<B: crate::Backend>(
-    backend: &B,
-    name: &str,
-) -> Result<bool, CoreError> {
-    if !has_own_volume(&backend.volumes().await?, name) {
-        return Ok(false);
-    }
-    backend.remove_volume(&volume_of(name)).await?;
-    Ok(true)
-}
-
-/// The source the label of `volume` names, where it has one (§3, §8).
-fn volume_source(volume: &crate::VolumeEntry) -> Option<&str> {
-    let source = volume.labels.get(crate::workspace::SOURCE_LABEL)?;
-    Some(source.as_str())
-}
-
 /// Refuses, before the engine pulls, builds, or creates anything, a volume of §8 of `name` among
 /// `volumes` whose label names another source than `source`, or none; gives the sentence of
 /// `claude-data-kept` where it names the same (§3, §8).
@@ -350,28 +312,35 @@ pub fn take_up_volume(
     name: &str,
     source: &str,
 ) -> Result<Option<String>, CoreError> {
-    let volume = volume_of(name);
-    let Some(found) = volumes.iter().find(|v| v.name == volume) else {
+    let Some(labelled) = Kind::ClaudeData.take_up(volumes, name, source)? else {
         return Ok(None);
     };
-    let source = recorded(source);
-    match volume_source(found) {
-        Some(labelled) if labelled == source => Ok(Some(format!(
-            "Claude Code's data of {source}, kept in the volume {volume} by this Workspace's \
-             name, which the new container gets again"
-        ))),
-        labelled => {
-            let other = labelled.map_or("no label of its source".into(), |l| {
-                format!("the source {l}")
-            });
-            Err(CoreError::Workspace(format!(
-                "the volume of Claude Code's data {volume} holds {other}, and this Workspace's \
-                 source is {source}; `brood claude-data rm {name}` removes it where no Workspace \
-                 of that name exists, the engine's `volume rm {volume}` otherwise, or start the \
-                 source under another name"
-            )))
-        }
+    let recorded = recorded(source);
+    if labelled != recorded {
+        return Err(refused_volume(
+            name,
+            source,
+            &format!("the source {labelled}"),
+        ));
     }
+    Ok(Some(format!(
+        "Claude Code's data of {recorded}, kept in the volume {} by this Workspace's name, which \
+         the new container gets again",
+        Kind::ClaudeData.volume(name)
+    )))
+}
+
+/// The refusal of the volume of §8 of `name`, which holds `holds` where this Workspace's source
+/// is `source` (§3).
+pub(crate) fn refused_volume(name: &str, source: &str, holds: &str) -> CoreError {
+    let volume = Kind::ClaudeData.volume(name);
+    let source = recorded(source);
+    CoreError::Workspace(format!(
+        "the volume of Claude Code's data {volume} holds {holds}, and this Workspace's source is \
+         {source}; `brood claude-data rm {name}` removes it where no Workspace of that name \
+         exists, the engine's `volume rm {volume}` otherwise, or start the source under another \
+         name"
+    ))
 }
 
 /// The names of the top-level entries of the host's folder `host`, made first where it is
@@ -565,9 +534,9 @@ pub fn list(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(e) => return Err(CoreError::Io(e)),
     };
-    let has_volume = |name: &str| has_own_volume(volumes, name);
+    let has_volume = |name: &str| Kind::ClaudeData.has_own(volumes, name);
     let volume_size = |name: &str| {
-        let size = sizes.and_then(|s| s.get(&volume_of(name)).copied());
+        let size = sizes.and_then(|s| s.get(&Kind::ClaudeData.volume(name)).copied());
         u64::try_from(size.unwrap_or(0)).unwrap_or(0)
     };
     let mut kept = Vec::new();
@@ -584,7 +553,7 @@ pub fn list(
                 .map(|r| r.trim_end().to_string()),
             workspace: workspace_of(&folder, workspaces).map(|w| w.name.clone()),
             size: sizes.map(|_| measured(&folder) + volume_size(&name)),
-            volume: has_volume(&name).then(|| volume_of(&name)),
+            volume: has_volume(&name).then(|| Kind::ClaudeData.volume(&name)),
             name,
             folder: Some(folder),
         });
@@ -595,7 +564,7 @@ pub fn list(
         let Some(name) = volume.name.strip_prefix("brood-claude-") else {
             continue;
         };
-        let Some(source) = volume_source(volume) else {
+        let Some(source) = crate::own_volume::source_of(volume) else {
             continue;
         };
         if name.is_empty() || kept.iter().any(|k| k.name == name) {
@@ -655,7 +624,7 @@ pub fn remove_kept(
         return Err(CoreError::Workspace(format!(
             "the volume {} is Workspace '{workspace}''s, which exists; `brood rm {workspace} \
              --claude-data remove` removes both",
-            volume_of(name)
+            Kind::ClaudeData.volume(name)
         )));
     }
     if !is_folder && has_volume {
@@ -1811,7 +1780,7 @@ mod tests {
             if let Some(labelled) = labels {
                 let labels = match labelled {
                     "" => std::collections::HashMap::new(),
-                    labelled => volume_labels(labelled),
+                    labelled => crate::own_volume::labels(labelled),
                 };
                 backend
                     .made_volumes
@@ -1832,7 +1801,10 @@ mod tests {
         made.retain(|(name, _)| name != "brood-git-alpha");
         assert_eq!(
             made,
-            [("brood-claude-alpha".to_string(), volume_labels(&own))]
+            [(
+                "brood-claude-alpha".to_string(),
+                crate::own_volume::labels(&own)
+            )]
         );
         // One of another source, or without the label, is refused before the engine pulls,
         // builds, or creates anything; the refusal names both and `brood claude-data rm`.
@@ -1874,7 +1846,7 @@ mod tests {
             scope: "local".into(),
             mountpoint: String::new(),
             created: String::new(),
-            labels: volume_labels("/src/api"),
+            labels: crate::own_volume::labels("/src/api"),
         };
         let other = crate::VolumeEntry {
             name: "dc-projects".into(),
@@ -1888,7 +1860,10 @@ mod tests {
             ..volume.clone()
         };
         let volumes = [volume, other, unlabelled];
-        assert!(has_own_volume(&volumes, "api") && !has_own_volume(&volumes, "notes"));
+        assert!(
+            Kind::ClaudeData.has_own(&volumes, "api")
+                && !Kind::ClaudeData.has_own(&volumes, "notes")
+        );
         let sizes = std::collections::HashMap::from([("brood-claude-api".to_string(), 7)]);
         let kept = list(&data, &[], &volumes, Some(&sizes)).unwrap();
         assert_eq!(kept.len(), 1, "{kept:?}");

@@ -16,6 +16,7 @@ use crate::host_access::{self, Allowed, HostAccess};
 use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
 use crate::logins::{LOGINS_LABEL, Logins, Source};
+use crate::own_volume::Kind;
 use crate::settings::Filled;
 use crate::trust;
 use crate::{Backend, ContainerSpec, CoreError};
@@ -1890,7 +1891,8 @@ pub(crate) async fn bring_up<B: Backend>(
     // A volume of the name of git's that is none of Brood's is refused before the engine pulls,
     // builds, or creates anything (SEC-git-config-in-a-volume §5).
     if matches!(decision.step, Step::Create) && plan.git() != crate::git_config::Git::None {
-        crate::git_config::refuse_foreign_volume(&backend.volumes().await?, &plan.name)?;
+        let volumes = backend.volumes().await?;
+        Kind::Git.take_up(&volumes, &plan.name, &plan.source)?;
     }
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
@@ -1953,7 +1955,7 @@ pub(crate) async fn bring_up<B: Backend>(
                     // Read first: a git profile that is gone refuses the start either way (§12).
                     let archive = plan.git_copy.volume_archive(git, &plan.name)?;
                     let volumes = backend.volumes().await?;
-                    if crate::git_config::has_own_volume(&volumes, &plan.name) {
+                    if Kind::Git.has_own(&volumes, &plan.name) {
                         crate::git_config::pull_writer(backend, &plan.name).await?;
                         crate::git_config::write_volume(backend, &plan.name, archive).await?;
                     } else {
@@ -1961,7 +1963,7 @@ pub(crate) async fn bring_up<B: Backend>(
                             "git's configuration, which brood writes before a start only into its \
                              own volume {}: the container has none with the label {}, and starts \
                              with what it has; {}",
-                            crate::git_config::volume_of(&plan.name),
+                            Kind::Git.volume(&plan.name),
                             SOURCE_LABEL,
                             anew(&plan, "")
                         )));
@@ -2155,17 +2157,16 @@ async fn create<B: Backend>(
         // The image that writes it is pulled here too, so that a rebuild that cannot write it
         // keeps its old container.
         if git_archive.is_some() {
-            let labels = crate::claude_data::volume_labels(&plan.source);
-            let volume = crate::git_config::volume_of(&plan.name);
-            backend.create_volume(&volume, &labels).await?;
+            Kind::Git.create(backend, &plan.name, &plan.source).await?;
             crate::git_config::pull_writer(backend, &plan.name).await?;
         }
         // The volume of Claude Code's data is made before any container mounts it too, the
         // trial's included, since the engine would make it without the label that the next start
         // asks of it (OPS-claude-data-kept-per-workspace §3, §8).
-        if let Some((volume, _)) = &plan.logins.claude_volume {
-            let labels = crate::claude_data::volume_labels(&plan.source);
-            backend.create_volume(volume, &labels).await?;
+        if plan.logins.claude_volume.is_some() {
+            Kind::ClaudeData
+                .create(backend, &plan.name, &plan.source)
+                .await?;
         }
         // What only the engine's create refuses, such as a mount of a missing folder, shows on a
         // container that is no Workspace's and never starts. So the old one goes only once nothing
@@ -2209,10 +2210,10 @@ async fn create<B: Backend>(
     match git_archive {
         Some(archive) => crate::git_config::write_volume(backend, &plan.name, archive).await?,
         None if replaced.is_some() => {
-            if let Err(e) = crate::git_config::remove_own_volume(backend, &plan.name).await {
+            if let Err(e) = Kind::Git.remove(backend, &plan.name).await {
                 progress(Phase::NotApplied(format!(
                     "the removal of the volume {}, which stays: {e}",
-                    crate::git_config::volume_of(&plan.name)
+                    Kind::Git.volume(&plan.name)
                 )));
             }
         }
@@ -5424,13 +5425,13 @@ pub(crate) mod tests {
         let volume = "brood-git-alpha".to_string();
         for (labels, fails, gone) in [
             (
-                crate::claude_data::volume_labels("/src/alpha"),
+                crate::own_volume::labels("/src/alpha"),
                 None,
                 VolumeGone::Removed(volume.clone()),
             ),
             (HashMap::new(), None, VolumeGone::None),
             (
-                crate::claude_data::volume_labels("/src/alpha"),
+                crate::own_volume::labels("/src/alpha"),
                 Some("volume is in use".to_string()),
                 VolumeGone::Stays {
                     volume: volume.clone(),

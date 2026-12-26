@@ -17,7 +17,7 @@ removal, to each caller. So `brood-cli` and `brood-api` each hold a copy of them
   `workspace::start` and `rebuild::rebuild`.
 - **A removal.** `rm` of the CLI and `remove` of the API each chain `workspace::remove`, the
   removal of git's volume (`git_config::remove_after_workspace`), the folder of Claude Code's data
-  (`claude_data::remove_of`), and its volume (`claude_data::remove_own_volume`). `brood
+  (`claude_data::remove_of`), and its volume (`own_volume::Kind::remove`). `brood
   claude-data rm` and `DELETE /api/v1/claude-data/{name}` each chain `claude_data::remove_kept`
   and the removal of the volume.
 - **The guard.** Before a Workspace ends by a stop, a rebuild, or a removal, `agreed` of the CLI
@@ -95,7 +95,7 @@ in `brood-core` for `brood-cli` and `brood-api`.
    only inside `brood-core`:
    - `settings::Kept::start`, `workspace::start`, and `rebuild::rebuild`;
    - `workspace::remove` and `git_config::remove_after_workspace`;
-   - `claude_data::remove_of`, `claude_data::remove_own_volume`, and `claude_data::remove_kept`.
+   - `claude_data::remove_of`, `own_volume::Kind::remove`, and `claude_data::remove_kept`.
 
    A UI that copies a step then fails to compile.
 6. **The drifts.** Each drift of the Context is settled so:
