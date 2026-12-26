@@ -289,9 +289,10 @@ tickets, as the `plan-feature` skill says. Each step waits for a human's instruc
 
 1. Start it at the remote's `main`: `git fetch origin`, then
    `git switch -c feat/<topic> origin/main`.
-2. Integrate a reviewed branch linearly. On it, `git rebase feat/<topic>`; then, on the `feat/`
-   branch, `git merge --ff-only <branch>`, which moves it forward to the rebased commits. A
-   rebase that stops on a conflict goes on, once resolved and staged, with
+2. Integrate a reviewed branch linearly. On it, `git -c rebase.backend=merge rebase feat/<topic>`,
+   which keeps its empty hand-off commit whatever the clone sets; then, on the `feat/` branch,
+   `git merge --ff-only <branch>`, which moves it forward to the rebased commits. A rebase that
+   stops on a conflict goes on, once resolved and staged, with
    `git rebase --continue`. The push of step 6 runs the checks. The branch's hand-off commit comes
    along at its head.
 3. Or test it in the pipelines first, so that they run what the local gate cannot, such as

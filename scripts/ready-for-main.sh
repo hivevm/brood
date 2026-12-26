@@ -9,8 +9,10 @@
 #      It refuses as well while the branch carries a merge commit origin/main lacks, since a feat/
 #      branch carries none (NUC-main-only-via-pr §5) and a rebase would flatten it.
 #   2. Takes up origin/main by a rebase onto it, unless the branch already contains it, so that the
-#      branch stays linear (NUC-main-only-via-pr §5). A rebase that stops on a conflict stops this
-#      script; once the rebase is continued to its end, it runs again.
+#      branch stays linear (NUC-main-only-via-pr §5). The rebase runs on git's merge backend
+#      whatever the clone sets, since the apply backend stops at the empty hand-off commit. A
+#      rebase that stops on a conflict stops this script; once the rebase is continued to its
+#      end, it runs again.
 #
 # It pushes nothing and touches no pull request: it ends by naming the review again where it
 # rebased, then the push, with --force-with-lease where the branch was reworked or rebased after
@@ -78,12 +80,13 @@ if ((${#merges[@]})); then
   exit 1
 fi
 
-# 2. The remote's main, taken up.
+# 2. The remote's main, taken up. The merge backend keeps the empty hand-off commit; the apply
+# backend, where a clone sets rebase.backend=apply, stops at it.
 review=""
 if git merge-base --is-ancestor origin/main HEAD; then
   echo "ready-for-main: $branch already contains origin/main."
 else
-  git rebase -q origin/main \
+  git -c rebase.backend=merge rebase -q origin/main \
     || refuse "the rebase onto origin/main stopped; resolve, git add, and git rebase --continue, or git rebase --abort, then run this again"
   echo "ready-for-main: $branch is rebased onto origin/main."
   review="review the rebased branch at its head (CONTRIBUTING.md, Integration branches, step 5), then "

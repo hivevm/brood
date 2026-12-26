@@ -4,10 +4,12 @@
 # Verifies: NUC-main-only-via-pr NUC-checks-are-bash
 #
 # Each case builds a throwaway repository under a temporary directory, with a bare repository as
-# its origin: a main with one ADR, a branch feat/work that adds another, and an origin main that
-# gains a third meanwhile. The script runs on the branch, and the case asserts that it rebased the
-# branch onto origin/main, left the identifiers as they were, and named the push the branch needs.
-# The refusals and the rebase that stops on a conflict have a case each.
+# its origin: a main with one ADR, a branch feat/work that adds another and ends in its hand-off
+# commit, and an origin main that gains a third meanwhile. The script runs on the branch, and the
+# case asserts that it rebased the branch onto origin/main, left the identifiers as they were, and
+# named the push the branch needs.
+# The refusals, the rebase under a clone's rebase.backend=apply, and the rebase that stops on a
+# conflict have a case each.
 #
 # Identifiers inside fixtures are assembled, never written literally, so that
 # scripts/check-docs.sh does not read this script's fixtures as references into this repository.
@@ -40,9 +42,22 @@ adr() {
     echo; echo "## Decision"; echo; echo "We will."; } > "$1"
 }
 
+# handoff <dir> [<Measures line>] — append the hand-off commit: an empty diff, the trailers, and
+# the Measures line, of the form of review/handoff.md unless the case names another.
+handoff() {
+  g "$1" commit -q --allow-empty --cleanup=whitespace \
+    -m "docs(handoff): the work" \
+    -m "## Proof
+
+${2:-- Measures: checks 12 s | review rounds 2 | repeats 1 | tokens 1200 + 34000 cached}" \
+    --trailer "Reviewed-tree: $(g "$1" rev-parse 'HEAD^{tree}')" \
+    --trailer "Reviewed-base: $(g "$1" merge-base HEAD main)"
+}
+
 # repo <name> — the fixture: main with one ADR pushed to origin, the branch feat/work with
-# another, and origin's main gaining a third meanwhile. A note both sides change, the branch to
-# 'branch' and main to 'main', makes the take-up conflict when the second argument is 'conflict'.
+# another and its hand-off commit, and origin's main gaining a third meanwhile. A note both sides
+# change, the branch to 'branch' and main to 'main', makes the take-up conflict when the second
+# argument is 'conflict'.
 repo() {
   local dir="$work/$1"
   git init -q --bare -b main "$work/$1-origin.git"
@@ -65,6 +80,7 @@ repo() {
   echo "| [$(id work)]($(id work).md) |" >> "$dir/docs/adr/README.md"
   [[ "${2:-}" == conflict ]] && echo "branch" > "$dir/note.md"
   g "$dir" add -A && g "$dir" commit -q -m "an ADR"
+  handoff "$dir"
 
   g "$dir" switch -q main
   adr "$dir/docs/adr/$(id second).md" "$(id second)"
@@ -85,7 +101,7 @@ check "the branch contains origin/main" g "$d" merge-base --is-ancestor origin/m
 check "the take-up is a rebase: the branch carries no merge" \
   test -z "$(g "$d" rev-list --merges origin/main..HEAD)"
 check "the branch's commit sits on origin/main" \
-  test "$(g "$d" rev-parse HEAD~1)" = "$(g "$d" rev-parse origin/main)"
+  test "$(g "$d" rev-parse HEAD~2)" = "$(g "$d" rev-parse origin/main)"
 check "the branch's ADR keeps its identifier" grep -q "^# $(id work): " "$d/docs/adr/$(id work).md"
 check "the index lists all three" test "$(grep -c '^| \[' "$d/docs/adr/README.md")" -eq 3
 check "the working tree is clean" test -z "$(g "$d" status --porcelain)"
@@ -98,6 +114,7 @@ g "$d" rebase -q origin/main
 g "$d" push -q -u origin feat/work
 echo "more" >> "$d/note.md"
 g "$d" commit -q -a -m "more"
+handoff "$d"
 out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
 check "a pushed branch succeeds" test "$rc" -eq 0
 check "a pushed branch only added to is pushed plainly" \
@@ -115,7 +132,8 @@ check "a branch the take-up rebased is pushed with lease" \
 d="$(repo amended)"
 g "$d" rebase -q origin/main
 g "$d" push -q -u origin feat/work
-g "$d" commit -q --amend -m "an ADR, reworded"
+g "$d" commit -q --amend --allow-empty --cleanup=whitespace \
+  -m "$(g "$d" log -1 --format=%B | sed "1s/the work/the work, reworded/")"
 out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
 check "an amended branch succeeds" test "$rc" -eq 0
 check "an amended branch is pushed with lease" \
@@ -130,11 +148,21 @@ check "a branch that contains origin/main succeeds" test "$rc" -eq 0
 check "it says so" grep -qF "feat/work already contains origin/main." <<< "$out"
 check "and adds no commit" test "$(g "$d" rev-parse HEAD)" = "$start"
 
+# A clone that sets the apply backend: the rebase still ends and keeps the empty hand-off commit.
+d="$(repo apply)"
+g "$d" config rebase.backend apply
+out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
+check "the rebase ends where the clone sets rebase.backend=apply" test "$rc" -eq 0
+check "it keeps the empty hand-off commit at the head" \
+  test "$(g "$d" log -1 --format=%s HEAD)" = "docs(handoff): the work"
+check "the hand-off commit sits on the branch's commit, on origin/main" \
+  test "$(g "$d" rev-parse HEAD~2)" = "$(g "$d" rev-parse origin/main)"
+
 # --- cases: stops and refusals ------------------------------------------------------------
 
 d="$(repo fixup)"
 echo "fixed" >> "$d/docs/adr/$(id work).md"
-g "$d" commit -q -a --fixup HEAD
+g "$d" commit -q -a --fixup HEAD~1
 start="$(g "$d" rev-parse HEAD)"
 out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
 check "a fixup not folded in refuses" test "$rc" -eq 1
