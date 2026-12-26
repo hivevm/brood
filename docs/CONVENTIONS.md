@@ -51,8 +51,6 @@ none. Few entries that hold beat many that are skimmed; which go is
   stand in for "the poll found it" and fail under load. Such waits cost a fix whose cause was
   deduced and not seen (#121), two red runs of CI on `main`, a backlog entry, a ticket and its fix
   (#135 to #137), and a second round of review for a new test's `sleep 3`.
-- **A gRPC error is matched by its code, never its message** — tonic's `Unimplemented` of an older
-  server carries no message, so a hint keyed to its text never showed.
 - **A choice in the web UI has the page's own look** — what is on or off is a switch
   (`role="switch"`), a choice of few short options stands side by side (`data-segments`), and any
   other is a `<select>` that `pick.js` shows as a menu; a box to check is for what is picked out of
