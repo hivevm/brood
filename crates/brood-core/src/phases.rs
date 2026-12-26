@@ -1,6 +1,6 @@
 //! The phases of a start as it reports them, where it reports them, and what it reached: what
-//! `workspace`, `build`, `features`, `display`, and `rebuild` share, so that none of them depends on
-//! another for them.
+//! `workspace`, `build`, `features`, `display`, and `rebuild` share, so that none of them depends
+//! on another for them.
 
 /// A step of `brood up` that can take a while, as it begins.
 #[derive(Clone, Debug, PartialEq, Eq)]

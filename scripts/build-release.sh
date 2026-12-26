@@ -11,9 +11,9 @@
 #
 # With --check-tag it only checks the version of a tag and builds nothing
 # (OPS-releases-with-one-binary §1, §2): it must have the form X.Y.Z, equal the workspace's version
-# in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on origin/main.
-# The release workflow runs it first, then scripts/check-build.sh, then this script without the
-# flag, which checks the form and Cargo.toml again.
+# in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on
+# origin/main. The release workflow runs it first, then scripts/check-build.sh, then this script
+# without the flag, which checks the form and Cargo.toml again.
 #
 # With --check-inputs, which takes no version, it checks what a release needs without building:
 # the workspace's version has the form X.Y.Z, and the licences, the README, and

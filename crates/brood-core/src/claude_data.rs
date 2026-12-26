@@ -513,10 +513,10 @@ pub fn held_by(
     held.map(|w| w.name.clone())
 }
 
-/// Each folder in the data folder `data`, and each volume of §8 among the engine's `volumes` without
-/// one, with its source, its Workspace among `workspaces`, and, where `sizes` gives the engine's
-/// sizes of its volumes, its size: the folder's, measured without following a symbolic link, and
-/// its volume's (§11).
+/// Each folder in the data folder `data`, and each volume of §8 among the engine's `volumes`
+/// without one, with its source, its Workspace among `workspaces`, and, where `sizes` gives the
+/// engine's sizes of its volumes, its size: the folder's, measured without following a symbolic
+/// link, and its volume's (§11).
 pub fn list(
     data: &Path,
     workspaces: &[crate::workspace::Workspace],

@@ -199,7 +199,8 @@ pub(crate) type Connector =
 type Attaching<T> =
     Pin<Box<dyn Future<Output = std::result::Result<(Connection, T), ClientError>> + Send>>;
 
-/// How long brood tries to attach again after its tunnel broke (API-sessions-resume-where-stopped §9).
+/// How long brood tries to attach again after its tunnel broke
+/// (API-sessions-resume-where-stopped §9).
 pub(crate) const REATTACH_WITHIN: Duration = Duration::from_secs(30);
 
 /// The first pause between two tries to attach again, which doubles up to `LONGEST_PAUSE`.
@@ -365,7 +366,8 @@ where
                     };
                     if let Err(e) = written {
                         if e.kind() == std::io::ErrorKind::BrokenPipe {
-                            // A watcher signals nothing; it leaves (API-sessions-resume-where-stopped §3).
+                            // A watcher signals nothing; it leaves
+                            // (API-sessions-resume-where-stopped §3).
                             if watch {
                                 break Left::Closed;
                             }
@@ -406,7 +408,8 @@ where
                 }
             },
             Some(number) = signals.recv() => {
-                // A watcher's Ctrl-C leaves, since it signals nothing (API-sessions-resume-where-stopped §3).
+                // A watcher's Ctrl-C leaves, since it signals nothing
+                // (API-sessions-resume-where-stopped §3).
                 if number == SIGINT && !watch {
                     let _ = process.control().signal(SIGINT).await;
                 } else {

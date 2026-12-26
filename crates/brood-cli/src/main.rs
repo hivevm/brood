@@ -105,11 +105,12 @@ enum Command {
         #[command(subcommand)]
         action: ClaudeDataAction,
     },
-    /// Replace a Workspace's container with a new one of its source and its devcontainer.json as they
-    /// are now. Its clone or host folder and its volumes stay; what was installed in the container by
-    /// hand goes. The new one gets the logins and the display the old one had, unless an option names
-    /// others. The old one goes once the new image is there, so that a refused definition or a failed
-    /// build leaves it as it was. Where Sessions run, brood asks first, as `brood rm` does.
+    /// Replace a Workspace's container with a new one of its source and its devcontainer.json as
+    /// they are now. Its clone or host folder and its volumes stay; what was installed in the
+    /// container by hand goes. The new one gets the logins and the display the old one had, unless
+    /// an option names others. The old one goes once the new image is there, so that a refused
+    /// definition or a failed build leaves it as it was. Where Sessions run, brood asks first, as
+    /// `brood rm` does.
     Rebuild {
         /// The name of the Workspace.
         name: String,
