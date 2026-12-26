@@ -1,4 +1,4 @@
-# Ticket: the start preview of a relative folder reads within the bound, or not at all
+# Ticket: the start preview names a relative folder by its text, without a read
 
 ## What to build
 
@@ -10,7 +10,8 @@ folder under that working folder that hangs, such as one on a network mount, hol
 a thread with it. `docs/API.md` says the preview names a relative folder from that working folder,
 and that `folder` is `null` for it.
 
-The preview of a relative folder does one of these, as the human decides:
+The maintainer decided on 2026-12-26, in the design revision, for option (b): the preview names a
+relative folder by its text alone, without a read. The options were:
 
 - (a) it reads within the bound, as an absolute one does, and answers `504` where it does not
   answer in time;
@@ -24,10 +25,13 @@ keeps under *Doubts*.
 
 ## Acceptance criteria
 
-- [ ] Given a relative `source`, when `GET /api/v1/start/preview` answers, then it answers as the
-      human decided, and an API test decides it.
-- [ ] Given the change, when it lands, then `docs/API.md` says what the preview answers for a
-      relative folder.
+- [ ] Given a relative `source`, when `GET /api/v1/start/preview` answers, then its `name` is the
+      last part of the folder as written, its `folder` is `null`, and no read of the host's file
+      system ran for it, which an API test decides with a relative folder that names a link.
+- [ ] Given an absolute `source`, when the preview answers, then it answers as before, read within
+      the bound.
+- [ ] Given the change, when it lands, then `docs/API.md` says that the preview names a relative
+      folder by its text, without a read.
 
 ## Read first
 
@@ -41,5 +45,13 @@ keeps under *Doubts*.
 
 ## Mode
 
-with the human: the answer of the API to a relative folder is the human's choice, and option (c)
-changes what an API client meets.
+unattended:
+
+- the API tests of the preview, a new one for a relative folder among them, decide the criteria;
+- the scope is the preview of a relative folder and its line of `docs/API.md`, and a wrong result
+  costs one revert;
+- it touches nothing the harness ADR keeps with the human, since the maintainer chose the answer;
+- a wrong result shows as a test of the preview failing, or a relative folder resolved through a
+  link; the old tests passing unchanged and the new one passing prove it right;
+- the stop: where naming by text needs a new public function of `brood-core` beyond
+  `start_steps::named`, the session leaves its state here and hands off.

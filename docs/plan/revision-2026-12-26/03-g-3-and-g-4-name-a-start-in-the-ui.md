@@ -21,6 +21,8 @@ The draft:
 >    system shall clone the repository into a subfolder of the volume `dc-projects`, or of a host
 >    folder the user names at the start or in the settings, and start it as a Workspace.
 
+The maintainer adopted this draft as it stands on 2026-12-26, in the design revision.
+
 The accepted ADRs it moves: none changes its text. ARC-start-steps-in-one-place and
 ARC-git-urls-cloned-by-helper cite G-3 and G-4 for `brood up`, which stays true. The tests that
 cite G-3 and G-4 by `Verifies:` stay. A test of the API's start of a local folder and of a Git URL
@@ -29,7 +31,7 @@ start stream.
 
 ## Acceptance criteria
 
-- [ ] Given the human's decision, when the change lands, then G-3 and G-4 read as decided.
+- [ ] Given the adopted draft, when the change lands, then G-3 and G-4 read as the draft above.
 - [ ] Given the new wording, when `scripts/check-traceability.sh` runs, then a test of the API's
       start cites G-3, and one cites G-4.
 
@@ -44,4 +46,5 @@ start stream.
 
 ## Mode
 
-with the human: the specification is the human's, and only the human lands a change of it.
+with the human: the specification is the human's, and only the human lands a change of it, the
+adopted draft included.

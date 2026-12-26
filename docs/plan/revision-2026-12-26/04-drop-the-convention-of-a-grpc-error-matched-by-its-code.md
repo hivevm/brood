@@ -11,13 +11,12 @@ line it added reads a `tonic::Status`. So the entry prevented nothing in that ti
 in the tree, `crates/brood-client/src/forward.rs` at about line 687, already compares
 `status.code()`. No ADR or criterion cites the entry.
 
-Drop the entry, or keep it where the human expects more matches of a gRPC error, such as a later
-change of the protocol that an older server answers `Unimplemented` to.
+Drop the entry. The maintainer decided on 2026-12-26, in the design revision, to drop it.
 
 ## Acceptance criteria
 
-- [ ] Given the decision of the human, when the change lands, then `docs/CONVENTIONS.md` holds the
-      entry or not, as decided, and no other file cites it.
+- [ ] Given the change, when it lands, then `docs/CONVENTIONS.md` holds the entry no more, and no
+      other file cites it.
 
 ## Read first
 
@@ -30,4 +29,12 @@ change of the protocol that an older server answers `Unimplemented` to.
 
 ## Mode
 
-with the human: the human decides each rule to drop.
+unattended:
+
+- `scripts/check-docs.sh` and a search of the tree for the entry's title decide the criterion;
+- the scope is one entry of `docs/CONVENTIONS.md`, and a wrong result costs one revert;
+- it touches nothing the harness ADR keeps with the human, since the maintainer decided the drop;
+- a wrong result shows as a citation of the entry left in the tree; the search finding none
+  proves it right;
+- the stop: where a file outside `docs/CONVENTIONS.md` cites the entry, the session leaves its
+  state here and hands off.
