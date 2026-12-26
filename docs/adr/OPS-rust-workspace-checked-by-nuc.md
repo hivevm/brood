@@ -1,6 +1,6 @@
 # OPS-rust-workspace-checked-by-nuc: One Cargo workspace on a pinned stable Rust, checked by cargo, clippy, and rustfmt through `nuc gate`, its protocol compiled without protoc
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `nuc.toml`, `.github/workflows/checks.yml`

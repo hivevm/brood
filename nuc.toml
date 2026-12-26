@@ -57,7 +57,7 @@ rules = [
 # The workflows that publish or run on a schedule rather than gate a pull request, which
 # github/check-lists leaves alone: the release builds and publishes the archive a human starts
 # (OPS-releases-with-one-binary), and the idle test of the Exec Tunnel takes ten minutes, runs
-# weekly, and gates no pull request (OPS-engines-tested-by-ci §11).
+# weekly, and gates no pull request (OPS-engines-gated-by-nuc §11).
 not_gates = [".github/workflows/idle-tunnel.yml", ".github/workflows/release.yml"]
 
 # The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
@@ -87,12 +87,12 @@ run = [
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 
-# This project's own checks. The toolchain of OPS-rust-workspace-without-protoc: format, lint,
+# This project's own checks. The toolchain of OPS-rust-workspace-checked-by-nuc: format, lint,
 # build, and test of the workspace, and the tests against a real engine, which skip where none
 # answers. The integration check reads the options a job of CI sets in BROOD_INTEGRATION itself
-# (OPS-engines-tested-by-ci §9), since a table's run takes no variable. The release inputs are
+# (OPS-engines-gated-by-nuc §9), since a table's run takes no variable. The release inputs are
 # checked here; the release workflow builds the archive (OPS-releases-with-one-binary). The
-# action references of SEC-release-actions-pinned-by-sha are checked by the adapter's script.
+# action references of SEC-actions-pinned-checked-by-adapter are checked by the adapter's script.
 # scripts/build-server.sh runs on instruction, and through the integration check and the release.
 
 [[check]]

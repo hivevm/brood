@@ -1,6 +1,6 @@
 # SEC-actions-pinned-checked-by-adapter: Workflows reference actions by major tag, the release workflow by commit SHA, checked by a script of the GitHub adapter
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, `.github/scripts/check-action-refs.sh`, `.github/scripts/test-check-action-refs.sh`, the table of that check in `nuc.toml`

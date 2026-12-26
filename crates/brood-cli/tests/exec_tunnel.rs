@@ -9,7 +9,7 @@
 //! Verifies: SEC-servers-placed-and-pruned
 //! Verifies: API-sessions-resume-where-stopped G-12 G-13
 //! Verifies: OPS-server-embedded-in-brood
-//! Verifies: OPS-engines-tested-by-ci G-6 G-7
+//! Verifies: OPS-engines-gated-by-nuc G-6 G-7
 
 use std::io::Write;
 use std::process::{Command, Stdio};
