@@ -26,6 +26,7 @@ mod mount_rules;
 pub mod opener;
 pub mod own_volume;
 mod paths;
+pub mod phases;
 mod place;
 pub mod rebuild;
 pub mod removal;

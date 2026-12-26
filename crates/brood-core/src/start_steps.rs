@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 use crate::git_config::Git;
 use crate::host_access::Allowed;
 use crate::logins::Logins;
+use crate::phases::Progress;
 use crate::settings::{self, Kept};
-use crate::workspace::{self, Progress, Request, Up, Workspace};
+use crate::workspace::{self, Request, Up, Workspace};
 use crate::{Backend, CoreError};
 
 /// What a caller asked of a start or a rebuild, parsed. What it leaves out the settings fill in.

@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::workspace::{Phase, Plan, Progress, Step};
+use crate::phases::{Phase, Progress};
+use crate::workspace::{Plan, Step};
 use crate::{Backend, ContainerSpec, CoreError, Mount, MountKind};
 
 /// Where the host's Wayland socket lies in the container; `WAYLAND_DISPLAY` names it by its path.
@@ -156,7 +157,7 @@ pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
 /// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
 pub fn wanted(plan: &Plan) -> bool {
-    plan.request.display || (plan.definition.brood.display && !plan.from_url)
+    plan.request.display || (plan.definition.brood.display && !plan.kind.from_url())
 }
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
@@ -246,7 +247,7 @@ pub fn start(
     } else {
         None
     };
-    if plan.from_url && !wanted && plan.definition.brood.display {
+    if plan.kind.from_url() && !wanted && plan.definition.brood.display {
         progress(Phase::NotApplied(
             "customizations.brood.display of a Git URL's definition, which shows its windows \
              only with --display"

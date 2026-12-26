@@ -8,9 +8,8 @@ use std::path::Path;
 use crate::aside::Aside;
 use crate::bounded::Budget;
 use crate::labels::{Chosen, Kept};
-use crate::workspace::{
-    self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
-};
+use crate::phases::{Phase, Progress};
+use crate::workspace::{self, Plan, Replacing, Settled, Step, Trust, Up, find, plan_url_with};
 use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
@@ -145,7 +144,8 @@ async fn replace<B: Backend>(
         aside: no_cache.then(Aside::default),
         had_display,
     };
-    workspace::bring_up(backend, plan, decision, replacing, progress).await
+    let (plan, claude_phases) = workspace::final_plan(backend, plan, &decision, progress).await?;
+    workspace::bring_up(backend, &plan, decision, claude_phases, replacing, progress).await
 }
 
 #[cfg(test)]
@@ -158,7 +158,8 @@ mod tests {
     use crate::git;
     use crate::labels::{DISPLAY_LABEL, FROM_URL_LABEL, LOGINS_LABEL, NAME_LABEL, SOURCE_LABEL};
     use crate::logins::Logins;
-    use crate::workspace::{Outcome, Request, start};
+    use crate::phases::Outcome;
+    use crate::workspace::{Request, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
@@ -548,7 +549,7 @@ mod tests {
                 }
             };
             let progress = |p| {
-                if !late && matches!(p, crate::workspace::Phase::Pulling(_)) {
+                if !late && matches!(p, Phase::Pulling(_)) {
                     swap();
                 }
             };
@@ -1362,7 +1363,10 @@ mod tests {
                 &|_| {},
             );
             let mut plan = planned.await.unwrap();
-            plan.volume_clone = volume_clone;
+            if volume_clone {
+                let home = plan.kind.host_folder().map(Path::to_path_buf);
+                plan.kind = workspace::SourceKind::VolumeClone { home };
+            }
             let (from, to) = (data.clone(), home.clone());
             let swap = move || {
                 std::fs::remove_dir(&from).unwrap();
