@@ -741,8 +741,9 @@ mod tests {
     use crate::ContainerSpec;
     use crate::fake::FakeBackend;
     use crate::logins::Source;
+    use crate::phases::Phase;
     use crate::settings::Filled;
-    use crate::workspace::{Phase, Request, Settled, plan, start, up_with};
+    use crate::workspace::{Request, Settled, plan, start, up_with};
     use std::os::unix::fs::PermissionsExt;
     use std::sync::Mutex;
 

@@ -7,9 +7,10 @@ use brood_api::after_start::Wanted;
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::logins::Logins;
+use brood_core::phases::{self, Outcome};
 use brood_core::removal;
 use brood_core::start_steps;
-use brood_core::workspace::{self, Outcome};
+use brood_core::workspace;
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
 
@@ -696,10 +697,10 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, options: start_steps::
 }
 
 /// Prints a phase of a start as it begins.
-fn show_phase(phase: workspace::Phase) {
+fn show_phase(phase: phases::Phase) {
     match (&phase, phase.detail()) {
         // A command's output goes out as it came.
-        (workspace::Phase::Output(text), _) => eprint!("{text}"),
+        (phases::Phase::Output(text), _) => eprint!("{text}"),
         (_, Some(detail)) => eprintln!("brood: {} {detail}", phase.key()),
         (_, None) => eprintln!("brood: {}", phase.key()),
     }

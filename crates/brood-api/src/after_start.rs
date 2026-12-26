@@ -6,7 +6,8 @@
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
 use brood_core::host_copy::{Copies, Copy, Program};
-use brood_core::workspace::{self, Phase, Up};
+use brood_core::phases::Phase;
+use brood_core::workspace::{self, Up};
 use brood_core::{Backend, Servers, gh, open_tunnel};
 
 use crate::lifecycle;

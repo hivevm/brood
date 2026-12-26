@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::aside::Aside;
 use crate::host_copy::Program;
 use crate::ids::{self, HostIds};
-use crate::workspace::{KEEP_RUNNING, Phase, Progress};
+use crate::phases::{Phase, Progress};
+use crate::workspace::KEEP_RUNNING;
 use crate::{Backend, ContainerSpec, CoreError, ImageInfo};
 
 /// The image of the helper, named with its digest; a change of the digest is a reviewed change

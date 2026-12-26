@@ -8,9 +8,8 @@ use std::path::Path;
 use crate::aside::Aside;
 use crate::bounded::Budget;
 use crate::labels::{Chosen, Kept};
-use crate::workspace::{
-    self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
-};
+use crate::phases::{Phase, Progress};
+use crate::workspace::{self, Plan, Replacing, Settled, Step, Trust, Up, find, plan_url_with};
 use crate::{Backend, CoreError, clones, git};
 
 /// Replaces the container of the Workspace `name` with a new one of its source and its Definition
@@ -158,7 +157,8 @@ mod tests {
     use crate::git;
     use crate::labels::{DISPLAY_LABEL, FROM_URL_LABEL, LOGINS_LABEL, NAME_LABEL, SOURCE_LABEL};
     use crate::logins::Logins;
-    use crate::workspace::{Outcome, Request, start};
+    use crate::phases::Outcome;
+    use crate::workspace::{Request, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
@@ -548,7 +548,7 @@ mod tests {
                 }
             };
             let progress = |p| {
-                if !late && matches!(p, crate::workspace::Phase::Pulling(_)) {
+                if !late && matches!(p, Phase::Pulling(_)) {
                     swap();
                 }
             };

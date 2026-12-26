@@ -101,6 +101,8 @@ The seven crates and the edges allowed between them are
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `phases` holds the phases a start reports, where it reports them, and what it
+  reached, which `workspace`, `build`, `features`, `display`, and `rebuild` take from it alone.
   Its module `start_steps` settles what a UI asked of a start or a rebuild with the settings,
   and calls `workspace::start` or `rebuild::rebuild`.
   Its module `removal` removes a Workspace with its container, git's volume, and its folder of

@@ -5,7 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::workspace::{Phase, Plan, Progress, Step};
+use crate::phases::{Phase, Progress};
+use crate::workspace::{Plan, Step};
 use crate::{Backend, ContainerSpec, CoreError, Mount, MountKind};
 
 /// Where the host's Wayland socket lies in the container; `WAYLAND_DISPLAY` names it by its path.

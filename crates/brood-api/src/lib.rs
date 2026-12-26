@@ -1769,7 +1769,7 @@ async fn run_start_steps<B: Backend>(
     trace: Option<&telemetry::Trace>,
 ) -> Result<serde_json::Value, StartError> {
     let phases = messages.clone();
-    let progress = move |phase: workspace::Phase| {
+    let progress = move |phase: brood_core::phases::Phase| {
         // A phase's detail can carry a command or its output, so the span names its key alone.
         if let Some(trace) = trace {
             trace.event(phase.key());
@@ -1841,9 +1841,9 @@ async fn run_start_steps<B: Backend>(
         "folder": up.folder,
         "user": hello.user,
         "outcome": match up.outcome {
-            workspace::Outcome::Created => "created",
-            workspace::Outcome::Started => "started",
-            workspace::Outcome::Running => "running",
+            brood_core::phases::Outcome::Created => "created",
+            brood_core::phases::Outcome::Started => "started",
+            brood_core::phases::Outcome::Running => "running",
         },
     }}))
 }
