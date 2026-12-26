@@ -661,6 +661,9 @@ pub enum CoreError {
         addresses: Vec<std::net::SocketAddr>,
         message: String,
     },
+    /// A Git URL's Definition or container reaches the host's `ports`, which its start does not
+    /// allow (SEC-host-ports-allowed-per-start §4); `message` says what to do.
+    HostPorts { ports: Vec<u16>, message: String },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -698,6 +701,7 @@ impl fmt::Display for CoreError {
             ),
             Self::Logins { message, .. }
             | Self::Exposure { message, .. }
+            | Self::HostPorts { message, .. }
             | Self::Workspace(message) => write!(f, "{message}"),
         }
     }
