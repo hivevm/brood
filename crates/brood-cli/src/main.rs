@@ -1159,9 +1159,9 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
             let folder = folder.as_deref().unwrap_or_default();
             // Without Claude Code's login, they lie in the Workspace's volume (§8).
             let volumes = backend.volumes().await?;
-            let at = match brood_core::claude_data::has_own_volume(&volumes, name) {
+            let at = match brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, name) {
                 true => {
-                    let volume = brood_core::claude_data::volume_of(name);
+                    let volume = brood_core::own_volume::Kind::ClaudeData.volume(name);
                     format!("{folder} and the volume {volume}")
                 }
                 false => folder.to_string(),
@@ -1200,8 +1200,11 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
         ClaudeData::Remove => {
             let gone = brood_core::claude_data::remove_of(&folder, name)?;
             // Its volume goes with the folder, whether or not the folder still has its record.
-            if brood_core::claude_data::remove_own_volume(&backend, name).await? {
-                let volume = brood_core::claude_data::volume_of(name);
+            if brood_core::own_volume::Kind::ClaudeData
+                .remove(&backend, name)
+                .await?
+            {
+                let volume = brood_core::own_volume::Kind::ClaudeData.volume(name);
                 println!("removed its data of Claude Code in the volume {volume}");
             }
             match gone {
@@ -1245,9 +1248,9 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
             }
         }
         ClaudeDataAction::Rm { name } => {
-            let volume = brood_core::claude_data::volume_of(&name);
+            let volume = brood_core::own_volume::Kind::ClaudeData.volume(&name);
             let volumes = backend.volumes().await?;
-            let has_volume = brood_core::claude_data::has_own_volume(&volumes, &name);
+            let has_volume = brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, &name);
             let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces, has_volume)?;
             if has_volume {
                 backend.remove_volume(&volume).await?;

@@ -784,7 +784,7 @@ mod tests {
             &|_| {},
         );
         up.await.unwrap();
-        let volume = crate::claude_data::volume_of("alpha");
+        let volume = crate::own_volume::Kind::ClaudeData.volume("alpha");
         let mounts = |spec: &crate::ContainerSpec| {
             spec.mounts
                 .iter()
@@ -808,7 +808,7 @@ mod tests {
         assert!(mounts(&trial), "{:?}", trial.mounts);
         let labels = backend.made_volumes.lock().unwrap().clone();
         let labels = labels.iter().find(|(n, _)| *n == volume).unwrap();
-        assert_eq!(labels.1, crate::claude_data::volume_labels(&source));
+        assert_eq!(labels.1, crate::own_volume::labels(&source));
         let _ = std::fs::remove_dir_all(alpha.parent().unwrap());
     }
 

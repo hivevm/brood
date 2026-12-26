@@ -132,6 +132,8 @@ The seven crates and the edges allowed between them are
   as git's helper for GitHub where `gh`'s login is given; for a container from before the volume
   it writes the copy under `brood/git` that it binds
   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)),
+  its module `own_volume` names, labels, creates, and removes both volumes of a Workspace's own,
+  git's and Claude Code's data's, by their kind, and refuses one without the label `brood.source`,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)),
