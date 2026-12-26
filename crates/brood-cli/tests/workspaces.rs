@@ -8,6 +8,8 @@
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
 //! Verifies: ARC-images-built-from-dockerfile G-21 API-run-args-named-or-refused
 
+mod unique;
+
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -22,7 +24,7 @@ struct Scratch {
 
 impl Scratch {
     fn new(case: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("brood-it-{case}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(unique::name(&format!("brood-it-{case}")));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("state")).unwrap();
         Self { root }
@@ -180,9 +182,8 @@ fn up_refuses_a_folder_name_outside_the_rule() {
 #[ignore = "needs a container engine"]
 fn two_workspaces_are_started_listed_chosen_and_kept_apart() {
     let scratch = Scratch::new("up");
-    let pid = std::process::id();
-    let alpha_name = format!("brood-it-alpha-{pid}");
-    let beta_name = format!("brood-it-beta-{pid}");
+    let alpha_name = unique::name("brood-it-alpha");
+    let beta_name = unique::name("brood-it-beta");
     let alpha = scratch.definition_of(
         "a",
         &alpha_name,
@@ -340,7 +341,6 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
         let folder = folder.to_str().unwrap();
         scratch.brood(&["up", "--no-claude", "--no-gh", "--logins", "none", folder])
     };
-    let pid = std::process::id();
     let definition = format!(
         r#"{{
             "image": "mcr.microsoft.com/devcontainers/base:debian",
@@ -348,8 +348,8 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
             "features": {{ "{GH}": {{}} }}
         }}"#
     );
-    let first_name = format!("brood-it-gh1-{pid}");
-    let second_name = format!("brood-it-gh2-{pid}");
+    let first_name = unique::name("brood-it-gh1");
+    let second_name = unique::name("brood-it-gh2");
     let first = scratch.definition_of("a", &first_name, &definition);
     let second = scratch.definition_of("b", &second_name, &definition);
 
@@ -374,7 +374,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     assert_eq!(labels_of(&second_name)["brood.features"], installed);
 
     // A lockfile pins the digest that is installed.
-    let pinned_name = format!("brood-it-gh3-{pid}");
+    let pinned_name = unique::name("brood-it-gh3");
     let pinned = scratch.definition_of("c", &pinned_name, &definition);
     std::fs::write(
         pinned.join(".devcontainer/devcontainer-lock.json"),
@@ -399,11 +399,10 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
 #[ignore = "needs a container engine"]
 fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
     let scratch = Scratch::new("build");
-    let pid = std::process::id();
     let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
     let dockerfile = "FROM debian:bookworm-slim\nRUN echo built-by-brood > /built\nCOPY . /ctx\n";
-    let first_name = format!("brood-it-build1-{pid}");
-    let second_name = format!("brood-it-build2-{pid}");
+    let first_name = unique::name("brood-it-build1");
+    let second_name = unique::name("brood-it-build2");
     let first = scratch.definition_of("a", &first_name, definition);
     let second = scratch.definition_of("b", &second_name, definition);
     for folder in [&first, &second] {
@@ -438,7 +437,7 @@ fn a_dockerfile_is_built_once_and_its_workspace_runs_from_it() {
 fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
     //! Verifies: API-workspace-rebuilt-from-its-definition G-38 Q-4
     let scratch = Scratch::new("rebuild");
-    let name = format!("brood-it-rebuild-{}", std::process::id());
+    let name = unique::name("brood-it-rebuild");
     let definition = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
     let folder = scratch.definition_of("a", &name, definition);
     let file = folder.join(".devcontainer/Dockerfile");
@@ -511,7 +510,7 @@ fn a_rebuild_replaces_the_container_with_the_cache_and_without() {
 #[ignore = "needs a container engine"]
 fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
     let scratch = Scratch::new("build-args");
-    let name = format!("brood-it-buildargs-{}", std::process::id());
+    let name = unique::name("brood-it-buildargs");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -549,7 +548,7 @@ fn a_build_takes_its_arguments_its_target_and_its_dockerignore() {
 #[ignore = "needs a container engine"]
 fn a_workspace_on_the_hosts_network_starts_and_is_named() {
     let scratch = Scratch::new("host-net");
-    let name = format!("brood-it-hostnet-{}", std::process::id());
+    let name = unique::name("brood-it-hostnet");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -580,7 +579,7 @@ fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
     // 2026-12-25, before the home's rule judged a source as the kernel resolves it, Kiri 0.3.0
     // bound the home's folder; Docker and Podman bound the Workspace folder.
     let scratch = Scratch::new("dots-link");
-    let name = format!("brood-it-dotslink-{}", std::process::id());
+    let name = unique::name("brood-it-dotslink");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -621,7 +620,7 @@ fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
 #[ignore = "needs a container engine"]
 fn the_run_args_reach_the_container() {
     let scratch = Scratch::new("run-args");
-    let name = format!("brood-it-runargs-{}", std::process::id());
+    let name = unique::name("brood-it-runargs");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -672,7 +671,7 @@ fn the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say() {
     // A step of Q-4's checklist, since the engines take different flags by default: Docker noexec,
     // Podman exec. With both named, one of them decides on each engine.
     let scratch = Scratch::new("tmpfs");
-    let name = format!("brood-it-tmpfs-{}", std::process::id());
+    let name = unique::name("brood-it-tmpfs");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -700,7 +699,7 @@ fn the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say() {
 #[ignore = "needs a container engine"]
 fn features_install_with_their_options_and_their_environment_reaches_the_workspace() {
     let scratch = Scratch::new("rust");
-    let name = format!("brood-it-rust-{}", std::process::id());
+    let name = unique::name("brood-it-rust");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -732,7 +731,7 @@ fn features_install_with_their_options_and_their_environment_reaches_the_workspa
 #[ignore = "needs a container engine"]
 fn brood_starts_its_own_repository_with_its_tools_and_its_hooks_setting() {
     let scratch = Scratch::new("itself");
-    let name = format!("brood-it-self-{}", std::process::id());
+    let name = unique::name("brood-it-self");
     // The tracked files of this repository at HEAD in a fresh repository, owned by the user who
     // runs the test, so that the hooks setting lands in no checkout of the user's.
     let folder = scratch.root.join("a").join(&name);
@@ -831,7 +830,7 @@ fn a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_us
     // Q-4's checklist, on whichever engine DOCKER_HOST names: the CI runs it on Docker, on
     // rootful Podman, and on rootless Podman.
     let scratch = Scratch::new("engine");
-    let name = format!("brood-it-engine-{}", std::process::id());
+    let name = unique::name("brood-it-engine");
     let base = "mcr.microsoft.com/devcontainers/base:debian";
     let folder = scratch.definition_of(
         "a",
@@ -905,7 +904,7 @@ fn a_workspace_writes_into_its_host_folder_under_selinux() {
         return;
     }
     let scratch = Scratch::new("selinux");
-    let name = format!("brood-it-selinux-{}", std::process::id());
+    let name = unique::name("brood-it-selinux");
     let base = "mcr.microsoft.com/devcontainers/base:debian";
     let folder = scratch.definition("a", &name, base);
     let (ok, _, stderr) = scratch.up(&folder);
@@ -1016,7 +1015,7 @@ fn stop(name: &str) {
 #[ignore = "needs a container engine"]
 fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
     let scratch = Scratch::new("lifecycle");
-    let name = format!("brood-it-life-{}", std::process::id());
+    let name = unique::name("brood-it-life");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -1061,7 +1060,7 @@ fn lifecycle_commands_run_at_their_moments_and_a_failing_one_is_named() {
     assert!(shown.contains("[vscode 2 2]"), "{shown}");
 
     // A command that fails ends brood up, naming it and its status.
-    let failing_name = format!("brood-it-fail-{}", std::process::id());
+    let failing_name = unique::name("brood-it-fail");
     let failing = scratch.definition_of(
         "b",
         &failing_name,
@@ -1082,7 +1081,7 @@ fn brood_daemon_serves_a_workspace_port_after_brood_up_ended() {
     use std::io::{Read, Write};
     const PORT: u16 = 18767;
     let scratch = Scratch::new("daemon");
-    let name = format!("brood-it-daemon-{}", std::process::id());
+    let name = unique::name("brood-it-daemon");
     let folder = scratch.definition_of(
         "a",
         &name,
@@ -1143,7 +1142,7 @@ fn brood_forward_finds_a_port_a_process_opens_and_serves_it_under_its_label() {
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18766;
     let scratch = Scratch::new("found");
-    let name = format!("brood-it-found-{}", std::process::id());
+    let name = unique::name("brood-it-found");
     // No forwardPorts: the server starts after brood forward, and is found.
     let folder = scratch.definition_of(
         "a",
@@ -1213,7 +1212,7 @@ fn brood_forward_serves_a_workspace_port_on_the_host_until_the_workspace_stops()
     use std::io::{BufRead, BufReader, Read, Write};
     const PORT: u16 = 18765;
     let scratch = Scratch::new("forward");
-    let name = format!("brood-it-fwd-{}", std::process::id());
+    let name = unique::name("brood-it-fwd");
     let folder = scratch.definition_of(
         "a",
         &name,

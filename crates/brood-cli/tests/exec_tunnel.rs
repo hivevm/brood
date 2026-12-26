@@ -11,6 +11,8 @@
 //! Verifies: OPS-server-embedded-in-brood
 //! Verifies: OPS-engines-gated-by-nuc G-6 G-7
 
+mod unique;
+
 use std::io::Write;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -64,7 +66,7 @@ impl Container {
         )
         .await
         .expect("pull the image");
-        let name = format!("brood-test-{name}-{}", std::process::id());
+        let name = unique::name(&format!("brood-test-{name}"));
         let body = ContainerCreateBody {
             image: Some(image.to_string()),
             cmd: Some(vec!["sleep".into(), "infinity".into()]),
@@ -492,7 +494,7 @@ async fn the_server_answers_the_handshake_in_an_image_built_from_scratch() {
         .expect("tar");
     let archive = archive.into_inner().expect("tar");
 
-    let tag = format!("{}", std::process::id());
+    let tag = unique::name("scratch");
     let options = CreateImageOptionsBuilder::new()
         .from_src("-")
         .repo("brood-test-scratch")
