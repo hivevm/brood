@@ -1756,13 +1756,26 @@ pub(crate) async fn bring_up<B: Backend>(
                  {}{allow}{local}",
                 plan.name,
                 port_list(&unallowed),
-                anew(&plan, "")
+                anew(
+                    &plan,
+                    if plan.from_url
+                        && !plan.request.allow_host_ports
+                        && !plan.definition.brood.host_ports.is_empty()
+                    {
+                        " --allow-host-ports"
+                    } else {
+                        ""
+                    }
+                )
             );
             // The refusal says what a permission lifts only where the Definition still names
             // each port, so that allowing them starts it (SEC-host-ports-allowed-per-start §4).
             let named = &plan.definition.brood.host_ports;
             return Err(
-                if !allow.is_empty() && unallowed.iter().all(|p| named.contains(p)) {
+                if plan.from_url
+                    && !plan.request.allow_host_ports
+                    && unallowed.iter().all(|p| named.contains(p))
+                {
                     CoreError::HostPorts {
                         ports: unallowed,
                         message,
@@ -2314,8 +2327,8 @@ pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError
             message: format!(
                 "the definition of Workspace '{}' reaches {} of the host's loopback \
                  (customizations.brood.hostPorts), which a Git URL's Workspace reaches only by \
-                 permission: `brood up --allow-host-ports` allows them, or allowHostPorts in the \
-                 API; read the definition first",
+                 permission: `--allow-host-ports` allows them, or `allowHostPorts` in the API; \
+                 read the definition first",
                 plan.name,
                 port_list(&named)
             ),
@@ -4044,6 +4057,11 @@ pub(crate) mod tests {
             start_holding_host_ports("host-ports-dropped", IMAGE, "9222", false).await
         {
             let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+            // No permission lifts a port the Definition dropped, so the API names none.
+            assert!(
+                !matches!(&error, CoreError::HostPorts { .. }),
+                "{source}: {error:?}"
+            );
             let text = error.to_string();
             assert!(text.contains("9222"), "{source}: {text}");
             // Without its container a clone on the host is a local folder, so a new one comes by a
@@ -4068,7 +4086,7 @@ pub(crate) mod tests {
         // A Git URL's Definition names it, and the start lacks --allow-host-ports.
         let named =
             r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
-        for (source, _, outcome, _, _) in
+        for (source, name, outcome, _, _) in
             start_holding_host_ports("host-ports-unallowed", named, "9222", false).await
         {
             if source.starts_with(URL) {
@@ -4077,6 +4095,13 @@ pub(crate) mod tests {
                     error.to_string().contains("--allow-host-ports"),
                     "{source}: {error}"
                 );
+                // The way to create it anew takes the permission too, which a new container of
+                // a Git URL needs (SEC-host-ports-allowed-per-start §4).
+                let anew = match source.ends_with("None") {
+                    true => "`brood up --allow-host-ports` create it anew".to_string(),
+                    false => format!("`brood rebuild {name} --allow-host-ports` creates it anew"),
+                };
+                assert!(error.to_string().contains(&anew), "{source}: {error}");
                 // The API names the ports, so that a permission starts it
                 // (SEC-host-ports-allowed-per-start §4).
                 assert!(
