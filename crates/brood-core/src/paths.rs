@@ -363,4 +363,110 @@ mod tests {
         }
         assert!(found.is_empty(), "{found:#?}");
     }
+
+    /// The tests that `xdg` alone makes of a variable's value
+    /// (SEC-host-paths-as-kernel-resolves §2).
+    const TESTS_OF_A_VALUE: [&str; 6] = [
+        "is_absolute(",
+        "is_relative(",
+        "has_root(",
+        "is_empty(",
+        "starts_with('/')",
+        "starts_with(\"/\")",
+    ];
+
+    /// The tests of `TESTS_OF_A_VALUE` that `code` makes of `HOME` or an `XDG_` variable it reads:
+    /// in the statement that reads it, or in the function of the same file it is passed to.
+    fn tests_of_a_variable(code: &str) -> Vec<String> {
+        let tests = |text: &str| TESTS_OF_A_VALUE.iter().any(|t| text.contains(t));
+        let mut found = Vec::new();
+        for (at, _) in code.match_indices("(\"") {
+            let name: String = code[at + 2..]
+                .chars()
+                .take_while(|c| c.is_ascii_uppercase() || *c == '_')
+                .collect();
+            let read = name == "HOME" || name.starts_with("XDG_");
+            if !read || !code[at + 2 + name.len()..].starts_with("\")") {
+                continue;
+            }
+            // `xdg::missing` names a variable for a refusal and reads none.
+            if code[..at].ends_with("missing") {
+                continue;
+            }
+            let rest = &code[at..];
+            if tests(&rest[..rest.find(';').unwrap_or(rest.len())]) {
+                found.push(format!("{name} in the statement that reads it"));
+            }
+            if let Some(called) = callee(&code[..at])
+                && let Some(body) = body_of(code, called)
+                && tests(body)
+            {
+                found.push(format!("{name} in fn {called}, which it is passed to"));
+            }
+        }
+        found
+    }
+
+    /// The name of the function whose call `before` leaves open, where a read such as
+    /// `env("HOME")` is passed on.
+    fn callee(before: &str) -> Option<&str> {
+        let mut depth = 0;
+        let open = before.char_indices().rev().find_map(|(at, c)| {
+            match c {
+                ')' => depth += 1,
+                '(' if depth == 0 => return Some(at),
+                '(' => depth -= 1,
+                _ => {}
+            }
+            None
+        })?;
+        let start = before[..open]
+            .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+            .map_or(0, |at| at + 1);
+        Some(&before[start..open])
+    }
+
+    /// The body of the function `name` that `code` defines, up to its closing brace.
+    fn body_of<'a>(code: &'a str, name: &str) -> Option<&'a str> {
+        let start = code.find(&format!("fn {name}("))?;
+        let open = start + code[start..].find('{')?;
+        let mut depth = 0;
+        for (at, c) in code[open..].char_indices() {
+            match c {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(&code[open..open + at]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn no_other_source_tests_a_variable_for_a_folder() {
+        let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut found = Vec::new();
+        for krate in ["brood-core", "brood-api", "brood-cli"] {
+            let src = crates.join(krate).join("src");
+            for file in sources(&src) {
+                if file == src.join("xdg.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&file).unwrap();
+                let code: String = before_tests(&text)
+                    .lines()
+                    .filter(|line| !line.trim_start().starts_with("//"))
+                    .map(|line| format!("{line}\n"))
+                    .collect();
+                for test in tests_of_a_variable(&code) {
+                    found.push(format!("{} tests {test}", file.display()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "{found:#?}");
+    }
 }

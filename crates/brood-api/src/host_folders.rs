@@ -44,20 +44,11 @@ pub(crate) async fn list<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Query(query): Query<FolderQuery>,
 ) -> Response {
-    let query_named_none = query.path.as_deref().is_none_or(str::is_empty);
-    let Some(path) = query
-        .path
-        .filter(|p| !p.is_empty())
-        .or_else(|| (shared.env)("HOME").filter(|h| !h.is_empty()))
-    else {
-        return error(StatusCode::NOT_FOUND, "brood serve runs without a home");
+    // A relative or empty `HOME` counts as unset (SEC-host-paths-as-kernel-resolves §2).
+    let home = || brood_core::xdg::home(&*shared.env).map(|h| h.to_string_lossy().into_owned());
+    let Some(path) = query.path.filter(|p| !p.is_empty()).or_else(home) else {
+        return error(StatusCode::NOT_FOUND, brood_core::xdg::missing("HOME"));
     };
-    if query_named_none && !Path::new(&path).is_absolute() {
-        return error(
-            StatusCode::BAD_REQUEST,
-            "HOME is no absolute path; name a folder to list",
-        );
-    }
     if !Path::new(&path).is_absolute() {
         return error(
             StatusCode::BAD_REQUEST,

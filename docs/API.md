@@ -577,7 +577,7 @@ link that would answer can be missing as well.
 |--------|-----|
 | `400` | The path is relative. |
 | `403` | The user of `brood serve` may not read the folder. |
-| `404` | Nothing is at the path, or no folder. |
+| `404` | Nothing is at the path, or no folder; or no `path` is given, and `HOME` names no absolute folder. |
 | `500` | The folder could not be read for another reason. |
 | `504` | The folder did not answer within 10 seconds, such as one on a network mount, or was not read, since 16 reads of folders had not answered yet. |
 

@@ -5836,6 +5836,29 @@ async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
     }
 }
 
+// Verifies: API-host-folders-listed-by-name, SEC-host-paths-as-kernel-resolves
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_or_relative_home_is_no_home_to_list() {
+    for home in ["", "relative"] {
+        let served = Served::start_at(
+            Fake::with(TWO),
+            &stub().display().to_string(),
+            false,
+            None,
+            std::path::Path::new(home),
+        )
+        .await;
+        let (status, body) = served.send("GET", "/api/v1/host/folders").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 404, "{home:?}: {body}");
+        assert_eq!(
+            body["error"],
+            brood_core::xdg::missing("HOME"),
+            "{home:?}: {body}"
+        );
+    }
+}
+
 // Verifies: API-host-folders-listed-by-name
 #[tokio::test(flavor = "multi_thread")]
 async fn the_host_folders_endpoint_answers_no_method_that_could_change_one() {

@@ -29,8 +29,14 @@ const ANSWER_WAIT: Duration = Duration::from_secs(5);
 /// The daemon's directory: `$XDG_RUNTIME_DIR/brood`, or `/tmp/brood-<uid>` where that variable is
 /// unset, empty, or relative (§8; SEC-host-paths-as-kernel-resolves §2).
 pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
-    match runtime.filter(|r| Path::new(r).is_absolute()) {
-        Some(runtime) => Path::new(runtime).join("brood"),
+    let runtime = runtime.and_then(|r| r.to_str()).map(String::from);
+    let env = |name: &str| {
+        (name == "XDG_RUNTIME_DIR")
+            .then(|| runtime.clone())
+            .flatten()
+    };
+    match brood_core::xdg::runtime(&env) {
+        Some(runtime) => runtime.join("brood"),
         None => PathBuf::from(format!("/tmp/brood-{uid}")),
     }
 }
