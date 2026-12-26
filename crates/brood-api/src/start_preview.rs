@@ -85,26 +85,26 @@ async fn of_url(
 
 /// The preview of a start of the local folder `source`: the folder as a start records it, where a
 /// start takes it, given up as a start gives it up. A start of the API takes no relative one, so
-/// the preview names its folder for none.
+/// the preview names a relative one by its text alone, without a read, and gives it no folder.
 async fn of_folder(source: &str) -> Result<serde_json::Value, Refused> {
     let folder = PathBuf::from(source);
-    let absolute = folder.is_absolute();
-    // Only an absolute folder is read, bounded; a relative one is named without a read.
-    let named = if absolute {
-        read(&folder, |folder| {
+    let (name, folder) = if folder.is_absolute() {
+        let named = read(&folder, |folder| {
             Ok(start_steps::named(Source::Folder(folder)))
         })
-        .await?
+        .await?;
+        (named.name, named.folder.ok().flatten())
     } else {
-        start_steps::named(Source::Folder(&folder))
+        let named = start_steps::named(Source::Text(&folder));
+        (named.name, named.folder.ok().flatten())
     };
     Ok(json!({
         "gitUrl": false,
         "into": null,
         "intoFromSetting": false,
-        "name": named.name.ok(),
+        "name": name.ok(),
         "clonesTo": null,
-        "folder": named.folder.ok().flatten().filter(|_| absolute),
+        "folder": folder,
     }))
 }
 

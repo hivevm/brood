@@ -599,11 +599,12 @@ from its first component on, and a `..` after a link leads where the system foll
 `/home/me/x` is a link to `/data/x`, `/home/me/x/../new` is `/data/new`. A folder that does not
 exist yet is named by its part that exists, resolved so, and the rest as written, a `..` in it
 taken away with the name before it, since the start makes it there: `/home/me/new` is
-`/var/home/me/new`. A relative folder, which a start refuses, is named from the working folder of
-`brood serve`. `intoFromSetting` says whether the
+`/var/home/me/new`. A relative folder, which a start refuses, is named by its text alone, without
+a read of the host: its name is its last part as written. `intoFromSetting` says whether the
 setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
 `name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
-folder, the one its links lead to. It is `null` where the start would refuse the name.
+folder, for an absolute one the one its links lead to. It is `null` where the start would refuse
+the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
 `null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
 holds the URL's clone already, the start keeps that clone, which the preview does not see.
