@@ -83,7 +83,8 @@ One file per user names the current Workspace.
 9. **Kept.** The type `Kept` must hold every choice that a container keeps from its creation.
    These include its app ports and its collector's port. The list of Workspaces, a start of an
    existing container, a rebuild, and `brood-api` must read a container's choices through `Kept`
-   alone.
+   alone. The list may show the text of a choice's label beside `Kept`, so that a label Brood
+   cannot read still shows.
 10. **One rule of an old display.** `labels.rs` must hold the one rule that decides whether an old
     container's `brood.display` is the user's choice. The rule takes the labels and, where the
     caller read it, the origin of the source. The list reads no folder, so it must pass no

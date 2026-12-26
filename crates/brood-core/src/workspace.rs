@@ -2036,8 +2036,8 @@ async fn create<B: Backend>(
     // Brood writes into the image it derives stay: they tell what it holds, and decide nothing here.
     let of_image = [crate::labels::FEATURES_LABEL, crate::labels::IDS_KEPT_LABEL];
     let foreign = held.labels.into_keys();
-    let of_brood = |l: &String| l.starts_with(crate::labels::PREFIX);
-    let foreign = foreign.filter(|l| of_brood(l) && !of_image.contains(&l.as_str()));
+    let is_brood_key = |l: &String| l.starts_with(crate::labels::PREFIX);
+    let foreign = foreign.filter(|l| is_brood_key(l) && !of_image.contains(&l.as_str()));
     let foreign: HashMap<String, String> = foreign.map(|l| (l, String::new())).collect();
     for (label, empty) in &foreign {
         let own = &mut container_spec.labels;
