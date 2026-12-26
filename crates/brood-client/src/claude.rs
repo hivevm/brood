@@ -95,6 +95,42 @@ mkdir -p "$versions" "$HOME/.local/bin" && mv -f "$copy" "$versions/$2" \
   && ln -sf "$versions/$2" "$HOME/.local/bin/claude"
 "#;
 
+/// Prints the first line that the `claude` the login shell finds prints for `--version`, marked
+/// for Brood (OPS-programs-current-from-host-copies §2). One that fails says why on its last line.
+const VERSION: &str = r#"
+claude=$(command -v claude 2>/dev/null) || claude="$HOME/.local/bin/claude"
+said=$("$claude" --version </dev/null 2>&1) || {
+  echo "claude --version failed: $(printf '%s\n' "$said" | tail -n 1)" >&2; exit 3; }
+echo "brood-says=$(printf '%s\n' "$said" | head -n 1)"
+"#;
+
+/// The version that the first line of `claude --version` names, such as `2.1.352` of
+/// `2.1.352 (Claude Code)`: two or more numbers joined by dots, else none.
+pub fn version_in(said: &str) -> Option<String> {
+    let word = said.split_whitespace().next()?;
+    let parts: Vec<&str> = word.split('.').collect();
+    let numbers = parts
+        .iter()
+        .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    (parts.len() >= 2 && numbers).then(|| word.to_string())
+}
+
+/// Whether the version `had` is older than `copy`, compared part by part as numbers, a missing
+/// part as 0; `None` where either names no version (OPS-programs-current-from-host-copies §2).
+pub fn is_older(had: &str, copy: &str) -> Option<bool> {
+    let parts = |version: &str| -> Option<Vec<u64>> {
+        version_in(version)?
+            .split('.')
+            .map(|p| p.parse().ok())
+            .collect()
+    };
+    let (mut had, mut copy) = (parts(had)?, parts(copy)?);
+    let len = had.len().max(copy.len());
+    had.resize(len, 0);
+    copy.resize(len, 0);
+    Some(had < copy)
+}
+
 /// The longest an install may take before Brood gives up on it, the download included (§10).
 pub const INSTALL_LIMIT: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
@@ -211,6 +247,14 @@ impl Connection {
                 INSTALL_LIMIT.as_secs() / 60
             )),
         }
+    }
+
+    /// The version of the Claude Code the login shell finds, or why it cannot be read
+    /// (OPS-programs-current-from-host-copies §2).
+    pub async fn claude_version(&mut self) -> Result<String, String> {
+        let said = self.answer(VERSION).await?;
+        version_in(&said)
+            .ok_or_else(|| format!("`claude --version` printed '{said}', which names no version"))
     }
 
     /// The platform of the Workspace, as Anthropic's releases name it, or why there is none.
@@ -410,6 +454,57 @@ mod tests {
     }
 
     const TOOLS: &[&str] = &["bash", "cat", "mkdir", "chmod", "printf"];
+
+    /// Verifies: OPS-programs-current-from-host-copies
+    #[test]
+    fn the_version_claude_prints_is_read_and_compared_part_by_part() {
+        assert_eq!(
+            version_in("2.1.352 (Claude Code)").as_deref(),
+            Some("2.1.352")
+        );
+        assert_eq!(version_in("1.0.0\n").as_deref(), Some("1.0.0"));
+        for said in [
+            "",
+            "stub[--version]",
+            "Claude Code",
+            "2",
+            "2.x.1",
+            "v2.1.0",
+            "2..1",
+        ] {
+            assert_eq!(version_in(said), None, "{said}");
+        }
+        for (had, copy, older) in [
+            ("2.1.9", "2.1.10", Some(true)),
+            ("2.1.352", "2.1.352", Some(false)),
+            ("2.2.0", "2.1.999", Some(false)),
+            ("1.9", "1.9.1", Some(true)),
+            ("1.9.0", "1.9", Some(false)),
+            ("2.1.0", "latest", None),
+        ] {
+            assert_eq!(is_older(had, copy), older, "{had} {copy}");
+        }
+    }
+
+    /// Verifies: OPS-programs-current-from-host-copies
+    #[test]
+    fn the_version_is_asked_of_the_claude_the_login_shell_finds() {
+        let b = Box_::new("version", &["head", "tail"]);
+        let claude = "#!/bin/sh\n[ \"$1\" = --version ] && echo '2.0.1 (Claude Code)'\n";
+        write_exec(&b.root.join("bin/claude"), claude);
+        let output = std::process::Command::new(which("sh"))
+            .args(["-c", VERSION])
+            .env_clear()
+            .env("PATH", b.root.join("bin"))
+            .env("HOME", b.root.join("home"))
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains("brood-says=2.0.1 (Claude Code)"),
+            "{stdout}"
+        );
+    }
 
     #[test]
     fn a_workspace_without_claude_gets_it_from_the_installer_with_curl_or_wget() {

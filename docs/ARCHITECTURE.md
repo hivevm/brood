@@ -195,7 +195,9 @@ The seven crates and the edges allowed between them are
   ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints are in
   [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
   and for `brood up` alike: it places the server, installs `gh` and Claude Code where the
-  Workspace lacks them, and runs the lifecycle
+  Workspace lacks them, brings an older Claude Code up to the host's copy
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and
+  runs the lifecycle
   commands through a `Connection`
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)); its module `lifecycle`
   runs those commands

@@ -295,11 +295,13 @@ and source takes a kept folder up.
 
 ### Claude Code in a Workspace
 
-`brood up` installs Claude Code where the Workspace's user lacks it. The host keeps one copy of
-Anthropic's release `stable` in `~/.cache/brood/claude`, or under `$XDG_CACHE_HOME`, about 300 MB.
-Each install asks Anthropic first which version is current, and the host's `curl` loads it only
-where the copy is older. Without network, the copy serves as it is, and `brood up` says so. The
-folder can be deleted at any time.
+`brood up` installs Claude Code where the Workspace's user lacks it, and over one older than the
+host's copy; it then says both versions, as `brood: installing-claude Claude Code 2.1.0 → 2.1.352`.
+A newer one stays. One whose version Brood cannot read stays too, and the phase `claude-kept` says
+why. The host keeps one copy of Anthropic's release `stable` in `~/.cache/brood/claude`, or under
+`$XDG_CACHE_HOME`, about 300 MB. Each install asks Anthropic first which version is current, and the
+host's `curl` loads it only where the copy is older. Without network, the copy serves as it is, and
+`brood up` says so. The folder can be deleted at any time.
 
 Where the host has no `curl`, or the copy does not serve, Anthropic's own installer runs in the
 Workspace. It needs `bash` and `curl` or `wget` in the image. Where the image lacks them, `brood up`
@@ -1142,11 +1144,12 @@ counts toward your usage limit; the section *Claude Code* of *Settings* turns th
 **Model, effort, and mode.** The line under the prompt, as in Claude Code, sets what Claude Code
 runs with. In its menus the arrows move, and a digit chooses. The models are those the Workspace's
 Claude Code names once it started, with its older ones under *More models*, and the effort offers
-the levels the chosen model takes. A model that lacks the chosen effort sets the effort back to
-its default; where Claude Code refuses the model, as while it works, the model and the effort stay
-as they were. Each answer names the model and the tools that were denied. The mode says what
-Claude Code may do, as its
-[documentation](https://code.claude.com/docs/en/permission-modes) tells in full:
+the levels the chosen model takes. A new chat offers those of the chat before, marked *From the last
+chat*, until its own Claude Code names them. A model that lacks the chosen effort sets the effort
+back to its default; where Claude Code refuses the model, as while it works, the model and the
+effort stay as they were. Each answer names the model and the tools that were denied. The mode says
+what Claude Code may do, as its [documentation](https://code.claude.com/docs/en/permission-modes)
+tells in full:
 
 | Mode | What Claude Code does |
 |---|---|

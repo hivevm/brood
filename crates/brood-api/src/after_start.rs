@@ -1,10 +1,11 @@
 //! The steps after a start, for `brood up` and the API's start alike: the Brood Server placed
-//! and its tunnel opened, `gh` and Claude Code installed where the Workspace lacks them, and the
-//! lifecycle commands run (ARC-start-steps-in-one-place).
+//! and its tunnel opened, `gh` and Claude Code installed where the Workspace lacks them, an older
+//! Claude Code brought up to the host's copy, and the lifecycle commands run
+//! (ARC-start-steps-in-one-place, OPS-programs-current-from-host-copies §2).
 
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};
-use brood_core::host_copy::{Copies, Program};
+use brood_core::host_copy::{Copies, Copy, Program};
 use brood_core::workspace::{self, Phase, Up};
 use brood_core::{Backend, Servers, gh, open_tunnel};
 
@@ -38,14 +39,15 @@ impl Wanted {
 pub type Notice<'a> = &'a (dyn Fn(&'static str, Option<&str>) + Send + Sync);
 
 /// How the Workspace holds Claude Code: `Present`, or what an install made of it, from the host's
-/// copy, else with Anthropic's installer (OPS-programs-installed-from-host-copies §2, §7, §9).
+/// copy, else with Anthropic's installer (OPS-programs-current-from-host-copies §2, §7, §9). One
+/// the Workspace has is brought up to the copy where it is older.
 async fn provide_claude(
     connection: &mut Connection,
     copies: Result<Copies, String>,
     notice: Notice<'_>,
 ) -> ClaudeState {
     match connection.has_claude().await {
-        Ok(true) => return ClaudeState::Present,
+        Ok(true) => return bring_up(connection, copies, notice).await,
         Ok(false) => {}
         Err(why) => return ClaudeState::Unavailable(why),
     }
@@ -58,9 +60,91 @@ async fn provide_claude(
     connection.install_claude(claude::INSTALLER).await
 }
 
+/// What a start does with the Claude Code a Workspace has, beside the host's copy (§2).
+#[derive(Debug, PartialEq, Eq)]
+enum Had {
+    /// It is of the copy's version or newer, and stays without a word.
+    Stays,
+    /// It is older, and the copy goes over it.
+    Older,
+    /// The versions cannot be compared, for the reason given.
+    Unknown(String),
+}
+
+/// What a start does with a Claude Code of version `had` beside the copy of version `copy`.
+fn judged(had: &str, copy: &str) -> Had {
+    match claude::is_older(had, copy) {
+        Some(true) => Had::Older,
+        Some(false) => Had::Stays,
+        None => Had::Unknown(format!(
+            "the host's copy names the version '{copy}', which compares with none"
+        )),
+    }
+}
+
+/// The detail of `installing-claude` where the copy of version `copy` replaces Claude Code `had`,
+/// with why the copy was not checked for a newer version, where it was not (§2, §11).
+fn brought_up(had: &str, copy: &str, unchecked: Option<&str>) -> String {
+    let named = format!("Claude Code {had} → {copy}");
+    match unchecked {
+        Some(why) => format!("{named}; {}", not_checked(copy, why)),
+        None => named,
+    }
+}
+
+/// Brings the Claude Code a Workspace has up to the host's copy where it is older, and names
+/// both versions. One of the copy's version or newer stays without a word, and so does one
+/// without a copy to compare. One whose version cannot be read, or that the copy cannot replace,
+/// stays, and the phase `claude-kept` says why (§2, §9, §11).
+async fn bring_up(
+    connection: &mut Connection,
+    copies: Result<Copies, String>,
+    notice: Notice<'_>,
+) -> ClaudeState {
+    let kept = |why: String| {
+        notice("claude-kept", Some(&why));
+        ClaudeState::Present
+    };
+    let had = match connection.claude_version().await {
+        Ok(had) => had,
+        Err(why) => return kept(format!("the Workspace's Claude Code stays: {why}")),
+    };
+    let Ok(copy) = copy_for(connection, copies, notice).await else {
+        return ClaudeState::Present;
+    };
+    match judged(&had, &copy.version) {
+        Had::Stays => ClaudeState::Present,
+        Had::Unknown(why) => kept(format!("Claude Code {had} stays: {why}")),
+        Had::Older => {
+            let detail = brought_up(&had, &copy.version, copy.unchecked.as_deref());
+            installing(notice, Some(&detail));
+            match connection
+                .install_claude_copy(copy.file, &copy.version)
+                .await
+            {
+                Ok(()) => ClaudeState::Installed,
+                Err(why) => kept(format!("Claude Code {had} stays: {why}")),
+            }
+        }
+    }
+}
+
 /// Tells that an install begins, the host's copy's or the installer's.
 fn installing(notice: Notice<'_>, detail: Option<&str>) {
     notice("installing-claude", detail);
+}
+
+/// The host's copy for the Workspace's platform, loaded first where it is not current.
+async fn copy_for(
+    connection: &mut Connection,
+    copies: Result<Copies, String>,
+    notice: Notice<'_>,
+) -> Result<Copy, String> {
+    let copies = copies?;
+    let platform = connection.claude_platform().await?;
+    copies
+        .get(&platform, || notice("loading-claude", None))
+        .await
 }
 
 /// Installs the host's copy, loaded first where it is not current. The error says why it could not.
@@ -69,11 +153,7 @@ async fn install_copy(
     copies: Result<Copies, String>,
     notice: Notice<'_>,
 ) -> Result<(), String> {
-    let copies = copies?;
-    let platform = connection.claude_platform().await?;
-    let copy = copies
-        .get(&platform, || notice("loading-claude", None))
-        .await?;
+    let copy = copy_for(connection, copies, notice).await?;
     let unchecked = copy.unchecked.as_ref();
     let unchecked = unchecked.map(|why| not_checked(&copy.version, why));
     installing(notice, unchecked.as_deref());
@@ -160,4 +240,33 @@ pub async fn run<B: Backend>(
     }
     lifecycle::run(&mut connection, &up.start_commands, &up.folder, progress).await?;
     Ok(Ready { connection, claude })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Verifies: OPS-programs-current-from-host-copies
+    use super::*;
+
+    #[test]
+    fn an_older_claude_code_is_brought_up_and_another_stays() {
+        assert_eq!(judged("2.1.0", "2.1.352"), Had::Older);
+        assert_eq!(judged("2.1.352", "2.1.352"), Had::Stays);
+        assert_eq!(judged("3.0.0", "2.1.352"), Had::Stays);
+        // A copy whose version is none to compare by brings nothing up.
+        assert!(matches!(judged("2.1.0", "stable"), Had::Unknown(_)));
+    }
+
+    #[test]
+    fn the_start_names_both_versions_of_one_brought_up() {
+        assert_eq!(
+            brought_up("2.1.0", "2.1.352", None),
+            "Claude Code 2.1.0 → 2.1.352"
+        );
+        let unchecked = brought_up("2.1.0", "2.1.352", Some("no network"));
+        assert!(
+            unchecked.starts_with("Claude Code 2.1.0 → 2.1.352; ")
+                && unchecked.contains("no network"),
+            "{unchecked}"
+        );
+    }
 }

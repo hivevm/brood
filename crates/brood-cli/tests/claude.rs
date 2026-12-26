@@ -413,6 +413,50 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
     }
 }
 
+// Verifies: OPS-programs-current-from-host-copies
+#[test]
+#[ignore = "needs a container engine"]
+fn an_older_claude_code_is_brought_up_to_the_hosts_copy_and_a_newer_one_stays() {
+    let scratch = Scratch::new("bring-up");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), CURL).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    // Each Workspace has a Claude Code of its own on its PATH, of the version given.
+    for (case, version, brought_up) in [("older", "1.0.0", true), ("newer", "10.0.0", false)] {
+        let name = format!("brood-cl-{case}-{}", std::process::id());
+        let has = scratch.root.join(format!("has-{case}"));
+        std::fs::create_dir_all(&has).unwrap();
+        let claude = format!(
+            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{version} (Claude Code)'; exit 0; }}\n\
+             echo \"had[$*]\"\n"
+        );
+        std::fs::write(has.join("claude"), claude).unwrap();
+        std::fs::set_permissions(has.join("claude"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        let folder = scratch.root.join("src").join(&name);
+        std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+        let definition = format!(
+            r#"{{ "image": "debian:bookworm-slim",
+                 "mounts": ["source={},target=/usr/local/bin,type=bind,readonly"] }}"#,
+            has.display()
+        );
+        std::fs::write(folder.join(".devcontainer/devcontainer.json"), definition).unwrap();
+        let (status, stdout, stderr) =
+            scratch.brood_with_path(&["up", folder.to_str().unwrap()], &path);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        let said = format!("brood: installing-claude Claude Code {version} → 9.9.9");
+        assert_eq!(stderr.contains(&said), brought_up, "{stderr}");
+        let state = if brought_up { "installed" } else { "present" };
+        assert!(
+            stdout.contains(&format!("claude:    {state}")),
+            "{stdout}\n{stderr}"
+        );
+        assert!(!stderr.contains("claude-kept"), "{stderr}");
+    }
+}
+
 /// The host's `curl` without its network: each load fails.
 const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
 
