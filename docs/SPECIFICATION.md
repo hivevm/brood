@@ -72,11 +72,12 @@ Only a normalization renumbers them
    operating system, and the user the server runs as.
 2. **G-2** — When the Brood Server speaks another protocol version than the client, the client
    shall abort before any other call with a message that names both versions.
-3. **G-3** — When a user runs `brood up <source>` with a local folder, the system shall start its
-   Dev Container, as Brood interprets its `devcontainer.json`, as a Workspace and report its name.
-4. **G-4** — When a user runs `brood up <source>` with a Git URL, the system shall clone the
-   repository into a subfolder of the volume `dc-projects`, or of a host folder the user names at
-   the start or in the settings, and start it as a Workspace.
+3. **G-3** — When a user runs `brood up <source>` with a local folder, or starts one in the UI,
+   the system shall start its Dev Container, as Brood interprets its `devcontainer.json`, as a
+   Workspace and report its name.
+4. **G-4** — When a user runs `brood up <source>` with a Git URL, or starts one in the UI, the
+   system shall clone the repository into a subfolder of the volume `dc-projects`, or of a host
+   folder the user names at the start or in the settings, and start it as a Workspace.
 5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
    state, and `brood use <name>` shall make one the current Workspace for later commands.
 6. **G-6** — When a user runs `brood shell`, the system shall open an interactive terminal in the
