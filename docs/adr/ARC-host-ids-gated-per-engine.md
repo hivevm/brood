@@ -33,7 +33,7 @@ Q-4 names Docker, rootful and rootless Podman, and Kiri, measured by the CI matr
 Kiri as a systemd service of root, and its engine reports no `rootless` option, so clause 1 gives
 the IDs under Kiri as under any rootful engine. A GitHub runner has Podman installed. The
 required checks of `CONTRIBUTING.md` are the jobs of the workflow `checks.yml`
-([NUC-checks-are-bash §5](NUC-checks-are-bash.md)). The rule `docs/check-lists` of
+([NUC-checks-run-by-nuc §3](NUC-checks-run-by-nuc.md)). The rule `docs/check-lists` of
 `scripts/check-docs.sh` holds that list, and a job of another workflow cannot be named there.
 
 ## Decision

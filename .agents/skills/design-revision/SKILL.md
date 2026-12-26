@@ -1,6 +1,6 @@
 ---
 name: design-revision
-description: Revisit the design of what recent work touched — its modules, the architecture overview, and the ADRs and criteria that bind them. Use when a feature spec's tickets have all merged, when scripts/check-all.sh reports the revision DUE, or when the human asks for a retro or an architecture review.
+description: Revisit the design of what recent work touched — its modules, the architecture overview, and the ADRs and criteria that bind them. Use when a feature spec's tickets have all merged, when nuc gate reports the revision DUE, or when the human asks for a retro or an architecture review.
 ---
 
 # Revise the design
@@ -18,7 +18,7 @@ files the history deleted from its directory (`git log --diff-filter=D -- docs/p
 The modules the commits those tickets landed touched are the scope; the rest of the tree is
 context, not a target. One session, one spec.
 
-Without a spec, when [`scripts/check-all.sh`](../../../scripts/check-all.sh) says the revision is
+Without a spec, when `nuc gate` says the revision is
 due, the scope is the directories it lists: the changes since the last revision. One session, one
 count.
 
@@ -56,7 +56,7 @@ For each module touched, look for what a single change cannot see and a check do
 Take one candidate at a time. Name with each:
 
 - the ADR or convention it offends, or the name of the smell where none does;
-- its evidence: a review finding, a commit that was red alone, a rework, or a cost of step 6.
+- its evidence: a review finding, a rework, or a cost of step 6.
 
 A candidate without evidence goes into the hand-off, not into a ticket
 ([NUC-design-is-revised §3](../../../docs/adr/NUC-design-is-revised.md)).
@@ -70,7 +70,7 @@ described: each is a finding, because a stale overview is believed.
 ## 4. Read the record and the constitution against the system
 
 Take the ADRs in force whose *Applies to* names a touched module:
-[`scripts/sensor-binding-adrs.sh`](../../../scripts/sensor-binding-adrs.sh) `--sections`, with a
+`nuc sense binding-adrs` `--sections`, with a
 `--path` for each, prints their header, *Decision*, and *Enforcement*, and the *Applies to* written
 in prose to match. Read in full, because the revision weighs their forces against the system:
 
@@ -127,19 +127,18 @@ Read what the work in scope cost. Four sources hold it:
 - the `Measures:` line of each branch's hand-off commit, in the form of
   [`handoff.md`](../review/handoff.md): the seconds of the checks, the rounds of review, the
   repeats among them, and the tokens. A `feat/` branch's line sums its tickets';
-- [`scripts/sensor-work-measures.sh`](../../../scripts/sensor-work-measures.sh): the hours from
+- `nuc sense work-measures`: the hours from
   each branch's first commit to its merge, the rounds of review, their repeats, and the tokens,
-  and how many merges carry no tokens; `--verbose` of the runner prints each;
-- [`scripts/sensor-red-commits.sh`](../../../scripts/sensor-red-commits.sh): the commits that were
-  red alone. It runs the checks once per commit, so it runs when the human asks;
-- the times [`scripts/check-all.sh`](../../../scripts/check-all.sh) prints: each check's, the
+  and how many merges carry no tokens; `nuc gate --verbose` prints each;
+- the runs of CI on `main`: a merge that was red;
+- the times `nuc gate` prints: each check's, the
   slowest, and the whole run's.
 
 The tokens of one session, subagent, or call come from `nuc measure --breakdown` or the export of
 [Measuring a session](../../../CONTRIBUTING.md#measuring-a-session), where the human asks.
 
 Look for what cost much and gave little: a merge with several rounds of review, a branch open long,
-a slow check that found nothing in scope, a commit red alone. Name the cause of each. A cause in
+a slow check that found nothing in scope. Name the cause of each. A cause in
 the project's own code, checks, or conventions is a candidate for a ticket of step 7. A cause in
 what the template ships is a finding about the template. What the template ships is a section of
 [`AGENTS.md`](../../../AGENTS.md), a `NUC-` ADR, a script, a skill, or another file the template
@@ -172,7 +171,7 @@ directory.
 
 List the backlog entries that touch the modules in scope as candidates for the human
 ([NUC-design-is-revised §3](../../../docs/adr/NUC-design-is-revised.md)). They come from
-`scripts/check-all.sh --verbose` or the host's issues. A ticket made from one deletes the entry in
+`nuc gate --verbose` or the host's issues. A ticket made from one deletes the entry in
 the same commit.
 
 Where the revision took the count, move the `Last design revision` line of

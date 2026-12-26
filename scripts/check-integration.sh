@@ -52,7 +52,7 @@
 # 'integration' of checks.yml gives it.
 #
 # BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. A job of
-# CI sets it, and scripts/check-all.sh leaves it in the environment (OPS-engines-tested-by-ci §9).
+# CI sets it, and nuc gate leaves it in the environment (OPS-engines-tested-by-ci §9).
 #
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]
@@ -60,10 +60,10 @@
 # missing, and 2 on an argument it does not read or a root that is no directory.
 
 set -uo pipefail
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/root.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/root.sh"
 usage="scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 read -r -a env_options <<< "${BROOD_INTEGRATION-}"

@@ -1,8 +1,39 @@
 # The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
-# the one the shims under .githooks/ come from, and every hook/ rule of it, none of which a
-# project removes.
-minimum = "0.11.0"
+# the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
+# of which a project removes, and each rule of the list nuc carries for the template release.
+minimum = "0.13.0"
 rules = [
+  "boundary/core",
+  "budget/list",
+  "budget/size",
+  "checks/declared",
+  "devcontainer/definition",
+  "devcontainer/git-settings",
+  "devcontainer/lock",
+  "devcontainer/mount-path",
+  "devcontainer/nuc",
+  "devcontainer/settings",
+  "devcontainer/socket",
+  "docs/adr-header",
+  "docs/adr-identifiers",
+  "docs/adr-index",
+  "docs/adr-link-targets",
+  "docs/adr-refs",
+  "docs/adr-supersessions",
+  "docs/base-blobs",
+  "docs/check-lists",
+  "docs/check-tables",
+  "docs/links",
+  "docs/opens-no-issue",
+  "docs/project-layout",
+  "docs/prose-width",
+  "docs/section-refs",
+  "docs/skill-pointers",
+  "docs/template-identity",
+  "docs/template-release",
+  "github/check-lists",
+  "github/opens-no-issue",
+  "github/template-identity",
   "hook/commit-docs",
   "hook/commit-on-main",
   "hook/concluded-merge-on-feat",
@@ -14,4 +45,99 @@ rules = [
   "hook/push-checks",
   "hook/push-fixups",
   "hook/push-to-main",
+  "hooks/pin",
+  "hooks/toml",
+  "shell/mode",
+  "traceability/citations",
+  "traceability/coverage",
+  "traceability/criteria",
+  "traceability/sensor-tests",
+]
+
+# The workflows that publish or run on a schedule rather than gate a pull request, which
+# github/check-lists leaves alone: the release builds and publishes the archive a human starts
+# (OPS-releases-with-one-binary), and the idle test of the Exec Tunnel takes ten minutes, runs
+# weekly, and gates no pull request (OPS-engines-tested-by-ci §11).
+not_gates = [".github/workflows/idle-tunnel.yml", ".github/workflows/release.yml"]
+
+# The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
+# under .agents/ and .github/scripts/, and ShellCheck on those scripts. This project has no setup,
+# so the tables labelled "Setup " are left out.
+
+[[check]]
+label = "Claim self-test"
+run = ["bash", ".agents/skills/work-tickets/test-claim.sh"]
+
+[[check]]
+label = "Normalize map self-test (skill)"
+run = ["bash", ".agents/skills/normalize/test-remap.sh"]
+
+[[check]]
+label = "Repository settings sensor self-test (adapter)"
+run = ["bash", ".github/scripts/test-sensor-repo-settings.sh"]
+
+[[check]]
+label = "ShellCheck"
+run = [
+  "shellcheck", "-x",
+  ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
+  ".agents/lib/ticket.sh",
+  ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
+  ".agents/skills/work-tickets/claim.sh", ".agents/skills/work-tickets/test-claim.sh",
+  ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
+]
+
+# This project's own checks. The toolchain of OPS-rust-workspace-without-protoc: format, lint,
+# build, and test of the workspace, and the tests against a real engine, which skip where none
+# answers. The integration check reads the options a job of CI sets in BROOD_INTEGRATION itself
+# (OPS-engines-tested-by-ci §9), since a table's run takes no variable. The release inputs are
+# checked here; the release workflow builds the archive (OPS-releases-with-one-binary). The
+# action references of SEC-release-actions-pinned-by-sha are checked by the adapter's script.
+# scripts/build-server.sh runs on instruction, and through the integration check and the release.
+
+[[check]]
+label = "Build check self-test"
+run = ["bash", "scripts/test-check-build.sh"]
+
+[[check]]
+label = "Build"
+run = ["bash", "scripts/check-build.sh"]
+
+[[check]]
+label = "Build release self-test"
+run = ["bash", "scripts/test-build-release.sh"]
+
+[[check]]
+label = "Release inputs"
+run = ["bash", "scripts/build-release.sh", "--check-inputs"]
+
+[[check]]
+label = "Integration check self-test"
+run = ["bash", "scripts/test-check-integration.sh"]
+
+[[check]]
+label = "Integration"
+run = ["bash", "scripts/check-integration.sh"]
+
+[[check]]
+label = "Action references check self-test"
+run = ["bash", ".github/scripts/test-check-action-refs.sh"]
+
+[[check]]
+label = "Action references"
+run = ["bash", ".github/scripts/check-action-refs.sh"]
+
+[[check]]
+label = "Self-test library self-test"
+run = ["bash", "scripts/test-selftest-lib.sh"]
+
+[[check]]
+label = "ShellCheck (own)"
+run = [
+  "shellcheck", "-x",
+  ".github/scripts/check-action-refs.sh", ".github/scripts/test-check-action-refs.sh",
+  "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-build.sh",
+  "scripts/check-integration.sh", "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
+  "scripts/test-check-build.sh", "scripts/test-check-integration.sh",
+  "scripts/test-selftest-lib.sh",
 ]

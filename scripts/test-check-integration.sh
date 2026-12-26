@@ -16,7 +16,7 @@
 # info' names SELinux, in Docker's form or in Podman's (SEC-selinux-off-and-no-relabel §1). The fake
 # cargo fails on arguments that do not say which of the runs it is.
 #
-# Inputs: scripts/check-integration.sh scripts/lib/ scripts/fixtures/check-integration.txt
+# Inputs: scripts/check-integration.sh scripts/lib/ .agents/lib/ scripts/fixtures/check-integration.txt
 #
 # Usage:
 #     scripts/test-check-integration.sh

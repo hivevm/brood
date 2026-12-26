@@ -34,7 +34,8 @@ Drop the entry. The maintainer decided on 2026-12-26, in the design revision, to
 
 unattended:
 
-- `scripts/check-docs.sh` and a search of the tree for the entry's title decide the criterion;
+- the rules `docs/` of `nuc check` and a search of the tree for the entry's title decide the
+  criterion;
 - the scope is one entry of `docs/CONVENTIONS.md`, and a wrong result costs one revert;
 - it touches nothing the harness ADR keeps with the human (OPS-agents-work-tickets-in-parallel §6),
   and it is one ticket under its cap of two open at once (OPS-agents-work-tickets-in-parallel §5),

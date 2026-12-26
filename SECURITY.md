@@ -65,7 +65,7 @@ commit message, echoed by a workflow step, pasted into an ADR) is caught by revi
 [secret scanning with push protection](https://docs.github.com/en/code-security/secret-scanning/introduction/about-secret-scanning),
 which is a repository setting (see [**Repository settings**](CONTRIBUTING.md#repository-settings))
 and does nothing until a maintainer enables it. No check in this repository looks for a secret: a
-regex scan in [`scripts/`](scripts/) would be false confidence rather than enforcement, and a
+regex scan written by hand would be false confidence rather than enforcement, and a
 scanning toolchain is a dependency a project adds through an ADR of its own once it has credentials
 the built-in patterns miss.
 
@@ -77,7 +77,7 @@ each action by its commit SHA, and every other workflow by its major version tag
 ([SEC-release-actions-pinned-by-sha](docs/adr/SEC-release-actions-pinned-by-sha.md)).
 [`.github/dependabot.yml`](.github/dependabot.yml) raises a pull request for a new major of a tag
 and for a new release of a SHA. The check
-[`scripts/host/github/check-action-refs.sh`](scripts/host/github/check-action-refs.sh) fails on a
+[`.github/scripts/check-action-refs.sh`](.github/scripts/check-action-refs.sh) fails on a
 reference in the other form.
 
 ## Supported versions

@@ -2,7 +2,7 @@
 
 ## What to build
 
-A check, run by `scripts/check-all.sh` or as a test of the suite, that fails where a test under
+A check, declared in `nuc.toml` or run as a test of the suite, that fails where a test under
 `crates/brood-api/tests/` waits by `tokio::time::sleep` or `std::thread::sleep`, or by a `sleep`
 in the command of a Session it runs that stands for time before the output the test reads next,
 as in `sleep 3; echo …`. It passes such a wait inside the wait helper of ticket 05, the fakes'
@@ -30,7 +30,8 @@ new `sleep 3` in the command of a Session there.
 
 ## Read first
 
-- Touches: `crates/brood-api/tests/`, `scripts/check-all.sh` or a test beside the API tests
+- Touches: `crates/brood-api/tests/`, `nuc.toml` and a script of its own, or a test beside the API
+  tests
 - `docs/CONVENTIONS.md`, the entries on waits and on a check's cases; ticket 04 of
   revision-2026-12-24 (81775956), the check of the page tests' navigation, as the golden path
 

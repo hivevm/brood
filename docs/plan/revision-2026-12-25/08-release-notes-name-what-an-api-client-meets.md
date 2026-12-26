@@ -5,7 +5,7 @@
 The notes of the releases 0.10.0 and 0.10.1 cost three and five must-fix findings of review. Both
 times the notes left out what a client of the HTTP API meets, such as a changed field or a new
 `504`. They also overstated a bound, and named changes a user cannot follow. *Cutting a release* of
-`CONTRIBUTING.md` and `scripts/sensor-release-notes.sh` decide the notes of the template's
+`CONTRIBUTING.md` and `nuc sense release-notes` decide the notes of the template's
 releases: what a derived project acts on, from each hand-off. *Releases of Brood* says how
 Brood's own release is cut and built, and nothing of what its notes name for a user or a client
 of the API.
