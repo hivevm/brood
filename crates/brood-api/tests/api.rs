@@ -1337,6 +1337,8 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
     let detached = |s: &serde_json::Value| s["kind"] == "terminal" && s["attached"] == false;
     let row = listed_once(&served, detached).await;
     assert!(row["exit"].is_null(), "{row}");
+    // Outlasts: the hang-up a close would send the shell, which ends it at once.
+    tokio::time::sleep(Duration::from_millis(500)).await;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     assert!(
         !stat.is_empty() && !stat.contains(") Z "),
@@ -3395,7 +3397,6 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
     // Listed once the close detached it.
     let row = listed_once(&served, |s| s["id"] == id && s["attached"] == false).await;
     assert_eq!(row["kind"], "terminal");
-    assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
     // So does a page of the next `brood serve`, since the Brood Server kept the Session.
@@ -4754,7 +4755,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
           "tasks": [
             { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
             { "label": "server", "type": "shell", "isBackground": true,
-              // Outlasts: the begin pattern, so that the run waits on for the end pattern.
+        // Outlasts: the look for the begin pattern, so that the end pattern comes in a later read.
               "command": "echo starting; sleep 0.3; echo 'ready in 5 ms'; sleep 30",
               "problemMatcher": { "pattern": { "regexp": "(?!)" },
                 "background": { "beginsPattern": "starting", "endsPattern": "ready in \\d+ ms" } } },
