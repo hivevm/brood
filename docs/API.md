@@ -624,7 +624,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "allowHostPorts": false, "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -646,6 +646,11 @@ the variables that it may read, for a new container or in the commands of one th
 `allowExposure` is optional and false where left out: only with it does a Git URL's Definition
 expose an `appPort` on the host address it names, such as `0.0.0.0`; without it, the port is
 served on `127.0.0.1` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+`allowHostPorts` is optional and false where left out: only with it does a Git URL's Workspace
+reach the ports of the host's loopback that its Definition's `customizations.brood.hostPorts`
+names, all of them. Without it, the start of a new container whose Definition names such ports is
+refused, and so is the start of an existing one whose label `brood.host-ports` holds them
+([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)).
 `logins` is optional:
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
@@ -701,6 +706,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
+| `{"error":"…","hostPorts":[9222]}` | The start was refused because a Git URL's Workspace reaches these ports of the host's loopback, and the request lacks `allowHostPorts`: a new container's Definition names them, or an existing container's label holds them ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). The same request with `allowHostPorts` starts it. A refusal for a port the Definition no longer names carries no `hostPorts`, since only a new container drops it. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 | `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
@@ -845,7 +851,7 @@ answers `409` with them, as the removal does, and changes nothing. The body is o
 each part of it:
 
 ```json
-{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
+{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "allowHostPorts": false, "logins": null, "display": false }
 ```
 
 `noCache` pulls the base image again, and builds and installs everything anew. The others are those
