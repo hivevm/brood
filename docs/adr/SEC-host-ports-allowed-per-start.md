@@ -38,6 +38,10 @@ created with, so a permission given later held only after `brood rm`. The page h
 that its button could answer. Host paths and the host command of a Git URL are refused that way
 already.
 
+On 2026-12-26 the maintainer chose too that an existing container of a Git URL without the label
+starts as before, whatever its Definition names now, and says so. No permission at its start
+could give it the ports, which only a new container gets.
+
 The same holds for *Start* of an existing container whose label holds ports, since
 [SEC-host-access-asked-each-start](SEC-host-access-asked-each-start.md) asks a permission at each
 start. The probe against the engine holds whoever allowed the port.
@@ -115,11 +119,15 @@ the API.
    - Brood must refuse a start of an existing container whose label `brood.host-ports` holds a
      port that this start does not allow. The refusal names each such port, and how the container
      is created anew. For a Git URL, it names `--allow-host-ports` too.
-   - The API must answer such a refusal with the ports as a list `hostPorts`.
+   - The API must answer such a refusal with the ports as a list `hostPorts` where
+     `allowHostPorts` lifts it. That is a Git URL's start whose Definition still names each such
+     port.
    - Brood must refuse a start of a new Git URL's container whose Definition names `hostPorts`
      where this start does not allow them. It refuses before it pulls, builds, or creates
      anything. The refusal names each such port and `--allow-host-ports`. This holds for the CLI
-     and the API alike.
+     and the API alike. The API must answer it with the ports as a list `hostPorts`.
+   - Brood must start an existing container of a Git URL without the label `brood.host-ports`,
+     whatever its Definition names now. The phase `not-applied` names the ports it does not reach.
 5. **In the web UI.**
    - The web UI must show the ports of a refusal for host ports.
    - It must offer one button beside them.
@@ -229,6 +237,7 @@ None.
 - Negative / trade-offs: `brood up` of a Git URL whose Definition names host ports fails without
   `--allow-host-ports`, where it started without the ports before. A user who wants none of them
   edits the Definition.
+- Negative / trade-offs: `brood rebuild` of such a Git URL fails without `--allow-host-ports` too.
 - Negative / trade-offs: one click allows every port the Definition names. A user who wants
   fewer edits the Definition, as with the CLI.
 - Negative / trade-offs: any process in the Workspace reaches the ports named, with the rights of
