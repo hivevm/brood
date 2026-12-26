@@ -10,7 +10,8 @@ use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use brood_core::{Backend, bounded, git, settings, workspace};
+use brood_core::start_steps::{self, Source};
+use brood_core::{Backend, bounded, git, settings};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -61,39 +62,49 @@ async fn of_url(
     into: Option<String>,
 ) -> Result<serde_json::Value, Refused> {
     let (into, from_setting) = kept.clone_into(url, into.as_deref().map(std::ffi::OsStr::new));
-    let into = match into {
-        None => None,
-        Some(into) => Some(read(&into, |into| Ok(git::host_parent(into))).await?),
+    let named = match into {
+        None => start_steps::named(Source::Url { url, into: None }),
+        Some(into) => {
+            let url = url.to_string();
+            read(&into, move |into| {
+                let into = Some(into);
+                Ok(start_steps::named(Source::Url { url: &url, into }))
+            })
+            .await?
+        }
     };
-    let name = git::repo_name(url).ok();
-    let clones_to = into.as_ref().zip(name.as_ref()).map(|(i, n)| i.join(n));
     Ok(json!({
         "gitUrl": true,
-        "into": into,
+        "into": named.into,
         "intoFromSetting": from_setting,
-        "name": name,
-        "clonesTo": clones_to,
+        "name": named.name.ok(),
+        "clonesTo": named.folder.ok().flatten(),
         "folder": null,
     }))
 }
 
 /// The preview of a start of the local folder `source`: the folder as a start records it, where a
-/// start takes it, given up as a start gives it up. A start takes no relative one.
+/// start takes it, given up as a start gives it up. A start of the API takes no relative one, so
+/// the preview names its folder for none.
 async fn of_folder(source: &str) -> Result<serde_json::Value, Refused> {
-    let asked = Some(PathBuf::from(source)).filter(|named| named.is_absolute());
-    let folder = match asked {
-        None => None,
-        Some(asked) => read(&asked, |asked| Ok(workspace::source_folder(asked).ok())).await?,
+    let folder = PathBuf::from(source);
+    let absolute = folder.is_absolute();
+    // Only an absolute folder is read, bounded; a relative one is named without a read.
+    let named = if absolute {
+        read(&folder, |folder| {
+            Ok(start_steps::named(Source::Folder(folder)))
+        })
+        .await?
+    } else {
+        start_steps::named(Source::Folder(&folder))
     };
-    // The name of the folder a link leads to, as the start names it.
-    let name = workspace::name_of_folder(folder.as_deref().unwrap_or(Path::new(source))).ok();
     Ok(json!({
         "gitUrl": false,
         "into": null,
         "intoFromSetting": false,
-        "name": name,
+        "name": named.name.ok(),
         "clonesTo": null,
-        "folder": folder,
+        "folder": named.folder.ok().flatten().filter(|_| absolute),
     }))
 }
 

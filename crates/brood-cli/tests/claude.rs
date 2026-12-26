@@ -360,7 +360,8 @@ const CURL: &str = r#"#!/bin/sh
 out=/dev/stdout
 while [ $# -gt 1 ]; do [ "$1" = --output ] && out=$2; shift; done
 binary() {
-  printf '#!/bin/sh\n[ "$1" != install ] || exit 1\necho "copy[$*]"\n'
+  printf '#!/bin/sh\n[ "$1" != --version ] || { echo "9.9.9 (Claude Code)"; exit 0; }\n'
+  printf '[ "$1" != install ] || exit 1\necho "copy[$*]"\n'
 }
 case "$1" in
   */stable) echo 9.9.9 ;;
@@ -411,6 +412,110 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
             "{mounts:?}"
         );
     }
+}
+
+// Verifies: OPS-programs-current-from-host-copies
+#[test]
+#[ignore = "needs a container engine"]
+fn an_older_claude_code_is_brought_up_to_the_hosts_copy_and_a_newer_one_stays() {
+    let scratch = Scratch::new("bring-up");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), CURL).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    // Each Workspace has a Claude Code of its own, of the version given, in the folder given: the
+    // copy's own place, or one first on PATH, where the copy does not go.
+    let own = "/root/.local/bin";
+    let first = "/usr/local/bin";
+    for (case, version, at, said) in [
+        (
+            "older",
+            "1.0.0",
+            own,
+            Some("brood: claude-brought-up Claude Code 1.0.0 → 9.9.9"),
+        ),
+        (
+            "first",
+            "1.0.0",
+            first,
+            Some("another Claude Code stands first on PATH and answers 1.0.0"),
+        ),
+        ("newer", "10.0.0", first, None),
+        (
+            "unread",
+            "stub",
+            own,
+            Some(
+                "claude-kept the Workspace's Claude Code stays: `claude --version` printed \
+                 'stub (Claude Code)', which names no version",
+            ),
+        ),
+    ] {
+        let name = format!("brood-cl-up-{case}-{}", std::process::id());
+        let (status, stdout, stderr) = up_with_claude(&scratch, &name, version, at, &path);
+        assert_eq!(status, Some(0), "brood up failed: {stderr}");
+        assert!(
+            said.is_none_or(|said| stderr.contains(said)),
+            "{said:?}\n{stderr}"
+        );
+        let brought_up = case == "older";
+        assert_eq!(stderr.contains("→"), brought_up, "{stderr}");
+        assert_eq!(
+            stderr.contains("claude-kept"),
+            matches!(case, "first" | "unread"),
+            "{stderr}"
+        );
+        let state = if brought_up { "installed" } else { "present" };
+        assert!(
+            stdout.contains(&format!("claude:    {state}")),
+            "{stdout}\n{stderr}"
+        );
+    }
+    // Without a copy to compare, the Claude Code stays, and the start says why.
+    let scratch = Scratch::new("bring-up-none");
+    let bin = scratch.root.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::write(bin.join("curl"), NO_NETWORK).unwrap();
+    std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
+    let name = format!("brood-cl-up-uncompared-{}", std::process::id());
+    let (status, stdout, stderr) = up_with_claude(&scratch, &name, "1.0.0", own, &path);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    assert!(
+        stderr
+            .contains("claude-kept Claude Code 1.0.0 stays, since no copy of the host's compares"),
+        "{stderr}"
+    );
+    assert!(stdout.contains("claude:    present"), "{stdout}\n{stderr}");
+}
+
+/// Starts the Workspace `name`, whose Claude Code of `version` stands in the folder `at`, with the
+/// host's `PATH` `path`: status, output, and error output of `brood up`.
+fn up_with_claude(
+    scratch: &Scratch,
+    name: &str,
+    version: &str,
+    at: &str,
+    path: &str,
+) -> (Option<i32>, String, String) {
+    let has = scratch.root.join(format!("has-{name}"));
+    std::fs::create_dir_all(&has).unwrap();
+    let claude = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{version} (Claude Code)'; exit 0; }}\n\
+         echo \"had[$*]\"\n"
+    );
+    std::fs::write(has.join("claude"), claude).unwrap();
+    std::fs::set_permissions(has.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let folder = scratch.root.join("src").join(name);
+    std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
+    let definition = format!(
+        r#"{{ "image": "debian:bookworm-slim",
+             "mounts": ["source={},target={at},type=bind"] }}"#,
+        has.display()
+    );
+    std::fs::write(folder.join(".devcontainer/devcontainer.json"), definition).unwrap();
+    scratch.brood_with_path(&["up", folder.to_str().unwrap()], path)
 }
 
 /// The host's `curl` without its network: each load fails.
@@ -990,4 +1095,90 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
     let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &names[0]]);
     assert_eq!(status, Some(0), "{stderr}");
     assert!(!data.join(&names[0]).exists());
+}
+
+// Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() {
+    let scratch = Scratch::new("claude-data-locked");
+    let name = format!("brood-cl-locked-{}", std::process::id());
+    let data = Path::new(&scratch.home()).join(".local/share/brood/claude");
+    let folder = scratch.definition(&name, false);
+    let up = ["up", folder.to_str().unwrap(), "--logins", "host"];
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    // A folder in the data that its owner may not write cannot be emptied.
+    let locked = data.join(&name).join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("kept"), "0").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where the test runs as root, the mode does not hold, and nothing fails.
+    let holds = std::fs::write(locked.join("probe"), "").is_err();
+    let (status, stdout, stderr) = scratch.brood(&["rm", &name, "--claude-data", "remove"]);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !holds {
+        assert_eq!(status, Some(0), "{stderr}");
+        return;
+    }
+    assert_ne!(status, Some(0), "{stdout}");
+    let said = format!("the container of '{name}' is removed, its data of Claude Code not: ");
+    assert!(stderr.contains(&said), "{stderr}");
+    assert!(
+        stdout.contains(&format!("removed workspace {name}")),
+        "{stdout}"
+    );
+    assert!(data.join(&name).join("locked/kept").exists());
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &name]);
+    assert_eq!(status, Some(0), "{stderr}");
+}
+
+// Verifies: ARC-start-removal-steps-in-core
+#[test]
+#[ignore = "needs a container engine"]
+fn a_paused_workspace_is_neither_stopped_nor_rebuilt_nor_removed_without_force() {
+    let scratch = Scratch::new("paused-guard");
+    let name = format!("brood-cl-paused-guard-{}", std::process::id());
+    let folder = scratch.definition(&name, false);
+    let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap(), "--no-gh"]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let source = std::fs::canonicalize(&folder)
+        .unwrap()
+        .display()
+        .to_string();
+    let paused = |pause: bool| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let docker = Docker::connect_with_defaults().expect("engine");
+                let (id, _) = workspaces(&docker)
+                    .await
+                    .into_iter()
+                    .find(|(_, of)| *of == source)
+                    .expect("the Workspace's container");
+                if pause {
+                    docker.pause_container(&id).await.expect("pause");
+                } else {
+                    docker.unpause_container(&id).await.expect("unpause");
+                }
+            });
+    };
+    paused(true);
+    for (command, does) in [
+        ("stop", "stops"),
+        ("rebuild", "rebuilds"),
+        ("rm", "removes"),
+    ] {
+        let (status, _, stderr) = scratch.brood(&[command, &name]);
+        assert_ne!(status, Some(0), "brood {command} ended with 0: {stderr}");
+        let said = format!(
+            "cannot list the Sessions of '{name}': it is paused; `--force` {does} it anyway"
+        );
+        assert!(stderr.contains(&said), "brood {command}: {stderr}");
+    }
+    paused(false);
+    let (status, _, stderr) = scratch.brood(&["rm", &name, "--force"]);
+    assert_eq!(status, Some(0), "brood rm --force failed: {stderr}");
 }

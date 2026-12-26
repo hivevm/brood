@@ -476,6 +476,45 @@ async fn an_exit_no_client_confirmed_stays_for_the_next_attach() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_observer_reads_the_exit_and_leaves_it_for_the_sessions_client() {
+    //! Verifies: API-chat-on-one-open-claude API-sessions-resume-where-stopped
+    let server = server();
+    let mut connection = connect(&server).await;
+    let ran = process(&mut connection, "echo observed; exit 7").await;
+    let id = ran.id().expect("a Session");
+    ran.detach().await;
+    let mut observer_connection = connect(&server).await;
+    let mut observer = observer_connection
+        .observe_process(id)
+        .await
+        .expect("observe");
+    let (out, _, status) = collect(&mut observer).await;
+    assert_eq!((out.as_str(), status.as_shell_status()), ("observed\n", 7));
+    drop(observer);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // The client that comes after it still finds the Session, its output, and its exit.
+    let mut ran = connection.attach_process(id).await.expect("attach");
+    let (out, _, status) = collect(&mut ran).await;
+    assert_eq!((out.as_str(), status.as_shell_status()), ("observed\n", 7));
+    gone(&mut connection, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_watcher_confirms_the_exit_and_the_session_goes() {
+    //! Verifies: API-sessions-resume-where-stopped
+    let server = server();
+    let mut connection = connect(&server).await;
+    let ran = process(&mut connection, "echo watched; exit 8").await;
+    let id = ran.id().expect("a Session");
+    ran.detach().await;
+    let mut watcher_connection = connect(&server).await;
+    let mut watcher = watcher_connection.watch_process(id).await.expect("watch");
+    let (out, _, status) = collect(&mut watcher).await;
+    assert_eq!((out.as_str(), status.as_shell_status()), ("watched\n", 8));
+    gone(&mut connection, id).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_end_of_the_server_ends_its_sessions() {
     let server = server();
     let mut connection = connect(&server).await;

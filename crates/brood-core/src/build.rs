@@ -12,7 +12,7 @@ use rustix::fs;
 use sha2::{Digest, Sha256};
 
 use crate::aside::Aside;
-use crate::workspace::{Phase, Progress};
+use crate::phases::{Phase, Progress};
 use crate::{Backend, BuildRequest, CoreError, git};
 
 mod ignore;
@@ -573,7 +573,8 @@ mod tests {
     //! Verifies: ARC-images-built-from-dockerfile G-21 SEC-url-sources-read-within-clone
     use super::*;
     use crate::fake::FakeBackend;
-    use crate::workspace::{Outcome, plan, up_with};
+    use crate::phases::Outcome;
+    use crate::workspace::{plan, up_with};
     use std::path::PathBuf;
 
     /// A source folder `<tmp>/<case>/alpha` with `files` under `.devcontainer/`.

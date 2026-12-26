@@ -1963,6 +1963,43 @@ async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_a
     assert_eq!(done["done"]["name"], "exposes", "{done}");
 }
 
+// Verifies: SEC-host-ports-allowed-per-start G-25
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_host_ports_are_refused_with_their_numbers_until_allowed_at_each_start() {
+    let url = "https://example.com/team/ports.git";
+    let into = clone_with(
+        "into-ports",
+        url,
+        r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+    );
+    // The fake's containers answer with the label of one created with the permission.
+    let fake = Fake::default();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.host-ports".into(), "9222".into());
+    let served = Served::start(fake.clone()).await;
+    let request = |allow: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "allowHostPorts": allow,
+        })
+    };
+    // A new container: refused before it is made, with the ports named.
+    let (phases, refused) = start_over(&served, request(false)).await;
+    assert_eq!(phases, ["cloning"], "{refused}");
+    assert_eq!(refused["hostPorts"], serde_json::json!([9222]), "{refused}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("--allow-host-ports"), "{error}");
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "ports", "{done}");
+    // The container exists and reaches the port: its start asks again.
+    let (_, refused) = start_over(&served, request(false)).await;
+    assert_eq!(refused["hostPorts"], serde_json::json!([9222]), "{refused}");
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "ports", "{done}");
+}
+
 // Verifies: SEC-host-access-asked-each-start
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
@@ -3431,7 +3468,7 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container() {
-    //! Verifies: API-workspace-stop-keeps-container G-33
+    //! Verifies: API-workspace-stop-keeps-container G-33 ARC-start-removal-steps-in-core
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let state = |name: &str| {
@@ -3472,6 +3509,22 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert!(answer["error"].as_str().unwrap().contains("paused"));
     let (status, _) = served.delete("/api/v1/workspaces/alpha").await;
     assert_eq!(status, 409);
+    assert_eq!(state("alpha").unwrap(), "paused");
+    // A stop, a rebuild, and a removal answer with the guard's reason and their own option
+    // (ARC-start-removal-steps-in-core §4).
+    for (method, path, does) in [
+        ("POST", "/api/v1/workspaces/alpha/stop", "stops"),
+        ("POST", "/api/v1/workspaces/alpha/rebuild", "rebuilds"),
+        ("DELETE", "/api/v1/workspaces/alpha", "removes"),
+    ] {
+        let (status, body) = served.send(method, path).await;
+        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 409, "{path}: {answer}");
+        let reason = format!(
+            "cannot list the Sessions of 'alpha': it is paused; force=true {does} it anyway"
+        );
+        assert_eq!(answer["error"], reason, "{path}");
+    }
     assert_eq!(state("alpha").unwrap(), "paused");
     fake.set_state("alpha", "running");
 
@@ -3970,7 +4023,7 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
-    // It writes on only once its client is gone and the look for Sessions watches it.
+    // It writes on only once its client is gone, while the export still watches it.
     let go = scratch().join("headless-left-go");
     let _ = std::fs::remove_file(&go);
     let path = scratch().join("claude-headless-left");
@@ -4017,16 +4070,15 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
         }
         assert!(
             Instant::now() < deadline,
-            "the look for Sessions never took up the Session its client left"
+            "no watcher of the export follows the Session its client left"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     std::fs::write(&go, "").unwrap();
     logged(&served, &received, &["after-the-client-left"]).await;
-    // The watcher that takes the Session up reads its kept output from the start, which it sends
-    // before the line after it, so the line sent before the client left arrives twice. The
-    // maintainer accepted the second copy for now; ticket 15 of one-place-per-concept removes it.
-    assert_eq!(times_logged(&received, "before-the-client-left"), 2);
+    // Each line reaches the collector once, whether it was written before the client left or
+    // after.
+    assert_eq!(times_logged(&received, "before-the-client-left"), 1);
     assert_eq!(times_logged(&received, "after-the-client-left"), 1);
 }
 
@@ -6412,6 +6464,53 @@ async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
 }
 
 #[tokio::test]
+async fn a_removal_whose_data_cannot_be_removed_answers_500_with_what_is_gone() {
+    //! Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+    use std::os::unix::fs::PermissionsExt;
+    let (home, data, fake) = kept_data("removal-fails", &["alpha"], &[]);
+    fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
+        name: "brood-git-alpha".into(),
+        labels: HashMap::from([("brood.source".into(), "/src/alpha".into())]),
+        ..Default::default()
+    });
+    let locked = data.join("alpha/projects");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where the test runs as root, the mode does not hold, and nothing fails.
+    let holds = std::fs::write(locked.join("probe"), "").is_err();
+    let served = Served::start_at(
+        fake.clone(),
+        &stub().display().to_string(),
+        true,
+        None,
+        &home,
+    )
+    .await;
+    let (status, body) = served
+        .delete("/api/v1/workspaces/alpha?claudeData=remove")
+        .await;
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !holds {
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        return;
+    }
+    // The container and git's volume went before the data, and the answer says so (§6.6).
+    assert_eq!(status, 500, "{}", String::from_utf8_lossy(&body));
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let error = answer["error"].as_str().unwrap_or_default();
+    assert!(
+        error.starts_with("the container of 'alpha' is removed, its data of Claude Code not: "),
+        "{answer}"
+    );
+    assert_eq!(answer["removed"], "alpha", "{answer}");
+    assert_eq!(answer["container"], "id-alpha", "{answer}");
+    assert_eq!(
+        answer["gitVolume"]["removed"], "brood-git-alpha",
+        "{answer}"
+    );
+    assert!(data.join("alpha/projects/t.jsonl").exists());
+}
+
+#[tokio::test]
 async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_gone_removed() {
     //! Verifies: OPS-claude-data-kept-per-workspace
     let (home, data, fake) = kept_data("list", &["alpha", "beta"], &["beta"]);
@@ -6501,4 +6600,36 @@ async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let expected = if holds { 500 } else { 200 };
     assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
+}
+
+#[tokio::test]
+async fn a_start_asks_for_no_install_of_claude_code_where_the_api_runs_another_program() {
+    //! Verifies: ARC-start-removal-steps-in-core
+    // A home of its own, whose settings leave `start.claude` at its built-in `true`.
+    let home = scratch().join("home-other-program");
+    std::fs::create_dir_all(&home).unwrap();
+    let served = Served::start_at(
+        Fake::default(),
+        &stub().display().to_string(),
+        false,
+        None,
+        &home,
+    )
+    .await;
+    let source = scratch().join("src").join("other-program");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let request = serde_json::json!({ "source": source.display().to_string() });
+    let (phases, done) = start_over(&served, request).await;
+    assert_eq!(done["done"]["claude"]["state"], "skipped", "{done}");
+    assert!(
+        !phases
+            .iter()
+            .any(|p| p == "loading-claude" || p == "installing-claude"),
+        "{phases:?}"
+    );
 }

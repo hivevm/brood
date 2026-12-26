@@ -129,6 +129,14 @@
         <p id="start-exposure-addresses"></p>
         <button type="button" id="start-with-exposure">Expose them and start</button>
       </fieldset>
+      <fieldset id="start-host-ports" hidden>
+        <legend>Which ports of this host the definition reaches</legend>
+        <p class="muted">Any process in its Workspace reaches these ports of this host's loopback, with
+          the rights of whatever listens there. Brood refuses a port where the container engine answers.
+          Read its devcontainer.json first. The permission holds for the next start alone.</p>
+        <p id="start-host-ports-list"></p>
+        <button type="button" id="start-with-host-ports">Allow them and start</button>
+      </fieldset>
       <div class="start-actions">
         <button type="button" id="start-dismiss">Dismiss</button>
         <button type="button" id="start-again">Start again</button>

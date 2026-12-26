@@ -5,7 +5,7 @@
 //! read-only bind of a copy under `brood/git`, which Brood writes on the host before each of its
 //! starts (§17).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -14,9 +14,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
-
-/// The label with the choice of git a container was created with (§12).
-pub const GIT_LABEL: &str = "brood.git";
+use crate::own_volume::Kind;
 
 /// Where the copy of the host's configuration lies in a container (§6, §17).
 pub const HOST_TARGET: &str = "/brood/git/host";
@@ -295,14 +293,14 @@ pub(crate) fn write_bound_profiles(
 pub async fn profiles_named<B: crate::Backend>(
     backend: &B,
 ) -> Result<Vec<(String, String)>, CoreError> {
-    let containers = backend.list(crate::workspace::NAME_LABEL).await?;
+    let containers = backend.list(crate::labels::NAME_LABEL).await?;
     Ok(containers
         .into_iter()
         .filter_map(|c| {
-            let Ok(Git::Profile(profile)) = Git::parse(c.labels.get(GIT_LABEL)?) else {
+            let Some(Git::Profile(profile)) = crate::labels::Kept::listed(&c.labels).git else {
                 return None;
             };
-            let workspace = c.labels.get(crate::workspace::NAME_LABEL)?.clone();
+            let workspace = crate::labels::name_of(&c.labels)?.clone();
             Some((profile, workspace))
         })
         .collect())
@@ -325,29 +323,6 @@ fn no_profile(name: &str, profiles: &BTreeMap<String, Profile>) -> CoreError {
 /// Where the git profile's file of the choice lies in a container (§7, §9).
 pub const PROFILE_TARGET: &str = "/brood/git/profile";
 
-/// The choice of git that the label of a container names; `None` where Brood made it before the
-/// label. A label that is no choice is refused by its text, with `brood rm <name>`, unless a
-/// rebuild names a choice (`chosen`) and so makes the container anew (§12).
-pub(crate) fn git_of_label(
-    labels: &HashMap<String, String>,
-    workspace: &str,
-    chosen: bool,
-) -> Result<Option<Git>, CoreError> {
-    let Some(text) = labels.get(GIT_LABEL) else {
-        return Ok(None);
-    };
-    match Git::parse(text) {
-        Ok(git) => Ok(Some(git)),
-        Err(_) if chosen => Ok(None),
-        Err(error) => Err(CoreError::Workspace(format!(
-            "the label {GIT_LABEL} '{text}' of the container of '{workspace}' cannot be read \
-             ({error}), so brood cannot tell which git configuration it has; `brood rebuild \
-             {workspace} --git <choice>` makes it anew with a choice, and `brood rm {workspace}` \
-             removes that container"
-        ))),
-    }
-}
-
 /// The folder `brood/git` under the host user's configuration.
 fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     crate::settings::folder(env).map(|brood| brood.join("git"))
@@ -361,11 +336,8 @@ pub(crate) fn host_copy(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf>
 
 /// Each file of the host that git reads as global, by the name of its copy (§1).
 fn host_files(env: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, PathBuf)> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let home = absolute("HOME");
-    let git = absolute("XDG_CONFIG_HOME")
-        .or_else(|| home.as_ref().map(|h| h.join(".config")))
-        .map(|config| config.join("git"));
+    let home = crate::xdg::home(env);
+    let git = crate::xdg::config(env).map(|config| config.join("git"));
     let mut files = Vec::new();
     for name in COPIES {
         let file = match name {
@@ -511,7 +483,7 @@ impl HostCopy {
         archive(&files).map_err(|e| {
             CoreError::Workspace(format!(
                 "cannot write git's configuration for the volume {}: {e}",
-                volume_of(workspace)
+                Kind::Git.volume(workspace)
             ))
         })
     }
@@ -558,50 +530,18 @@ fn archive(files: &[(String, Vec<u8>)]) -> std::io::Result<Vec<u8>> {
     builder.into_inner()
 }
 
-/// The volume of git's configuration of the Workspace `name` (§5).
-pub fn volume_of(name: &str) -> String {
-    format!("brood-git-{name}")
-}
-
-/// Whether `volumes` hold Brood's volume of git's configuration of the Workspace `name`: one of
-/// its name with the label `brood.source`. One without the label is none of Brood's (§5, §14).
-pub fn has_own_volume(volumes: &[crate::VolumeEntry], name: &str) -> bool {
-    let volume = volume_of(name);
-    volumes
-        .iter()
-        .any(|v| v.name == volume && v.labels.contains_key(crate::workspace::SOURCE_LABEL))
-}
-
-/// Refuses, before the engine pulls, builds, or creates anything, a volume of the name of the
-/// Workspace `name`'s among `volumes` without the label `brood.source`, naming it. One with the
-/// label is taken up, whatever source it names, since Brood writes it anew (§5).
-pub(crate) fn refuse_foreign_volume(
-    volumes: &[crate::VolumeEntry],
-    name: &str,
-) -> Result<(), CoreError> {
-    let volume = volume_of(name);
-    if volumes.iter().any(|v| v.name == volume) && !has_own_volume(volumes, name) {
-        return Err(CoreError::Workspace(format!(
-            "the volume {volume} exists without the label {}, so it is none of brood's, which \
-             keeps git's configuration of '{name}' there; remove or rename that volume, or \
-             --git none (git in the API) starts it without",
-            crate::workspace::SOURCE_LABEL
-        )));
-    }
-    Ok(())
-}
-
-/// Removes Brood's volume of git's configuration of the Workspace `name`, which `has_own_volume`
-/// tells; one without the label stays. Gives whether one went (§13, §14).
-pub async fn remove_own_volume<B: crate::Backend>(
-    backend: &B,
-    name: &str,
-) -> Result<bool, CoreError> {
-    if !has_own_volume(&backend.volumes().await?, name) {
-        return Ok(false);
-    }
-    backend.remove_volume(&volume_of(name)).await?;
-    Ok(true)
+/// The refusal of a volume of the name of the Workspace `name`'s without the label
+/// `brood.source`, naming it, which `own_volume` gives before the engine pulls, builds, or creates
+/// anything. One with the label is taken up, whatever source it names, since Brood writes it anew
+/// (§5).
+pub(crate) fn unlabelled(name: &str) -> CoreError {
+    CoreError::Workspace(format!(
+        "the volume {} exists without the label {}, so it is none of brood's, which keeps git's \
+         configuration of '{name}' there; remove or rename that volume, or --git none (git in \
+         the API) starts it without",
+        Kind::Git.volume(name),
+        crate::labels::SOURCE_LABEL
+    ))
 }
 
 /// What became of the volume of git's configuration of a Workspace that was removed (§14).
@@ -634,12 +574,15 @@ impl VolumeGone {
 /// Removes Brood's volume of git's configuration of the Workspace `name` once its container is
 /// gone, without a question. A fault leaves it and says so, and stops nothing else of the
 /// removal (§14).
-pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) -> VolumeGone {
-    match remove_own_volume(backend, name).await {
+pub(crate) async fn remove_after_workspace<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+) -> VolumeGone {
+    match Kind::Git.remove(backend, name).await {
         Ok(false) => VolumeGone::None,
-        Ok(true) => VolumeGone::Removed(volume_of(name)),
+        Ok(true) => VolumeGone::Removed(Kind::Git.volume(name)),
         Err(e) => VolumeGone::Stays {
-            volume: volume_of(name),
+            volume: Kind::Git.volume(name),
             why: e.to_string(),
         },
     }
@@ -649,7 +592,7 @@ pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) 
 pub(crate) fn mount_of(name: &str) -> Mount {
     Mount {
         kind: MountKind::Volume,
-        source: Some(volume_of(name)),
+        source: Some(Kind::Git.volume(name)),
         target: GIT_TARGET.into(),
         read_only: true,
         subpath: None,
@@ -662,7 +605,7 @@ pub(crate) fn mount_of(name: &str) -> Mount {
 fn write_failed(name: &str, e: CoreError) -> CoreError {
     CoreError::Workspace(format!(
         "cannot write git's configuration into the volume {}: {e}",
-        volume_of(name)
+        Kind::Git.volume(name)
     ))
 }
 
@@ -693,7 +636,7 @@ pub(crate) async fn write_volume<B: crate::Backend>(
     let failed = |e: CoreError| write_failed(name, e);
     let spec = crate::ContainerSpec {
         image: crate::git::HELPER_IMAGE.into(),
-        labels: HashMap::from([(crate::git::HELPER_LABEL.to_string(), WRITER.to_string())]),
+        labels: crate::labels::of_helper(WRITER),
         env: Vec::new(),
         user: None,
         working_dir: "/".into(),
@@ -885,6 +828,7 @@ fn helper_variables() -> Vec<(String, String)> {
 mod tests {
     //! Verifies: SEC-git-config-in-a-volume
     use super::*;
+    use std::collections::HashMap;
 
     struct Home(PathBuf);
 
@@ -919,24 +863,6 @@ mod tests {
             assert!(error.contains(&format!("'{word}'")), "{error}");
         }
         assert_eq!(Git::default().to_string(), "host");
-    }
-
-    #[test]
-    fn an_unreadable_label_is_refused_with_brood_rm_unless_a_rebuild_chooses() {
-        let labels = HashMap::from([(GIT_LABEL.to_string(), "Work!".to_string())]);
-        let error = git_of_label(&labels, "alpha", false)
-            .unwrap_err()
-            .to_string();
-        for said in [GIT_LABEL, "'Work!'", "brood rm alpha", "--git <choice>"] {
-            assert!(error.contains(said), "{said}: {error}");
-        }
-        assert_eq!(git_of_label(&labels, "alpha", true).unwrap(), None);
-        assert_eq!(git_of_label(&HashMap::new(), "alpha", false).unwrap(), None);
-        let host = HashMap::from([(GIT_LABEL.to_string(), "none".to_string())]);
-        assert_eq!(
-            git_of_label(&host, "alpha", false).unwrap(),
-            Some(Git::None)
-        );
     }
 
     #[test]
@@ -1128,17 +1054,19 @@ mod tests {
             labels,
             ..Default::default()
         };
-        let own = volume(crate::claude_data::volume_labels("/src/other"));
-        assert!(has_own_volume(std::slice::from_ref(&own), "alpha"));
+        // The functions it calls stand in `own_volume` for both kinds of volume.
+        let own = volume(crate::own_volume::labels("/src/other"));
+        assert!(Kind::Git.has_own(std::slice::from_ref(&own), "alpha"));
         // One of another source is taken up, since Brood writes it anew (§5).
-        refuse_foreign_volume(&[own], "alpha").unwrap();
-        refuse_foreign_volume(&[], "alpha").unwrap();
+        Kind::Git.take_up(&[own], "alpha", "/src/alpha").unwrap();
+        Kind::Git.take_up(&[], "alpha", "/src/alpha").unwrap();
         let foreign = volume(HashMap::new());
-        assert!(!has_own_volume(std::slice::from_ref(&foreign), "alpha"));
-        let error = refuse_foreign_volume(&[foreign], "alpha")
+        assert!(!Kind::Git.has_own(std::slice::from_ref(&foreign), "alpha"));
+        let error = Kind::Git
+            .take_up(&[foreign], "alpha", "/src/alpha")
             .unwrap_err()
             .to_string();
-        for said in ["brood-git-alpha", "brood.source", "--git none"] {
+        for said in ["brood-git-alpha", crate::labels::SOURCE_LABEL, "--git none"] {
             assert!(error.contains(said), "{said}: {error}");
         }
     }

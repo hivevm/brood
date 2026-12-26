@@ -6,17 +6,15 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Definition, Mount};
 
 use crate::CoreError;
-use crate::claude::{Login, candidate_folders, resolved};
+use crate::claude::{Login, candidate_folders};
+use crate::paths::{as_the_kernel, by_its_text};
 
 /// The folders `brood` of the host user's configuration, cache, data, and state, each where the
 /// host names one, by the same rules as the modules that keep them
 /// (SEC-home-reached-by-named-folders §3, §4).
 fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
     // The default of `claude.dataFolder` lies in it (OPS-claude-data-kept-per-workspace §1).
-    let data = absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-        .map(|data| data.join("brood"));
+    let data = crate::xdg::data(env).map(|data| data.join("brood"));
     brood_folders_but_data(env)
         .into_iter()
         .chain(data)
@@ -28,7 +26,7 @@ fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
 pub(crate) fn brood_folders_but_data(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let cache = crate::host_copy::folder(crate::host_copy::Program::Claude, env)
         .and_then(|copies| copies.parent().map(Path::to_path_buf));
-    let state = Some(crate::display::state_dir(env)).filter(|state| state.is_absolute());
+    let state = crate::display::state_dir(env);
     [crate::settings::folder(env), cache, state]
         .into_iter()
         .flatten()
@@ -38,9 +36,7 @@ pub(crate) fn brood_folders_but_data(env: &dyn Fn(&str) -> Option<String>) -> Ve
 /// The home `HOME` names, where it names an absolute path: Brood's own folders and the logins'
 /// are found only from one, so a relative or empty one counts as unset (§2).
 fn absolute_home(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    env("HOME")
-        .filter(|h| h.starts_with('/'))
-        .map(PathBuf::from)
+    crate::xdg::home(env)
 }
 
 /// Whether `a` and `b` are one path, or one lies in the other.
@@ -66,18 +62,18 @@ pub(crate) fn refuse(
     let logins: Vec<PathBuf> = Login::ALL
         .into_iter()
         .flat_map(|l| candidate_folders(l, env))
-        .map(|f| resolved(&f))
+        .map(|f| as_the_kernel(&f))
         .collect();
     // The data folder of Claude Code that `claude.dataFolder` names, wherever it lies
     // (OPS-claude-data-kept-per-workspace §1).
     let own: Vec<PathBuf> = brood_folders(env)
         .iter()
         .chain(data.map(Path::to_path_buf).as_ref())
-        .map(|f| resolved(f))
+        .map(|f| as_the_kernel(f))
         .chain(logins.iter().cloned())
         .collect();
-    let workspace = workspace.map(resolved);
-    if let (Some(folder), Some(home)) = (&workspace, home.as_ref().map(|h| resolved(h))) {
+    let workspace = workspace.map(as_the_kernel);
+    if let (Some(folder), Some(home)) = (&workspace, home.as_ref().map(|h| as_the_kernel(h))) {
         let why = if home.starts_with(folder) {
             Some(format!("is the home ({}) or holds it", home.display()))
         } else {
@@ -93,11 +89,12 @@ pub(crate) fn refuse(
             )));
         }
     }
-    // The logins leave out a login's folder of `mounts` alone, never the Workspace's own mount.
+    // The logins leave out a login's folder of `mounts` alone, never the Workspace's own mount;
+    // one whose text names a login's folder and the kernel another folder is judged here.
     let left_out = |mount: &Mount| {
-        crate::host_path(mount)
-            .map(resolved)
-            .is_some_and(|source| logins.contains(&source))
+        crate::host_path(mount).is_some_and(|source| {
+            logins.contains(&by_its_text(source)) && logins.contains(&as_the_kernel(source))
+        })
     };
     let mounts = definition.mounts.iter().filter(|m| !left_out(m));
     for mount in std::iter::once(&definition.workspace_mount).chain(mounts) {
@@ -150,7 +147,7 @@ impl Held {
             own: brood_folders(env)
                 .into_iter()
                 .chain(logins)
-                .map(|f| resolved(&f))
+                .map(|f| as_the_kernel(&f))
                 .collect(),
             // The copy of the host's git configuration, which a container from before the volume
             // binds read-only (SEC-git-config-in-a-volume §17).
@@ -159,13 +156,12 @@ impl Held {
             brood_mounts: [hosts, crate::git_config::host_copy(env)]
                 .into_iter()
                 .flatten()
-                .map(|f| resolved(&f))
+                .map(|f| as_the_kernel(&f))
                 .collect(),
-            git: crate::git_config::host_copy(env).and_then(|host| host.parent().map(resolved)),
-            state: Some(crate::display::state_dir(env))
-                .filter(|s| s.is_absolute())
-                .map(|s| resolved(&s)),
-            claude: Login::Claude.host_folder(env).map(|f| resolved(&f)),
+            git: crate::git_config::host_copy(env)
+                .and_then(|host| host.parent().map(as_the_kernel)),
+            state: crate::display::state_dir(env).map(|s| as_the_kernel(&s)),
+            claude: Login::Claude.host_folder(env).map(|f| as_the_kernel(&f)),
         }
     }
 
@@ -175,7 +171,7 @@ impl Held {
         self.git.as_ref().is_some_and(|git| {
             binds
                 .iter()
-                .any(|(source, _)| resolved(Path::new(source)).starts_with(git))
+                .any(|(source, _)| by_its_text(Path::new(source)).starts_with(git))
         })
     }
 
@@ -187,7 +183,7 @@ impl Held {
     /// The same, with the data folder of Claude Code `data`, which counts as Brood's own
     /// (OPS-claude-data-kept-per-workspace §1).
     pub(crate) fn with_data(mut self, data: Option<&Path>) -> Self {
-        self.own.extend(data.map(resolved));
+        self.own.extend(data.map(as_the_kernel));
         self
     }
 
@@ -206,6 +202,52 @@ impl Held {
         workspace: Option<&Path>,
         claude_data: Option<&Path>,
     ) -> Result<(), CoreError> {
+        let refused = self.refused(name, binds, workspace, claude_data);
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CoreError::Workspace(format!(
+            "the container of '{name}' was created with mounts that no Workspace may have now: \
+             {}; it starts no more, since only a new container applies the rule: `brood rebuild \
+             {name}` makes it anew from {}, where such a mount is refused by name; drop it there, \
+             or move its folder out of the home",
+            refused.join("; "),
+            definition.display()
+        )))
+    }
+
+    /// Refuses the create of the new container of the Workspace `name` whose binds are `binds`
+    /// (source, target), every source of the start among them, where one is let pass by no rule of
+    /// clauses 1 to 4; Brood's own pass by clause 4 (SEC-host-paths-as-kernel-resolves §4, §8).
+    pub(crate) fn refuse_new(
+        &self,
+        name: &str,
+        definition: &Path,
+        binds: &[(String, String)],
+        workspace: Option<&Path>,
+        claude_data: Option<&Path>,
+    ) -> Result<(), CoreError> {
+        let refused = self.refused(name, binds, workspace, claude_data);
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CoreError::Workspace(format!(
+            "{}: the new container of '{name}' would bind {}, which no Workspace may reach; no \
+             choice of logins or --allow-host-path lifts that; drop the mount, or move its folder \
+             out of the home",
+            definition.display(),
+            refused.join("; ")
+        )))
+    }
+
+    /// Each of `binds` that no rule of clauses 1 to 4 lets pass, with why, as a sentence.
+    fn refused(
+        &self,
+        name: &str,
+        binds: &[(String, String)],
+        workspace: Option<&Path>,
+        claude_data: Option<&Path>,
+    ) -> Vec<String> {
         // The folder of this Workspace's own, where it was when the container was created: the
         // setting may have moved since (OPS-claude-data-kept-per-workspace §2).
         // Its record lies beside it, so that no label names a folder of another kind.
@@ -215,20 +257,24 @@ impl Held {
                 d.parent()
                     .is_some_and(|p| p.join(format!("{name}.brood-source")).is_file())
             })
-            .map(resolved);
+            .map(as_the_kernel);
         // The display's cookie of this Workspace alone: the state folder holds the others' (§4).
         let cookie = self
             .state
             .as_ref()
-            .map(|state| resolved(&crate::display::cookie_file(state, name)));
+            .map(|state| as_the_kernel(&crate::display::cookie_file(state, name)));
         // A container with the login binds the places of its own folder; one without it binds
         // nothing of its folder, and keeps its data in a volume (OPS-claude-data-kept-per-workspace
         // §8).
         let with_login = binds.iter().any(|(source, _)| {
-            own_data.is_some() && resolved(Path::new(source)).parent() == own_data.as_deref()
+            own_data.is_some() && by_its_text(Path::new(source)).parent() == own_data.as_deref()
         });
         let brood_own = |source: &Path, target: &str| {
-            let source = resolved(source);
+            // A source whose text names Brood's own mount and the kernel another folder is none.
+            if as_the_kernel(source) != by_its_text(source) {
+                return false;
+            }
+            let source = by_its_text(source);
             let profile = target == crate::git_config::PROFILE_TARGET
                 && source.parent() == self.git.as_deref()
                 && source
@@ -264,8 +310,8 @@ impl Held {
                 || claude
                 || data
         };
-        let workspace = workspace.map(resolved);
-        let refused: Vec<String> = binds
+        let workspace = workspace.map(as_the_kernel);
+        binds
             .iter()
             .filter(|(source, target)| !brood_own(Path::new(source), target))
             .filter_map(|(source, target)| {
@@ -285,23 +331,13 @@ impl Held {
                 )?;
                 Some(format!("{source} → {target} {why}"))
             })
-            .collect();
-        if refused.is_empty() {
-            return Ok(());
-        }
-        Err(CoreError::Workspace(format!(
-            "the container of '{name}' was created with mounts that no Workspace may have now: \
-             {}; it starts no more, since only a new container applies the rule: `brood rebuild \
-             {name}` makes it anew from {}, where such a mount is refused by name; drop it there, \
-             or move its folder out of the home",
-            refused.join("; "),
-            definition.display()
-        )))
+            .collect()
     }
 }
 
 /// Why `mount` may not reach the host, or `None` where it may: it is no mount from the host, or
-/// it lies in the Workspace folder, or apart from the home and Brood's own folders.
+/// it lies in the Workspace folder, or apart from the home and Brood's own folders. Its source is
+/// judged by its text and as the kernel resolves it, since an engine may bind either (§2).
 fn refused(
     mount: &Mount,
     home: Option<&Path>,
@@ -319,19 +355,22 @@ fn refused(
                 .into(),
         );
     };
-    let (source, home) = (resolved(source), resolved(home));
-    if workspace.is_some_and(|w| source.starts_with(w)) {
-        return None;
-    }
-    if source.starts_with(&home) {
-        return Some(format!("lies in the home ({})", home.display()));
-    }
-    if home.starts_with(&source) {
-        return Some(format!("holds the home ({})", home.display()));
-    }
-    own.iter()
-        .find(|o| overlap(&source, o))
-        .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+    let home = as_the_kernel(home);
+    let judged = |source: PathBuf| {
+        if workspace.is_some_and(|w| source.starts_with(w)) {
+            return None;
+        }
+        if source.starts_with(&home) {
+            return Some(format!("lies in the home ({})", home.display()));
+        }
+        if home.starts_with(&source) {
+            return Some(format!("holds the home ({})", home.display()));
+        }
+        own.iter()
+            .find(|o| overlap(&source, o))
+            .map(|o| format!("meets brood's own folder or a login's ({})", o.display()))
+    };
+    judged(by_its_text(source)).or_else(|| judged(as_the_kernel(source)))
 }
 
 #[cfg(test)]
@@ -377,7 +416,7 @@ mod tests {
         let (home, project) = (root.join("home/me"), root.join("src/alpha"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&project).unwrap();
-        (resolved(&home), resolved(&project), Root(root))
+        (as_the_kernel(&home), as_the_kernel(&project), Root(root))
     }
 
     fn env_of(home: &Path) -> impl Fn(&str) -> Option<String> {
@@ -512,6 +551,108 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("lies in the home"), "{error}");
+    }
+
+    #[test]
+    fn dots_after_a_link_are_judged_where_the_kernel_resolves_them() {
+        // The text `<project>/l/..` names the project; the kernel follows `l` first and names the
+        // folder that holds the link's target, in the home.
+        let (home, project, _root) = scratch("dots-link");
+        let env = env_of(&home);
+        std::fs::create_dir_all(home.join("secret/inner")).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), project.join("l")).unwrap();
+        let dots = format!("{}/l/..", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&dots, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // The text of a login's folder, which the logins leave out, binds the home the same way.
+        let claude = home.join(".claude");
+        std::fs::create_dir_all(&claude).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), claude.join("l")).unwrap();
+        let login = format!("{}/l/..", claude.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&login, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A container that binds it starts no more (§5).
+        let binds = [(dots, "/probe".to_string())];
+        let error = Held::of(&env)
+            .refuse(
+                "alpha",
+                &project.join(".devcontainer.json"),
+                &binds,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Nor does one whose text names Brood's own mount of `gh`'s `hosts.yml` (§4).
+        let gh = home.join(".config/gh");
+        std::fs::create_dir_all(&gh).unwrap();
+        std::os::unix::fs::symlink(home.join("secret/inner"), gh.join("l")).unwrap();
+        let hosts = format!("{}/l/../hosts.yml", gh.display());
+        let binds = [(hosts, "/home/me/.config/gh/hosts.yml".to_string())];
+        let error = Held::of(&env)
+            .refuse(
+                "alpha",
+                &project.join(".devcontainer.json"),
+                &binds,
+                Some(&project),
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Dots after a link out of the home are refused by their text, which Docker and
+        // Podman bind, though the kernel names a folder outside the home.
+        let away = project.parent().unwrap().join("away/inner");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::create_dir_all(home.join("x")).unwrap();
+        std::os::unix::fs::symlink(&away, home.join("x/l")).unwrap();
+        let out = format!("{}/l/..", home.join("x").display());
+        let error = refuse(
+            &definition(&project, vec![bind(&out, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A part that does not exist, and a `..` after it, leave the link after them to the kernel.
+        let missing = format!("{}/missing/../l/..", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&missing, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Dots after a link that stay in the project pass, as the kernel resolves them too.
+        std::fs::create_dir_all(project.join("sub/deeper")).unwrap();
+        std::os::unix::fs::symlink(project.join("sub/deeper"), project.join("m")).unwrap();
+        let inside = format!("{}/m/..", project.display());
+        refuse(
+            &definition(&project, vec![bind(&inside, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap();
     }
 
     #[test]

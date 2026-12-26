@@ -199,6 +199,13 @@ export class Held {
     });
   }
 
+  // Asks Claude Code for what it offers, and comes back with its models in the form of
+  // `modelsIn`; with none where it named none.
+  async initialize() {
+    const { models } = await this.ask({ subtype: "initialize" });
+    return Array.isArray(models) ? modelsIn(models) : [];
+  }
+
   // Answers what Claude Code asked: `{behavior: "allow", updatedInput}` or
   // `{behavior: "deny", message}`.
   answer(id, response) {
@@ -424,4 +431,54 @@ export class Held {
 function linkOf(answer) {
   const url = answer?.session_url;
   return typeof url === "string" && url.startsWith("https://") ? url : null;
+}
+
+// The models of Claude Code's answer to `initialize`, in the form the menus read and a page keeps:
+// each with its `value`, its `displayName`, the model `resolvedModel` it stands for, whether it
+// belongs under *More models* (`overflow`), and its effort levels `efforts`, null where it takes
+// each. The entry of `value` "default" is Claude Code's default.
+function modelsIn(models) {
+  return models.filter((m) => typeof m?.value === "string" && typeof m.displayName === "string")
+    .map(({ value, displayName, resolvedModel, overflow, supportsEffort, supportedEffortLevels }) => ({
+      value,
+      displayName,
+      resolvedModel: resolvedModel ?? value,
+      overflow: overflow === true,
+      efforts: supportsEffort ? supportedEffortLevels ?? null : [],
+    }));
+}
+
+// The models of a fixed list of `[value, displayName]`, in the form of `modelsIn` without `overflow`
+// and `efforts`: each listed, and taking each effort.
+export function fixedModels(list) {
+  return list.map(([value, displayName]) => ({ value, displayName, resolvedModel: value }));
+}
+
+// The entry of `model` among `models` in the form of `modelsIn`, by its value, or else by the
+// model it stands for; the default by "".
+export function modelOf(models, model) {
+  const value = model || "default";
+  return models.find((m) => m.value === value)
+    ?? models.find((m) => m.value !== "default" && m.resolvedModel === value);
+}
+
+// The effort levels `model` takes: null where it takes each, or where it is not among `models`.
+export function effortsOf(models, model) {
+  return modelOf(models, model)?.efforts ?? null;
+}
+
+// The model the default stands for.
+export function defaultModel(models) {
+  return modelOf(models, "")?.resolvedModel;
+}
+
+// The models a menu lists by themselves, as `[value, displayName]`: neither the default nor those
+// under *More models*.
+export function listedModels(models) {
+  return models.filter((m) => !m.overflow && m.value !== "default").map((m) => [m.value, m.displayName]);
+}
+
+// The models under *More models*, as `[value, displayName]`.
+export function moreModels(models) {
+  return models.filter((m) => m.overflow).map((m) => [m.value, m.displayName]);
 }

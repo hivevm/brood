@@ -1109,6 +1109,82 @@ async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_comm
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_host_ports_are_shown_with_one_button_at_a_new_start_and_at_start() {
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    let (home, _, claude) = conversations("page-host-ports");
+    let fake = Fake::with(TWO);
+    // The fake's containers answer with the labels of a Git URL's one made with the permission.
+    let held = [("brood.host-ports", "9222"), ("brood.from-url", "true")];
+    let labels = held.map(|(k, v)| (k.to_string(), v.to_string()));
+    fake.labels.lock().unwrap().extend(labels);
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "host-ports").await else {
+        return;
+    };
+    let url = "https://example.com/team/ports.git";
+    let into = super::clone_with(
+        "into-page-ports",
+        url,
+        r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+    );
+    // What the page asks of each start is kept, and still sent.
+    page.run(
+        "window.sent = []; const send = WebSocket.prototype.send; \
+         WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); return send.call(this, text); }",
+    )
+    .await;
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}; \
+         document.getElementById('start').requestSubmit()",
+        into.display().to_string()
+    ))
+    .await;
+    let asked = "document.getElementById('start-with-host-ports').offsetHeight > 0 && \
+                 document.getElementById('start-host-ports-list').textContent === '9222'";
+    page.until(asked).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(null))
+    );
+    page.run("document.getElementById('start-with-host-ports').click()")
+        .await;
+    let started = "document.getElementById('start-state').textContent === 'started' && \
+                   document.getElementById('start-host-ports').hidden";
+    page.until(started).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(true))
+    );
+
+    // Its container stopped, and *Start* asks again: the permission held for that start alone.
+    let item = r##"document.querySelector('#workspaces [data-name="ports"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    fake.set_state("ports", "exited");
+    page.until(&format!("{item}.textContent.includes('exited')"))
+        .await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('start-workspace').click()")
+        .await;
+    page.until(asked).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(null))
+    );
+    page.run("document.getElementById('start-with-host-ports').click()")
+        .await;
+    page.until(&format!(
+        "sent.at(-1).allowHostPorts === true && {item}.textContent.includes('running')"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not() {
     //! Verifies: API-workspace-rebuilt-from-its-definition G-38
     let (home, _, claude) = conversations("page-rebuild");
@@ -1562,6 +1638,16 @@ async fn offered(page: &mut Page) -> Value {
     labels
 }
 
+/// The labels of the effort's menu.
+async fn efforts(page: &mut Page) -> Value {
+    page.run("document.getElementById('model-menu').showPopover()")
+        .await;
+    let labels = page.ask(&labels("effort-menu")).await.unwrap();
+    page.run("document.getElementById('model-menu').hidePopover()")
+        .await;
+    labels
+}
+
 /// Chooses the model of the menu whose entry names `name`.
 async fn choose_model(page: &mut Page, name: &str) {
     page.run("document.getElementById('model-menu').showPopover()")
@@ -1701,6 +1787,160 @@ async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
     assert_eq!(offered(&mut page).await, kept);
     let initialized = controls_until(&home, &["initialize"], |_| true).await;
     assert_eq!(initialized.len(), 1, "{initialized:?}");
+}
+
+/// Verifies: OPS-programs-current-from-host-copies
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_marks_the_models_of_the_last_chat_until_its_own_claude_code_names_them() {
+    let (home, _, claude) = conversations("page-models-marked");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-marked").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let mark = "(document.getElementById('model-menu').showPopover(), \
+                document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+    let close = "document.getElementById('model-menu').hidePopover()";
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // The models its own Claude Code named carry no mark.
+    assert_eq!(page.ask(mark).await, Ok(Value::Null));
+    page.run(close).await;
+    // A new chat offers them, marked as those of the chat before, also after a reload.
+    prompt(&mut page, "/clear").await;
+    page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
+        .await;
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
+    page.run(close).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!(["Opus 5.6", "Haiku 4.5", "Default (Opus 5.6)", "Effort"])
+    );
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
+    page.run(close).await;
+    // Its own Claude Code names others, which replace them, unmarked.
+    std::fs::write(
+        home.join("models.json"),
+        json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-sonnet-5-6", "displayName": "Default (recommended)" },
+            { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6" },
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    prompt(&mut page, "Hello").await;
+    page.until(
+        "JSON.parse(localStorage.getItem('brood.chat.alpha')).models?.[1]?.value === 'sonnet'",
+    )
+    .await;
+    assert_eq!(page.ask(mark).await, Ok(Value::Null));
+    page.run(close).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!(["Sonnet 5.6", "Default (Sonnet 5.6)", "Effort"])
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_what_it_named() {
+    let (home, _, claude) = conversations("page-models-read");
+    speaking(&home, &claude);
+    // An entry without a value or a name of text is left out; one that takes effort without
+    // naming its levels takes each, and one that says nothing of effort takes the default alone.
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)",
+          "supportsEffort": true },
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "high"] },
+        { "value": 7, "displayName": "Seven" },
+        { "value": "nameless" },
+        null,
+        { "value": "claude-x-1", "displayName": "X 1" },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-read").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let every = json!(["Low", "Medium", "High", "Extra high", "Max", "Default"]);
+    // Before any Claude Code answered, the fixed list.
+    assert_eq!(
+        offered(&mut page).await,
+        json!([
+            "Opus 5.5",
+            "Fable 5.2",
+            "Sonnet 5.5",
+            "Haiku 5.5",
+            "Default",
+            "Effort"
+        ])
+    );
+    assert_eq!(efforts(&mut page).await, every);
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let named = json!(["Opus 5.6", "X 1", "Default (Opus 5.6)", "Effort"]);
+    assert_eq!(offered(&mut page).await, named);
+    assert_eq!(efforts(&mut page).await, every);
+    // The page keeps each in the form the menus read it in.
+    let kept = json!([
+        { "value": "default", "displayName": "Default (recommended)",
+          "resolvedModel": "claude-opus-5-6", "overflow": false, "efforts": null },
+        { "value": "opus", "displayName": "Opus 5.6",
+          "resolvedModel": "claude-opus-5-6", "overflow": false, "efforts": ["low", "high"] },
+        { "value": "claude-x-1", "displayName": "X 1",
+          "resolvedModel": "claude-x-1", "overflow": false, "efforts": [] },
+    ]);
+    let stored = "JSON.parse(localStorage.getItem('brood.chat.alpha')).models";
+    assert_eq!(page.ask(stored).await, Ok(kept.clone()));
+    prompt(&mut page, "/model opus").await;
+    page.until(&format!("{SHOWN_MODEL} === 'Opus 5.6'")).await;
+    assert_eq!(efforts(&mut page).await, json!(["Low", "High", "Default"]));
+    prompt(&mut page, "/model claude-x-1").await;
+    page.until(&format!("{SHOWN_MODEL} === 'X 1'")).await;
+    assert_eq!(efforts(&mut page).await, json!(["Default"]));
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // A Claude Code that names no models leaves those the last one named, still marked as theirs.
+    std::fs::remove_file(home.join("models.json")).unwrap();
+    // A dialog would stop the page; what it says shows on it.
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "/clear").await;
+    page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
+        .await;
+    prompt(&mut page, "Hello again").await;
+    controls_until(&home, &["initialize"], |asked| asked.len() == 2).await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    assert_eq!(offered(&mut page).await, named);
+    assert_eq!(page.ask(stored).await, Ok(kept));
+    let mark = "(document.getElementById('model-menu').showPopover(), \
+                document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -6,12 +6,12 @@
 /// names every kind of phase, since the compiler holds it whole; and the notices of the steps
 /// after the start, as `after_start.rs` sends them.
 fn keys() -> Vec<String> {
-    let workspace = include_str!("../../brood-core/src/workspace.rs");
-    let body = workspace
+    let phases = include_str!("../../brood-core/src/phases.rs");
+    let body = phases
         .split("pub fn key(&self) -> &'static str {")
         .nth(1)
         .and_then(|rest| rest.split("\n    }\n").next())
-        .expect("Phase::key in workspace.rs");
+        .expect("Phase::key in phases.rs");
     let mut keys: Vec<String> = body
         .split("=> \"")
         .skip(1)
@@ -61,9 +61,9 @@ fn each_kind_of_phase_is_read_once_from_the_source() {
     assert_eq!(unique.len(), keys.len(), "{keys:?}");
     // The keys read from the source are the keys the code sends.
     for phase in [
-        brood_core::workspace::Phase::Building(String::new()),
-        brood_core::workspace::Phase::HostNetwork,
-        brood_core::workspace::Phase::GivingClone,
+        brood_core::phases::Phase::Building(String::new()),
+        brood_core::phases::Phase::HostNetwork,
+        brood_core::phases::Phase::GivingClone,
     ] {
         assert!(keys.iter().any(|k| k == phase.key()), "{keys:?}");
     }

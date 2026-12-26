@@ -161,9 +161,7 @@ pub(crate) fn origin_of_container(
     env: &dyn Fn(&str) -> Option<String>,
     asker: Asker,
 ) -> Result<Origin, CoreError> {
-    let label = labels
-        .get(crate::workspace::FROM_URL_LABEL)
-        .map(String::as_str);
+    let label = crate::labels::from_url_of(labels);
     let from_url = match (asker, label) {
         (_, Some("true")) => true,
         (Asker::Start, None | Some("")) => lies_in(env, folder)?,

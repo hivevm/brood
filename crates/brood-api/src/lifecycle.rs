@@ -3,7 +3,7 @@
 
 use brood_client::{Connection, ProcessEvent};
 use brood_core::Command;
-use brood_core::workspace::Phase;
+use brood_core::phases::Phase;
 
 /// Runs `commands` in order in `folder`, each as its property names it, reporting each phase
 /// and the output as it comes. The entries of an object run in parallel. The first command that

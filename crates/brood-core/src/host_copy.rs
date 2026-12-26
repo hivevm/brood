@@ -94,18 +94,24 @@ pub struct Copy {
 impl Copies {
     /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
     /// (§5), and the first `curl` of `env`'s `PATH` that lies outside the home, none where `HOME`
-    /// is unset or empty: a Workspace that writes a folder of the home could plant one there
-    /// (SEC-home-reached-by-named-folders §7).
+    /// is unset or no absolute path: a Workspace that writes a folder of the home could plant one
+    /// there (SEC-home-reached-by-named-folders §7).
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let folder = folder(program, env)
-            .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
-        let home = env("HOME").filter(|h| !h.is_empty());
-        let home = home.map(|h| crate::claude::resolved(Path::new(&h)));
+        let folder = folder(program, env).ok_or_else(|| {
+            format!(
+                "the host names no cache folder: {}",
+                crate::xdg::missing("XDG_CACHE_HOME")
+            )
+        })?;
+        // A relative `HOME` counts as unset, as for every folder found from it
+        // (SEC-host-paths-as-kernel-resolves §2, §7).
+        let home = crate::xdg::home(env).map(|h| crate::paths::as_the_kernel(&h));
         let path = env("PATH").unwrap_or_default();
-        // The file compares resolved, its own link included, as a mount's source does (§2).
+        // The file compares as the kernel resolves it, its own link included, since the host runs
+        // it (SEC-host-paths-as-kernel-resolves §7).
         let outside = |curl: &Path| {
             home.as_ref()
-                .is_some_and(|home| !crate::claude::resolved(curl).starts_with(home))
+                .is_some_and(|home| !crate::paths::as_the_kernel(curl).starts_with(home))
         };
         let curl = std::env::split_paths(&path)
             .map(|dir| dir.join("curl"))
@@ -334,10 +340,7 @@ impl Copies {
 /// The folder of the host's copies of `program` (§5); `None` where the host names no cache
 /// folder.
 pub(crate) fn folder(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let cache =
-        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))?;
-    Some(cache.join("brood").join(program.folder()))
+    crate::xdg::cache(env).map(|cache| cache.join("brood").join(program.folder()))
 }
 
 /// The version `text` names. It becomes a file's name, so anything else is refused.
@@ -678,6 +681,34 @@ cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
             .unwrap();
         assert!(copy.unchecked.as_ref().unwrap().contains("no curl"));
         assert_eq!(content(copy), "first");
+    }
+
+    // Verifies: SEC-host-paths-as-kernel-resolves
+    #[test]
+    fn a_relative_home_takes_no_curl() {
+        let root = std::env::temp_dir().join(format!("brood-copy-relative-{}", std::process::id()));
+        let bin = root.join("usr/bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::write(bin.join("curl"), "").unwrap();
+        let path = bin.display().to_string();
+        let taken = |home: &'static str| {
+            let path = path.clone();
+            let env = move |name: &str| match name {
+                "HOME" => Some(home.to_string()),
+                "XDG_CACHE_HOME" => Some("/cache".into()),
+                "PATH" => Some(path.clone()),
+                _ => None,
+            };
+            Copies::of_host(Program::Claude, &env).unwrap().curl
+        };
+        // The curl lies outside any absolute home.
+        assert_eq!(
+            taken("/home/someone"),
+            [OsString::from(format!("{path}/curl"))]
+        );
+        // A relative home counts as unset, so none is outside it (§7).
+        assert_eq!(taken("home/someone"), Vec::<OsString>::new());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

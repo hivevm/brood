@@ -9,6 +9,7 @@ pub mod claude_data;
 pub mod clones;
 pub mod display;
 mod docker;
+pub mod ending;
 #[cfg(test)]
 mod fake;
 pub mod features;
@@ -19,15 +20,22 @@ mod home;
 pub mod host_access;
 pub mod host_copy;
 pub mod ids;
-pub mod kept;
+pub mod labels;
 pub mod logins;
+mod mount_rules;
 pub mod opener;
+pub mod own_volume;
+mod paths;
+pub mod phases;
 mod place;
 pub mod rebuild;
+pub mod removal;
 pub mod settings;
 mod socket;
+pub mod start_steps;
 pub mod trust;
 pub mod workspace;
+pub mod xdg;
 
 pub use brood_devcontainer::{
     AppPort, Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol,
@@ -515,17 +523,6 @@ pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }
 
-/// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-host-or-none
-/// §3) and for a Feature's mount against the Definition's (API-definition-subset-grown-by-adrs §11).
-/// A `..` stays as written.
-pub fn mount_target(target: &str) -> PathBuf {
-    std::path::Path::new(target)
-        .components()
-        .filter(|c| *c != std::path::Component::CurDir)
-        .collect()
-}
-
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and
 /// the engine confines its containers by SELinux, and returns whether it did
 /// (SEC-selinux-off-and-no-relabel §1).
@@ -661,6 +658,9 @@ pub enum CoreError {
         addresses: Vec<std::net::SocketAddr>,
         message: String,
     },
+    /// A Git URL's Definition or container reaches the host's `ports`, which its start does not
+    /// allow (SEC-host-ports-allowed-per-start §4); `message` says what to do.
+    HostPorts { ports: Vec<u16>, message: String },
     /// A Workspace could not be named, started, or found; the text says why and what to do.
     Workspace(String),
 }
@@ -698,6 +698,7 @@ impl fmt::Display for CoreError {
             ),
             Self::Logins { message, .. }
             | Self::Exposure { message, .. }
+            | Self::HostPorts { message, .. }
             | Self::Workspace(message) => write!(f, "{message}"),
         }
     }

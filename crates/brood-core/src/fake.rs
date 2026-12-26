@@ -252,7 +252,7 @@ impl Backend for FakeBackend {
     async fn create(&self, spec: ContainerSpec) -> Result<String, CoreError> {
         if spec
             .labels
-            .get(crate::git::HELPER_LABEL)
+            .get(crate::labels::HELPER_LABEL)
             .map(String::as_str)
             == Some("probe")
         {
@@ -262,7 +262,7 @@ impl Backend for FakeBackend {
         }
         if spec
             .labels
-            .get(crate::git::HELPER_LABEL)
+            .get(crate::labels::HELPER_LABEL)
             .map(String::as_str)
             == Some(crate::git_config::WRITER)
         {

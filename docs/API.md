@@ -624,7 +624,7 @@ Starts a local folder or a Git URL as a Workspace, as `brood up` does, and repor
 it begins. The client sends one text message first:
 
 ```json
-{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
+{ "source": "https://github.com/team/hello.git", "into": null, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "allowHostPorts": false, "logins": null, "display": false }
 ```
 
 `source` is a Git URL or an absolute folder on the host; `into` is optional, an absolute host
@@ -646,13 +646,20 @@ the variables that it may read, for a new container or in the commands of one th
 `allowExposure` is optional and false where left out: only with it does a Git URL's Definition
 expose an `appPort` on the host address it names, such as `0.0.0.0`; without it, the port is
 served on `127.0.0.1` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+`allowHostPorts` is optional and false where left out: only with it does a Git URL's Workspace
+reach the ports of the host's loopback that its Definition's `customizations.brood.hostPorts`
+names, all of them. Without it, the start of a new container whose Definition names such ports is
+refused, and so is the start of an existing one whose label `brood.host-ports` holds them
+([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)).
 `logins` is optional:
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
 and the refusal says so ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
-`"shareLogins": true` is the same as `"logins": "host"`.
+`"shareLogins": true` is the same as `"logins": "host"`, and is refused beside another choice of
+`logins`, as `brood up` refuses it
+([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)).
 `git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
 of a git profile of `git.profiles`, in the Workspace's volume `brood-git-<name>`
 ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). A volume of that name without
@@ -694,23 +701,26 @@ that is no such request gets an error. The server then sends text messages:
 | `{"phase":"giving-clone","detail":null}` | Giving a clone in the volume to the Workspace's user. |
 | `{"phase":"placing","detail":null}` | Placing the Brood Server and opening its tunnel. |
 | `{"phase":"loading-claude","detail":null}` | Loading the current release of Claude Code on the host, which had no copy of it. |
-| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked. `detail` is a sentence where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
+| `{"phase":"installing-claude","detail":null}` | Installing Claude Code, which the Workspace lacked, or which it had in an older version than the host's copy ([OPS-programs-current-from-host-copies §2](adr/OPS-programs-current-from-host-copies.md)). `detail` is a sentence where the host's copy was not checked for a newer version, and where Anthropic's installer runs in the Workspace instead; the second follows the first where the copy did not install. |
+| `{"phase":"claude-brought-up","detail":"Claude Code 2.1.0 → 2.1.352"}` | The host's copy went over an older Claude Code, and answers with its version now; `detail` names both. |
+| `{"phase":"claude-kept","detail":"<sentence>"}` | The Workspace keeps the Claude Code it has, since Brood cannot read its version, has no copy to compare it with, or the copy did not replace it, or another Claude Code stands first on `PATH` after the install; the sentence says why. A Claude Code of the copy's version or newer stays without this phase. The start goes on. |
 | `{"phase":"running-command","detail":"<property> [<entry>]"}` | Running a lifecycle command; `initializeCommand` on the host, before `creating` or `starting`. |
 | `{"phase":"output","detail":"<text>"}` | Output of the build or of the lifecycle command running, as it comes. |
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
 | `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
+| `{"error":"…","hostPorts":[9222]}` | The start was refused because a Git URL's Workspace reaches these ports of the host's loopback, and the request lacks `allowHostPorts`: a new container's Definition names them, or an existing container's label holds them ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). The same request with `allowHostPorts` starts it. A refusal for a port the Definition no longer names carries no `hostPorts`, since only a new container drops it. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 | `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude
-Code, and what its Definition holds that Brood does not apply, such as `shutdownAction`, as
-`not-applied`. A start goes on to its end when the client closes the socket early, so that no
-container is left half made. Several starts may run at once, each on a socket of its own. Loading
-Claude Code, and each install, end within 15 minutes; past that, the next way is tried, and without
-one it is `unavailable`.
+Code or has an older one, `claude-brought-up`, `claude-kept`, and what its Definition holds that
+Brood does not apply, such as `shutdownAction`, as `not-applied`. A start goes on to its end when
+the client closes the socket early, so that no container is left half made. Several starts may run
+at once, each on a socket of its own. Loading Claude Code, and each install, end within 15 minutes;
+past that, the next way is tried, and without one it is `unavailable`.
 
 ### `GET /api/v1/workspaces/{name}/terminal?rows=<rows>&cols=<cols>&claude=<bool>&remoteControl=<bool>&resume=<id>&fork=<bool>&model=<model>&effort=<effort>&permissionMode=<mode>&session=<id>&watch=<bool>`
 
@@ -784,10 +794,12 @@ Otherwise it answers what it removed:
 `claudeData` is `{ "removed": "<folder>" }` where it went, and null for a container without a
 folder. A folder without its record beside it is none of Brood's and stays, answered as kept; the
 volume `brood-claude-<name>` that bears Brood's label goes all the same. A folder that could not
-be removed answers `500`, naming the removed container. `404` answers a name no Workspace has, and
-`502` an engine that failed otherwise. The events stream reports the Workspace gone. The web UI
-asks before it removes, with keeping the folder of Claude Code's data checked, and again where
-Sessions run.
+be removed answers `500`, its `error` naming the removed container, beside `removed`, `container`,
+and `gitVolume` of what went
+([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)). `404` answers a
+name no Workspace has, and `502` an engine that failed otherwise. The events stream reports the
+Workspace gone. The web UI asks before it removes, with keeping the folder of Claude Code's data
+checked, and again where Sessions run.
 
 ### `GET /api/v1/claude-data?size=<bool>`
 
@@ -845,7 +857,7 @@ answers `409` with them, as the removal does, and changes nothing. The body is o
 each part of it:
 
 ```json
-{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "logins": null, "display": false }
+{ "noCache": false, "claude": true, "gh": true, "allowHostCommand": false, "allowHostPaths": [], "allowHostEnv": [], "allowExposure": false, "allowHostPorts": false, "logins": null, "display": false }
 ```
 
 `noCache` pulls the base image again, and builds and installs everything anew. The others are those

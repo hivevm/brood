@@ -11,7 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::aside::Aside;
 use crate::host_copy::Program;
 use crate::ids::{self, HostIds};
-use crate::workspace::{KEEP_RUNNING, Phase, Progress};
+use crate::phases::{Phase, Progress};
+use crate::workspace::KEEP_RUNNING;
 use crate::{Backend, ContainerSpec, CoreError, ImageInfo};
 
 /// The image of the helper, named with its digest; a change of the digest is a reviewed change
@@ -23,9 +24,6 @@ pub const VOLUME: &str = "brood-features";
 
 /// The repository of the derived images; the tag is the hash of what they were built from (§5).
 pub const REPOSITORY: &str = "brood-features";
-
-/// The label of a derived image with the digest reference of each Feature in it (§7).
-pub const FEATURES_LABEL: &str = "brood.features";
 
 /// Where a helper mounts the volume.
 const MOUNTED_AT: &str = "/features";
@@ -233,7 +231,7 @@ pub(crate) async fn derive<B: Backend>(
         Some(built) => not_applied.extend(
             built
                 .labels
-                .get(ids::KEPT_LABEL)
+                .get(crate::labels::IDS_KEPT_LABEL)
                 .and_then(|l| serde_json::from_str::<Vec<String>>(l).ok())
                 .unwrap_or_default(),
         ),
@@ -453,7 +451,7 @@ async fn helper<B: Backend>(backend: &B, command: Vec<String>) -> Result<(i64, S
 fn spec(command: Vec<String>) -> ContainerSpec {
     ContainerSpec {
         image: HELPER_IMAGE.into(),
-        labels: HashMap::from([(crate::git::HELPER_LABEL.to_string(), "feature".to_string())]),
+        labels: crate::labels::of_helper("feature"),
         env: Vec::new(),
         user: Some("0".into()),
         working_dir: "/".into(),
@@ -602,11 +600,11 @@ async fn install<B: Backend>(
     let pinned: Vec<String> = steps.iter().map(|s| s.resolved.pinned()).collect();
     let label = serde_json::Value::from(pinned).to_string();
     let mut labels = base.labels.clone();
-    labels.insert(FEATURES_LABEL.to_string(), label.clone());
+    labels.insert(crate::labels::FEATURES_LABEL.to_string(), label.clone());
     let container = backend
         .create(ContainerSpec {
             image: definition.image.clone(),
-            labels: HashMap::from([(FEATURES_LABEL.to_string(), label)]),
+            labels: HashMap::from([(crate::labels::FEATURES_LABEL.to_string(), label)]),
             // The whole environment, so that each `install.sh` runs with what the image will
             // carry.
             env: env.clone(),
@@ -665,7 +663,7 @@ async fn install<B: Backend>(
         let mut labels = labels;
         if !kept.is_empty() {
             labels.insert(
-                ids::KEPT_LABEL.to_string(),
+                crate::labels::IDS_KEPT_LABEL.to_string(),
                 serde_json::Value::from(kept.clone()).to_string(),
             );
         }
@@ -1027,7 +1025,7 @@ mod tests {
         assert_eq!(committed.cmd, ["bash"]);
         assert_eq!(committed.env, ["PATH=/usr/bin", "GH_PAGER=cat"]);
         assert_eq!(
-            committed.labels[FEATURES_LABEL],
+            committed.labels[crate::labels::FEATURES_LABEL],
             format!(r#"["ghcr.io/devcontainers/features/github-cli@{DIGEST}"]"#)
         );
     }

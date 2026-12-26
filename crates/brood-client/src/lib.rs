@@ -556,9 +556,20 @@ impl Connection {
         self.attach_to_process(id, (false, false), 0).await
     }
 
-    /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal.
+    /// Watches the process Session `id`, as [`Connection::watch`] watches a terminal. An exit it
+    /// reads is confirmed, so that the Brood Server lets the Session go
+    /// (API-sessions-resume-where-stopped §6).
     pub async fn watch_process(&mut self, id: u64) -> Result<Process, ClientError> {
         self.attach_to_process(id, (true, false), 0).await
+    }
+
+    /// Watches the process Session `id` as [`Connection::watch_process`] does, but leaves its
+    /// exit to the Session's clients from the start: it confirms none, so that the Session stays
+    /// listed with its output (API-chat-on-one-open-claude §4).
+    pub async fn observe_process(&mut self, id: u64) -> Result<Process, ClientError> {
+        let mut process = self.watch_process(id).await?;
+        process.leaves_exit = true;
+        Ok(process)
     }
 
     /// Attaches to the process Session `id` again, as [`Connection::reattach`] does to a
@@ -683,7 +694,8 @@ pub struct Process {
     exit: Option<ExitStatus>,
     /// Where in all the Session's output the output received ends, as a reattach names it.
     received: u64,
-    /// Whether an exit received stays for another client.
+    /// Whether an exit received stays for another client, as [`Connection::observe_process`]
+    /// watches.
     leaves_exit: bool,
 }
 
@@ -746,16 +758,9 @@ impl Process {
         self.control.clone()
     }
 
-    /// Leaves the exit of the Session for another client: this one confirms none, so that the
-    /// Session stays listed with its output (API-chat-on-one-open-claude §4).
-    pub fn leave_exit(mut self) -> Self {
-        self.leaves_exit = true;
-        self
-    }
-
     /// The next event, or `None` once the stream ended without one. An exit of a Session is
     /// confirmed to the server, which lets the Session go then
-    /// (API-sessions-resume-where-stopped §6), but after [`Process::leave_exit`].
+    /// (API-sessions-resume-where-stopped §6), but where [`Connection::observe_process`] watches.
     ///
     /// It is cancel safe: an exit whose receipt a caller stopped waiting for comes from the next
     /// call.
