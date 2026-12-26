@@ -1789,6 +1789,74 @@ async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
     assert_eq!(initialized.len(), 1, "{initialized:?}");
 }
 
+/// Verifies: OPS-programs-current-from-host-copies
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_chat_marks_the_models_of_the_last_chat_until_its_own_claude_code_names_them() {
+    let (home, _, claude) = conversations("page-models-marked");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-marked").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let mark = "(document.getElementById('model-menu').showPopover(), \
+                document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+    let close = "document.getElementById('model-menu').hidePopover()";
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(&format!(
+        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+    ))
+    .await;
+    page.until(
+        "document.getElementById('history').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // The models its own Claude Code named carry no mark.
+    assert_eq!(page.ask(mark).await, Ok(Value::Null));
+    page.run(close).await;
+    // A new chat offers them, marked as those of the chat before, also after a reload.
+    prompt(&mut page, "/clear").await;
+    page.until("JSON.parse(localStorage.getItem('brood.chat.alpha')).process === undefined")
+        .await;
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
+    page.run(close).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!(["Opus 5.6", "Haiku 4.5", "Default (Opus 5.6)", "Effort"])
+    );
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
+    page.run(close).await;
+    // Its own Claude Code names others, which replace them, unmarked.
+    std::fs::write(
+        home.join("models.json"),
+        json!({ "models": [
+            { "value": "default", "resolvedModel": "claude-sonnet-5-6", "displayName": "Default (recommended)" },
+            { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6" },
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    prompt(&mut page, "Hello").await;
+    page.until(
+        "JSON.parse(localStorage.getItem('brood.chat.alpha')).models?.[1]?.value === 'sonnet'",
+    )
+    .await;
+    assert_eq!(page.ask(mark).await, Ok(Value::Null));
+    page.run(close).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!(["Sonnet 5.6", "Default (Sonnet 5.6)", "Effort"])
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_what_it_named() {
     let (home, _, claude) = conversations("page-models-read");
@@ -1857,7 +1925,7 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
         "document.getElementById('history').textContent.includes('The folder holds one file.')",
     )
     .await;
-    // A Claude Code that names no models leaves those the last one named.
+    // A Claude Code that names no models leaves those the last one named, still marked as theirs.
     std::fs::remove_file(home.join("models.json")).unwrap();
     // A dialog would stop the page; what it says shows on it.
     page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
@@ -1870,6 +1938,9 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
     page.until(&format!("{QUESTION} !== null")).await;
     assert_eq!(offered(&mut page).await, named);
     assert_eq!(page.ask(stored).await, Ok(kept));
+    let mark = "(document.getElementById('model-menu').showPopover(), \
+                document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+    assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
 }
 
 #[tokio::test(flavor = "multi_thread")]

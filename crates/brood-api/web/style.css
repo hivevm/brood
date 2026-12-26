@@ -865,6 +865,7 @@ button.attach:hover { background: var(--hover); color: var(--text); }
 .choices .aside { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 .choices svg { color: var(--muted); }
 .choices svg.tick { color: var(--check); }
+.choices .kept { margin: 0.2rem 0.6rem 0.35rem; color: var(--muted); font-size: 0.8rem; }
 .choices hr { margin: 0.35rem 0.6rem; border: none; border-top: 1px solid var(--line); }
 
 /* An image in the chat, which a click shows as large as it fits. */

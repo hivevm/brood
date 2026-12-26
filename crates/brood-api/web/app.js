@@ -287,10 +287,12 @@ const phaseNames = {
   placing: "Placing the Brood Server",
   "loading-claude": "Loading Claude Code on the host",
   "installing-claude": "Installing Claude Code",
+  "claude-brought-up": "Claude Code brought up to the host's copy",
+  "claude-kept": "Claude Code as the Workspace has it",
 };
 
 // The phases that say where Brood departs from the definition, or from what the user chose.
-const warnings = new Set(["logins-replaced", "features-replaced", "gh-missing"]);
+const warnings = new Set(["logins-replaced", "features-replaced", "gh-missing", "claude-kept"]);
 
 const startStates = { starting: "starting", failed: "start failed", done: "started" };
 
@@ -1569,7 +1571,9 @@ for (const key of ["model", "mode"]) {
     if (event.target !== menu) return;
     button.classList.toggle("open", event.newState === "open");
     if (event.newState !== "open" || !selected) return;
-    menu.replaceChildren(...choicesOf(key, menu),
+    const kept = key === "model" && chatOf(selected.name).modelsKept;
+    menu.replaceChildren(...(kept ? [element("p", { className: "kept", textContent: "From the last chat" })] : []),
+      ...choicesOf(key, menu),
       ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry()] : []));
     const at = button.getBoundingClientRect();
     Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
@@ -2607,9 +2611,12 @@ async function openClaude(workspace, chat) {
       const claude = await attachTo(workspace, chat, session, given);
       try {
         // The menus offer what this Claude Code knows, from now on and after a reload.
+        // Models kept from the chat before give way to this answer, and lose their mark; one that
+        // names none leaves them, marked.
         const kept = await claude.initialize();
         if (kept.length) {
           chat.models = kept;
+          delete chat.modelsKept;
           saveChat(name, chat);
           if (selected?.name === name && chats[name] === chat) showOptions(chat);
         }
@@ -2872,7 +2879,9 @@ function newChat() {
   ending?.catch((e) => alert(`Claude Code of ${name} may run on as Session ${(claude ?? unheld).session}: ${e.message ?? e}\nThe list of Sessions ends it.`));
   const options = { ...optionsOf(before) };
   options.mode ||= presetMode;
-  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model, models: before.models };
+  // The models of the chat before are offered, marked as such, until its own Claude Code answers.
+  const models = before.models ? { models: before.models, modelsKept: true } : {};
+  chats[name] = { form: 2, conversation: null, messages: [], options, model: before.model, ...models };
   delete histories[name];
   delete conversationStates[name];
   saveChat(name, chats[name]);
