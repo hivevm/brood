@@ -463,8 +463,9 @@ The files and processes services ride the same tunnel (G-7):
    such ends it
    ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
-   `--allow-host-ports`
-   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). An `appPort` that
+   `--allow-host-ports` or `allowHostPorts`; without it, `decide_step` refuses a new container of a
+   Git URL that names them, and the refusal `CoreError::HostPorts` carries the ports
+   ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). An `appPort` that
    names a host address is exposed there for a local folder, and for a Git URL only with
    `--allow-exposure`; without it, a new container of a Git URL serves the port on `127.0.0.1` and
    the phase `not-applied` says so, and a start of an existing one that exposes is refused

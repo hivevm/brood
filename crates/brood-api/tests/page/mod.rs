@@ -1109,6 +1109,82 @@ async fn a_start_of_a_git_url_refused_for_its_command_on_the_host_shows_the_comm
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_host_ports_are_shown_with_one_button_at_a_new_start_and_at_start() {
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    let (home, _, claude) = conversations("page-host-ports");
+    let fake = Fake::with(TWO);
+    // The fake's containers answer with the labels of a Git URL's one made with the permission.
+    let held = [("brood.host-ports", "9222"), ("brood.from-url", "true")];
+    let labels = held.map(|(k, v)| (k.to_string(), v.to_string()));
+    fake.labels.lock().unwrap().extend(labels);
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "host-ports").await else {
+        return;
+    };
+    let url = "https://example.com/team/ports.git";
+    let into = super::clone_with(
+        "into-page-ports",
+        url,
+        r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+    );
+    // What the page asks of each start is kept, and still sent.
+    page.run(
+        "window.sent = []; const send = WebSocket.prototype.send; \
+         WebSocket.prototype.send = function (text) { sent.push(JSON.parse(text)); return send.call(this, text); }",
+    )
+    .await;
+    page.until(r#"document.getElementById("new") !== null && document.readyState === "complete""#)
+        .await;
+    page.run(r#"document.getElementById("new").click()"#).await;
+    page.run(&typed(url)).await;
+    page.run(&format!(
+        "document.getElementById('folder').value = {:?}; \
+         document.getElementById('start').requestSubmit()",
+        into.display().to_string()
+    ))
+    .await;
+    let asked = "document.getElementById('start-with-host-ports').offsetHeight > 0 && \
+                 document.getElementById('start-host-ports-list').textContent === '9222'";
+    page.until(asked).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(null))
+    );
+    page.run("document.getElementById('start-with-host-ports').click()")
+        .await;
+    let started = "document.getElementById('start-state').textContent === 'started' && \
+                   document.getElementById('start-host-ports').hidden";
+    page.until(started).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(true))
+    );
+
+    // Its container stopped, and *Start* asks again: the permission held for that start alone.
+    let item = r##"document.querySelector('#workspaces [data-name="ports"]')"##;
+    page.until(&format!("{item} !== null")).await;
+    fake.set_state("ports", "exited");
+    page.until(&format!("{item}.textContent.includes('exited')"))
+        .await;
+    page.run(&format!("{item}.click()")).await;
+    page.until("!document.getElementById('workspace').hidden")
+        .await;
+    page.run("document.getElementById('start-workspace').click()")
+        .await;
+    page.until(asked).await;
+    assert_eq!(
+        page.ask("sent.at(-1).allowHostPorts").await,
+        Ok(json!(null))
+    );
+    page.run("document.getElementById('start-with-host-ports').click()")
+        .await;
+    page.until(&format!(
+        "sent.at(-1).allowHostPorts === true && {item}.textContent.includes('running')"
+    ))
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not() {
     //! Verifies: API-workspace-rebuilt-from-its-definition G-38
     let (home, _, claude) = conversations("page-rebuild");

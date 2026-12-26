@@ -338,7 +338,8 @@ struct StartOptions {
     #[arg(long, value_name = "CHOICE")]
     git: Option<String>,
     /// Let a Git URL's Workspace reach the ports of this host's loopback that its
-    /// definition's customizations.brood.hostPorts names; read its definition first.
+    /// definition's customizations.brood.hostPorts names; read its definition first. Without
+    /// the option, a Git URL's start that reaches such a port is refused, and names it.
     #[arg(long)]
     allow_host_ports: bool,
     /// Let a Git URL's definition expose an appPort on the host address it names, such as

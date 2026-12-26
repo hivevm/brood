@@ -341,6 +341,38 @@ mod tests {
         assert!(error.to_string().contains("other.git"), "{error}");
     }
 
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-ports-allowed-per-start G-38
+    #[tokio::test]
+    async fn a_git_urls_rebuild_reaches_host_ports_only_with_their_permission() {
+        let (alpha, env) = source("clone-ports", IMAGE);
+        let url = "https://example.com/alpha.git";
+        let mark = clones::record(&env, url, Some(&alpha)).unwrap().unwrap();
+        std::fs::create_dir_all(alpha.join(".git")).unwrap();
+        let text = format!("[remote \"origin\"]\n\turl = {url}\n[brood]\n\tclone = {mark}\n");
+        std::fs::write(alpha.join(".git/config"), text).unwrap();
+        let backend = started(&alpha, &env).await;
+        define(
+            &alpha,
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+        );
+        let error = again(&backend, &env, Request::default(), false)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(&error, CoreError::HostPorts { ports, .. } if ports == &[9222]),
+            "{error:?}"
+        );
+        assert!(error.to_string().contains("--allow-host-ports"), "{error}");
+        // The old container stays.
+        assert!(calls(&backend).is_empty(), "{:?}", calls(&backend));
+        assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
+        let request = Request {
+            allow_host_ports: true,
+            ..Request::default()
+        };
+        again(&backend, &env, request, false).await.unwrap();
+    }
+
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
     #[tokio::test]
     async fn what_the_engine_takes_no_container_for_leaves_the_old_one() {

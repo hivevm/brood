@@ -203,10 +203,12 @@ beside the Workspace's name asks in each of these cases.
 
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
-of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
-`--allow-host-env`. The web UI offers the variables with a checkbox, and it shows the
-command with a button that runs it. It shows the addresses a container exposes on with a button
-that allows them, as `--allow-exposure` does. The container stays until then.
+of the host, the start is refused and asks, as `brood up` without `--allow-host-command`,
+`--allow-host-ports`, or `--allow-host-env` does. The web UI offers the variables with a checkbox,
+and it shows the command with a button that runs it. It shows the addresses a container exposes on
+with a button that allows them, as `--allow-exposure` does. It shows the ports of the host the
+Workspace reaches with a button that allows them all, as `--allow-host-ports` does. Each holds for
+that start alone. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -631,7 +633,7 @@ the host's access from it unless you ask
 | Any other mount of a host path outside the clone and the home, such as `source=/srv/data` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
 | `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
 | A mount of a folder `brood` of your configuration, cache, data, or state, or of one around it | refused | refused |
-| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
+| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports`, else refused with the ports named; the web UI asks with a button |
 | An `appPort` that names an address of the host, such as `"0.0.0.0:4320:4320"` | exposed there | only with `--allow-exposure`, else on `127.0.0.1` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -961,18 +963,24 @@ Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way 
 the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
 `socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
 Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
-only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error.
+only with `brood up --allow-host-ports`, or by the button *Allow them and start* of the web UI.
+Without it, the start of its new container is refused before anything is pulled or created, and
+names the ports
+([SEC-host-ports-allowed-per-start §4](adr/SEC-host-ports-allowed-per-start.md)). A port taken in
+the Workspace is shown with its error.
 A port where the container engine answers, such as a Docker that listens on `127.0.0.1:2375`, is
 refused and shown with its error, even where the engine starts after the Workspace reached the
-port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). An engine
+port, whoever allowed it
+([SEC-host-ports-allowed-per-start §6](adr/SEC-host-ports-allowed-per-start.md)). An engine
 that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
 `--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rebuild <name>`
-creates it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+creates it anew, for a Git URL whose definition still names host ports only with
+`--allow-host-ports`, and for a Git URL `brood up --allow-host-ports` starts it as it is.
 The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
 named, and the container reaches it once created anew
-([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
+([SEC-host-ports-allowed-per-start §4](adr/SEC-host-ports-allowed-per-start.md)).
 
 The port of a [collector](#telemetry-of-the-workspaces-own-software) on the host's loopback is held
 the same way, for every Workspace, a Git URL's included, and shown beside the others. It is no
