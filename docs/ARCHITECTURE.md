@@ -156,6 +156,11 @@ The seven crates and the edges allowed between them are
   by the kernel's reading and by the text's: a source an engine binds is judged by both, and a path
   Brood opens or names itself reads as the kernel resolves it
   ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
+  `mount_rules` alone calls the rules of a mount from the host, in one order for each source of a
+  start: the engine's socket, the home, the seed of Claude Code's plugins, the logins and git's
+  configuration, and a Git URL's host access, then the clones of other repositories it may
+  reach. It runs them within the start's `Budget`, and judges the Features' mounts once they are
+  fetched. Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module

@@ -2,14 +2,14 @@
 //! through the Backend (API-definition-subset-grown-by-adrs), and their record as container
 //! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Command, Definition, DefinitionError, Origin};
 
 use crate::aside::Aside;
 use crate::bounded::Budget;
-use crate::claude::{self, Login, Shared};
+use crate::claude::{Login, Shared};
 use crate::clones::{self, Provenance};
 use crate::git::{self, Target};
 use crate::host_access::{self, Allowed, HostAccess};
@@ -17,6 +17,7 @@ use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
 use crate::labels::{NAME_LABEL, SOURCE_LABEL, exposed_text};
 use crate::logins::{Logins, Source};
+use crate::mount_rules::{Checking, Own, reaches_clones};
 use crate::own_volume::Kind;
 use crate::settings::Filled;
 use crate::trust;
@@ -212,7 +213,7 @@ pub enum Trust {
 
 impl Trust {
     /// `error`, the refusal of a Definition for its logins, with why a matching entry gave none.
-    fn explain(&self, error: CoreError) -> CoreError {
+    pub(crate) fn explain(&self, error: CoreError) -> CoreError {
         match self {
             Self::Withheld(why) => match error {
                 CoreError::Logins { logins, message } => CoreError::Logins {
@@ -281,89 +282,6 @@ fn said(choice: &Logins) -> String {
     each.join(" and ")
 }
 
-/// Where the clone of a Git URL's Workspace lies.
-enum Own<'a> {
-    /// In the volume `dc-projects`, at this subpath.
-    Volume(&'a str),
-    /// In this folder of the host.
-    Folder(&'a Path),
-}
-
-/// Refuses a mount of `mounts` that reaches another clone in the volume: each mount of the volume
-/// but the one of the own clone, whose whole subfolder it names. One below that is refused too,
-/// since the engine follows a link there into another clone
-/// (SEC-logins-host-or-none §17).
-fn refuse_volume_of_clones<'a>(
-    mounts: impl IntoIterator<Item = &'a crate::Mount>,
-    own: Option<&str>,
-) -> Result<(), CoreError> {
-    for mount in mounts {
-        let of_clones =
-            mount.kind == crate::MountKind::Volume && mount.source.as_deref() == Some(git::VOLUME);
-        if of_clones && (own.is_none() || mount.subpath.as_deref() != own) {
-            return Err(refuse(format!(
-                "the mount {} → {} reaches the place of other repositories' clones; a Git URL's \
-                  Workspace gets its own clone alone, so drop that mount",
-                git::VOLUME,
-                mount.target
-            )));
-        }
-    }
-    Ok(())
-}
-
-/// Why a Git URL's `definition` reaches the clones of other repositories, where a mount of it does:
-/// in the volume, and by a path of the host, whatever the logins. There, that is another recorded
-/// clone, a folder that holds the own one, where the next clone may land, and the folder the
-/// settings clone into (SEC-logins-host-or-none §17).
-async fn reaches_clones<B: Backend>(
-    backend: &B,
-    definition: &Definition,
-    own: Own<'_>,
-    filled: &Filled,
-    env: &(dyn Fn(&str) -> Option<String> + Sync),
-) -> Result<Option<String>, CoreError> {
-    let mounts = || std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
-    let (subpath, own) = match own {
-        Own::Volume(name) => (Some(name), None),
-        Own::Folder(folder) => (None, Some(folder)),
-    };
-    let named = |why: String| Some(format!("{}: {why}", definition.file.display()));
-    if let Err(e) = refuse_volume_of_clones(mounts(), subpath) {
-        return Ok(named(e.to_string()));
-    }
-    // What lies in the own clone reaches no other.
-    let paths: Vec<_> = mounts()
-        .filter_map(|m| Some((m, crate::paths::by_its_text(crate::host_path(m)?))))
-        .filter(|(_, path)| !own.is_some_and(|own| path.starts_with(own)))
-        .collect();
-    if paths.is_empty() {
-        return Ok(None);
-    }
-    let volume = backend.volumes().await?.into_iter();
-    let volume = volume.filter(|v| v.name == git::VOLUME && !v.mountpoint.is_empty());
-    let clones: Vec<PathBuf> = clones::folders(env)?
-        .into_iter()
-        .chain(volume.map(|v| PathBuf::from(v.mountpoint)))
-        .chain(filled.clones_in.clone())
-        .chain(own.map(Path::to_path_buf))
-        .map(|folder| crate::paths::as_the_kernel(&folder))
-        .collect();
-    let reached = paths.iter().find_map(|(mount, path)| {
-        let reaches = |c: &&PathBuf| path.starts_with(c) || c.starts_with(path);
-        clones.iter().find(reaches).map(|clone| (mount, clone))
-    });
-    Ok(reached.and_then(|(mount, clone)| {
-        named(format!(
-            "the mount {} → {} reaches the place of other repositories' clones ({}); a Git URL's \
-             Workspace gets its own clone alone, so drop that mount",
-            mount.source.as_deref().unwrap_or_default(),
-            mount.target,
-            clone.display()
-        ))
-    }))
-}
-
 /// The folder of Claude Code's data that `claude.dataFolder` names, else its default
 /// (OPS-claude-data-kept-per-workspace §1).
 fn data_folder(filled: &Filled, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -426,7 +344,13 @@ async fn plan_folder_within(
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     let read = budget.read(folder, read_source).await?;
-    plan_read(read, env, from_url, settled, chosen)
+    let (prepared, definition) = prepare(read, env, from_url, settled, chosen)?;
+    let source = prepared.source.clone();
+    let owned = prepared.checking(env).owned();
+    let (definition, checked) = owned
+        .check_within(budget, &source, definition, Some(&source))
+        .await?;
+    Ok(prepared.planned(env, definition, checked))
 }
 
 /// What a plan reads of the folder `folder`: its source folder, and the files of its Definition or
@@ -450,52 +374,119 @@ fn read_source(folder: &Path) -> Result<SourceRead, CoreError> {
     Ok((source, name, files))
 }
 
-/// The plan of what `read_source` read.
+/// The plan of what `read_source` read, checked on this thread.
 fn plan_read(
+    read: SourceRead,
+    env: &dyn Fn(&str) -> Option<String>,
+    from_url: bool,
+    settled: Settled,
+    chosen: (Logins, Trust),
+) -> Result<Plan, CoreError> {
+    let (prepared, mut definition) = prepare(read, env, from_url, settled, chosen)?;
+    let source = prepared.source.clone();
+    let checked = prepared
+        .checking(env)
+        .check(&mut definition, Some(&source))?;
+    Ok(prepared.planned(env, definition, checked))
+}
+
+/// What a plan of a folder knows before the rules of its mounts run.
+struct Prepared {
+    source: PathBuf,
+    name: String,
+    read: Vec<String>,
+    choice: Logins,
+    trust: Trust,
+    from_url: bool,
+    request: Request,
+    filled: Filled,
+}
+
+/// The Definition `read_source` read, resolved, and what its check needs.
+fn prepare(
     (source, name, files): SourceRead,
     env: &dyn Fn(&str) -> Option<String>,
     from_url: bool,
     settled: Settled,
     (choice, trust): (Logins, Trust),
-) -> Result<Plan, CoreError> {
+) -> Result<(Prepared, Definition), CoreError> {
     let Settled { request, filled } = settled;
     let name = name?;
     let guard = LoginVariables::new(env, &choice);
     let files = files.map_err(|(file, e)| definition_error(&file, e))?;
     let file = files.file().to_path_buf();
-    let mut definition = files
+    let definition = files
         .resolve(&|name| guard.read(name))
         .map_err(|e| definition_error(&file, e))?;
-    let (logins, git_given, host_access) = Checking {
-        env,
-        read: guard.into_read(),
-        chosen: (&choice, &trust),
-        git: (git_of(&request, &filled), &filled.git_profiles),
-        allowed: from_url.then_some(&request.allowed),
-        data: filled.claude_data.as_deref(),
-    }
-    .check(&mut definition, Some(&source))?;
-    Ok(Plan {
-        git_copy: crate::git_config::HostCopy::of(env),
-        git_given,
-        held: crate::home::Held::of(env).with_data(data_folder(&filled, env).as_deref()),
+    let read = guard.into_read();
+    let prepared = Prepared {
+        source,
         name,
-        source: source.display().to_string(),
-        definition,
-        logins,
+        read,
         choice,
         trust,
-        programs: Programs::default(),
-        reaches_clones: None,
-        host_access,
-        volume_clone: false,
         from_url,
         request,
         filled,
-        display_reader: crate::display::Reader::default(),
-        host_folder: Some(source),
-        host_ids: HostIds::of_this_user(),
-    })
+    };
+    Ok((prepared, definition))
+}
+
+impl Prepared {
+    /// The step of the rules of a mount from the host, for this plan.
+    fn checking<'a>(&'a self, env: &'a dyn Fn(&str) -> Option<String>) -> Checking<'a> {
+        Checking {
+            env,
+            read: self.read.clone(),
+            chosen: (&self.choice, &self.trust),
+            git: (
+                git_of(&self.request, &self.filled),
+                &self.filled.git_profiles,
+            ),
+            allowed: self.from_url.then_some(&self.request.allowed),
+            data: self.filled.claude_data.as_deref(),
+        }
+    }
+
+    /// The plan, once its Definition is checked.
+    fn planned(
+        self,
+        env: &dyn Fn(&str) -> Option<String>,
+        definition: Definition,
+        (logins, git_given, host_access): crate::mount_rules::Checked,
+    ) -> Plan {
+        let Self {
+            source,
+            name,
+            choice,
+            trust,
+            from_url,
+            request,
+            filled,
+            ..
+        } = self;
+        Plan {
+            git_copy: crate::git_config::HostCopy::of(env),
+            git_given,
+            held: crate::home::Held::of(env).with_data(data_folder(&filled, env).as_deref()),
+            name,
+            source: source.display().to_string(),
+            definition,
+            logins,
+            choice,
+            trust,
+            programs: Programs::default(),
+            reaches_clones: None,
+            host_access,
+            volume_clone: false,
+            from_url,
+            request,
+            filled,
+            display_reader: crate::display::Reader::default(),
+            host_folder: Some(source),
+            host_ids: HostIds::of_this_user(),
+        }
+    }
 }
 
 /// The host's environment as a Definition reads it by `${localEnv:...}`, noting each variable of
@@ -529,98 +520,6 @@ impl<'a> LoginVariables<'a> {
             self.read.lock().unwrap().push(name.to_string());
         }
         (self.env)(name)
-    }
-}
-
-/// What the check of a Definition knows of its start: the host's environment, the variables of a
-/// login the Definition read, the logins chosen and why, and for a Git URL's Definition what the
-/// start allows of the host.
-struct Checking<'a> {
-    env: &'a dyn Fn(&str) -> Option<String>,
-    read: Vec<String>,
-    chosen: (&'a Logins, &'a Trust),
-    /// The git configuration the Workspace gets, and the git profiles of the settings
-    /// (SEC-git-config-in-a-volume §2).
-    git: (
-        crate::git_config::Git,
-        &'a BTreeMap<String, crate::git_config::Profile>,
-    ),
-    allowed: Option<&'a Allowed>,
-    /// The folder `claude.dataFolder` names, where it names one
-    /// (OPS-claude-data-kept-per-workspace §1).
-    data: Option<&'a Path>,
-}
-
-impl Checking<'_> {
-    /// Checks `definition` by the same steps for every source, before the engine creates anything
-    /// for the Workspace, and leaves out what Brood replaces: the engine's socket and the
-    /// Definition's own mounts of a login. Gives the logins the Workspace gets and, for a Git URL's
-    /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
-    /// asks of the host beyond what the start allows (SEC-logins-host-or-none §3, §4,
-    /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4). Refuses a mount of the
-    /// home, whatever the logins and the start allow (SEC-home-reached-by-named-folders).
-    fn check(
-        &self,
-        definition: &mut Definition,
-        clone: Option<&Path>,
-    ) -> Result<(Shared, crate::git_config::Given, Option<HostAccess>), CoreError> {
-        let (choice, trust) = self.chosen;
-        check_env_names(definition)?;
-        // The socket's mount is left out first, so that the logins do not judge it.
-        crate::socket::leave_out_engine_socket(definition, self.env)?;
-        // The home before the logins: no choice of logins lifts its refusal, so none is offered.
-        let data = self
-            .data
-            .map(Path::to_path_buf)
-            .or_else(|| crate::claude_data::default_folder(self.env));
-        crate::home::refuse(definition, self.env, clone, data.as_deref())?;
-        crate::claude_data::refuse_seed(definition)?;
-        self.refuse_logins(definition)
-            .map_err(|e| trust.explain(e))?;
-        let mut logins =
-            claude::apply(definition, self.env, choice).map_err(|e| trust.explain(e))?;
-        // Where the Workspace gets Claude Code's login, its data lies in a folder of its own over
-        // the host's folder (OPS-claude-data-kept-per-workspace §1, §4).
-        if let Some((host, target)) = logins.claude_base.clone() {
-            logins.claude_data = Some(crate::claude_data::Data {
-                folder: crate::claude_data::folder_of(self.data, self.env)?,
-                host,
-                target,
-            });
-        }
-        // git's configuration and `gh` as its helper, beside the logins
-        // (SEC-git-config-in-a-volume §9, §10, §11).
-        let gh = choice.gives(Login::Gh);
-        let git = crate::git_config::apply(definition, (&self.git.0, self.git.1), gh)?;
-        let Some(allowed) = self.allowed else {
-            return Ok((logins, git, None));
-        };
-        host_access::refuse_unfollowed(definition)?;
-        Ok((logins, git, host_access::beyond(definition, clone, allowed)))
-    }
-
-    /// Refuses `definition` where it read a variable of a login it does not get, before the engine
-    /// creates anything for the Workspace, naming each login that such a variable holds. A mount
-    /// that reaches a login was refused before, by the home's rule
-    /// (SEC-home-reached-by-named-folders).
-    fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
-        let read = &self.read;
-        let Some(name) = read.first() else {
-            return Ok(());
-        };
-        let of = |login: &Login| {
-            read.iter()
-                .any(|n| login.token_variables().contains(&n.as_str()))
-        };
-        Err(CoreError::Logins {
-            logins: Login::ALL.into_iter().filter(of).collect(),
-            message: format!(
-                "{}: ${{localEnv:{name}}} reads a login of the host, which this Workspace does not \
-                 get; --logins (logins in the API) names the logins it gets, with `--logins host` \
-                 the host's own; read the definition first",
-                definition.file.display()
-            ),
-        })
     }
 }
 
@@ -1040,7 +939,16 @@ pub(crate) async fn plan_clone<B: Backend>(
     budget.read(folder, refuse_links_to_definition).await?;
     let mut plan = plan_folder_within(budget, folder, env, true, settled, chosen).await?;
     let own = Own::Folder(Path::new(&plan.source));
-    plan.reaches_clones = reaches_clones(backend, &plan.definition, own, &plan.filled, env).await?;
+    plan.reaches_clones = reaches_clones(
+        backend,
+        (budget, folder),
+        &plan.definition,
+        &plan.logins.mounts,
+        own,
+        &plan.filled,
+        env,
+    )
+    .await?;
     Ok(plan)
 }
 
@@ -1265,8 +1173,9 @@ pub async fn plan_url_with<B: Backend>(
         }
     }
     let Settled { request, filled } = settled;
-    // A temporary: the check holds the host's environment, which crosses no await.
-    let (logins, git_given, host_access) = Checking {
+    // A temporary: the check holds the host's environment, which crosses no await, so its owned
+    // form runs within one budget of its own, named by the Definition's file.
+    let owned = Checking {
         env,
         read,
         chosen: (&choice, &trust),
@@ -1274,9 +1183,22 @@ pub async fn plan_url_with<B: Backend>(
         allowed: Some(&request.allowed),
         data: filled.claude_data.as_deref(),
     }
-    .check(&mut definition, None)?;
+    .owned();
+    let budget = Budget::default();
+    let file = definition.file.clone();
+    let (definition, (logins, git_given, host_access)) =
+        owned.check_within(&budget, &file, definition, None).await?;
     let own = Own::Volume(&name);
-    let reaches_clones = reaches_clones(backend, &definition, own, &filled, env).await?;
+    let reaches_clones = reaches_clones(
+        backend,
+        (&budget, &file),
+        &definition,
+        &logins.mounts,
+        own,
+        &filled,
+        env,
+    )
+    .await?;
     Ok(Plan {
         git_copy: crate::git_config::HostCopy::of(env),
         git_given,
@@ -1316,7 +1238,7 @@ pub(crate) fn taken(name: &str, other: &Workspace) -> CoreError {
 
 /// Refuses an environment name the engine cannot carry, or one the Brood Server would misread in
 /// `BROOD_UNSET`, before any call to the engine.
-fn check_env_names(d: &Definition) -> Result<(), CoreError> {
+pub(crate) fn check_env_names(d: &Definition) -> Result<(), CoreError> {
     let names = d
         .container_env
         .keys()
@@ -1570,7 +1492,8 @@ pub(crate) async fn bring_up<B: Backend>(
         // runs in it (SEC-home-reached-by-named-folders §5).
         let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
         let claude_data = kept.claude_data.clone();
-        plan.held.refuse(
+        crate::mount_rules::existing(
+            &plan.held,
             &plan.name,
             &plan.definition.file,
             &info.binds,
@@ -1998,7 +1921,7 @@ async fn create<B: Backend>(
     }
     if plan.from_url {
         let own = plan.volume_clone.then_some(plan.name.as_str());
-        refuse_volume_of_clones(&derived.mounts, own)?;
+        crate::mount_rules::features(&derived.mounts, own)?;
     }
     for line in derived.not_applied {
         progress(Phase::NotApplied(line));
@@ -2067,8 +1990,12 @@ async fn create<B: Backend>(
     }
     let replace = async {
         if plan.from_url {
-            host_access::refuse_moved(&plan.definition)?;
+            crate::mount_rules::moved(&plan.definition)?;
         }
+        // Every source's mounts are judged once more, Brood's own among them, before a volume or
+        // container of it is made, or an old container goes (SEC-host-paths-as-kernel-resolves §4).
+        let made = (&container_spec.mounts[..], &container_spec.labels);
+        crate::mount_rules::new_container(&plan.held, &plan.name, &plan.definition, made)?;
         // The volume of git's configuration is made before any container mounts it, the trial's
         // included, so that the engine makes none without its label; it is written once no old
         // container runs on it (SEC-git-config-in-a-volume §5, §6).
@@ -2097,7 +2024,7 @@ async fn create<B: Backend>(
             let trial = backend.create(trial).await?;
             backend.remove(&trial).await?;
             if plan.from_url {
-                host_access::refuse_moved(&plan.definition)?;
+                crate::mount_rules::moved(&plan.definition)?;
             }
             backend.remove(&old.container).await?;
         }
@@ -2120,7 +2047,7 @@ async fn create<B: Backend>(
     // An old container that was not held still, that of a clone in the volume or one started since
     // the rebuild began, ran until now, and changes no link any more.
     if plan.from_url {
-        host_access::refuse_moved(&plan.definition)?;
+        crate::mount_rules::moved(&plan.definition)?;
     }
     // The old container is gone: the volume of git's configuration is written for the new one,
     // or goes where the new one has none (SEC-git-config-in-a-volume §6, §13).
@@ -6653,14 +6580,14 @@ pub(crate) mod tests {
             subpath: subpath.map(String::from),
             tmpfs: Default::default(),
         };
-        assert!(refuse_volume_of_clones(&[of(Some("hello"))], Some("hello")).is_ok());
+        assert!(crate::mount_rules::features(&[of(Some("hello"))], Some("hello")).is_ok());
         for (mount, own) in [
             (of(None), Some("hello")),
             (of(Some("other")), Some("hello")),
             (of(Some("hello/link")), Some("hello")),
             (of(None), None),
         ] {
-            assert!(refuse_volume_of_clones(&[mount], own).is_err());
+            assert!(crate::mount_rules::features(&[mount], own).is_err());
         }
         let _ = std::fs::remove_dir_all(&outside);
         let _ = std::fs::remove_dir_all(&home);
@@ -6893,6 +6820,142 @@ pub(crate) mod tests {
         )
         .unwrap();
         clone.parent().unwrap().to_path_buf()
+    }
+
+    /// A `GH_CONFIG_DIR` of `<outside>/l/..`, `l` a link to `<home>/gh/l`. Its text names
+    /// `<outside>/hosts.yml`, the kernel `<home>/gh/hosts.yml`, so its mount passes as Brood's own by
+    /// neither: only the check before the create refuses it (SEC-host-paths-as-kernel-resolves §2,
+    /// §4).
+    pub(crate) fn gh_config_through_a_link(home: &Path, case: &str) -> String {
+        let outside =
+            std::env::temp_dir().join(format!("brood-ws-gh-outside-{case}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&outside);
+        std::fs::create_dir_all(&outside).unwrap();
+        let inside = home.join("gh/l");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::os::unix::fs::symlink(&inside, outside.join("l")).unwrap();
+        outside.join("l/..").display().to_string()
+    }
+
+    /// `env` with `GH_CONFIG_DIR` set to `gh`.
+    fn with_gh_config(
+        env: impl Fn(&str) -> Option<String> + Sync,
+        gh: String,
+    ) -> impl Fn(&str) -> Option<String> + Sync {
+        move |name: &str| match name {
+            "GH_CONFIG_DIR" => Some(gh.clone()),
+            name => env(name),
+        }
+    }
+
+    /// Asserts that `result` is the refusal of the new container of `name` before its create, and
+    /// that the engine created no container of that Workspace: a clone's helpers are none.
+    fn refused_before_the_create(result: Result<Up, CoreError>, backend: &FakeBackend, name: &str) {
+        let error = result.unwrap_err().to_string();
+        let said = format!("the new container of '{name}' would bind");
+        assert!(error.contains(&said), "{error}");
+        assert!(
+            !created_of(backend, name),
+            "{:?}",
+            backend.calls.lock().unwrap()
+        );
+    }
+
+    /// Whether the engine created a container of the Workspace `name`.
+    fn created_of(backend: &FakeBackend, name: &str) -> bool {
+        let created = backend.created.lock().unwrap();
+        created
+            .iter()
+            .any(|spec| spec.labels.get(NAME_LABEL).map(String::as_str) == Some(name))
+    }
+
+    fn gh_asked() -> Request {
+        Request {
+            logins: Some(Logins::parse("host:gh").unwrap()),
+            ..Request::default()
+        }
+    }
+
+    // Verifies: SEC-host-paths-as-kernel-resolves
+    #[tokio::test]
+    async fn a_local_folders_login_mount_that_passes_by_one_reading_is_refused_before_the_create() {
+        let (home, env) = env_with_home("gh-link-folder");
+        let env = with_gh_config(env, gh_config_through_a_link(&home, "folder"));
+        let alpha = folder("gh-link-folder", "alpha", IMAGE);
+        let backend = FakeBackend::default();
+        let source = alpha.display().to_string();
+        let up = || Ok(&backend);
+        let result = start(up, &source, None, "1:1", &env, gh_asked(), &|_| {}).await;
+        refused_before_the_create(result, &backend, "alpha");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-paths-as-kernel-resolves
+    #[tokio::test]
+    async fn a_volume_clones_login_mount_that_passes_by_one_reading_is_refused_before_the_create() {
+        let (home, env) = env_with_home("gh-link-volume");
+        let env = with_gh_config(env, gh_config_through_a_link(&home, "volume"));
+        let backend = volume_with_definition(false);
+        let up = || Ok(&backend);
+        let result = start(up, URL, None, "1:1", &env, gh_asked(), &|_| {}).await;
+        refused_before_the_create(result, &backend, "hello");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The clone of `URL` in `root`, recorded and marked, so that a start trusts it with `logins`.
+    fn trusted_clone(root: &Path, env: &dyn Fn(&str) -> Option<String>) {
+        let clone = root.join("hello");
+        let mark = clones::record(env, URL, Some(&clone)).unwrap().unwrap();
+        let config = clone.join(".git/config");
+        let text = std::fs::read_to_string(&config).unwrap();
+        std::fs::write(&config, format!("{text}[brood]\n\tclone = {mark}\n")).unwrap();
+    }
+
+    // Verifies: SEC-host-paths-as-kernel-resolves
+    #[tokio::test]
+    async fn a_host_clones_login_mount_that_passes_by_one_reading_is_refused_before_the_create() {
+        let (home, env) = env_with_home("gh-link-into");
+        let env = with_gh_config(env, gh_config_through_a_link(&home, "into"));
+        let root = cloned_into("gh-link-into", IMAGE);
+        trusted_clone(&root, &env);
+        let backend = FakeBackend::default();
+        let up = || Ok(&backend);
+        let request = trusting(Logins::parse("host:gh").unwrap());
+        let result = start(up, URL, Some(&root), "1:1", &env, request, &|_| {}).await;
+        refused_before_the_create(result, &backend, "hello");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    // Verifies: SEC-host-paths-as-kernel-resolves SEC-logins-host-or-none
+    #[tokio::test]
+    async fn a_host_clones_login_folder_in_another_clone_is_refused_at_its_check() {
+        let (home, env) = env_with_home("login-in-clone");
+        // `CLAUDE_CONFIG_DIR` lies in another recorded clone.
+        let other = home.join("other");
+        std::fs::create_dir_all(other.join(".git")).unwrap();
+        let other_url = "https://example.com/team/other.git";
+        clones::record(&env, other_url, Some(&other)).unwrap();
+        std::fs::create_dir_all(other.join("claude")).unwrap();
+        let claude = other.join("claude").display().to_string();
+        let env = move |name: &str| match name {
+            "CLAUDE_CONFIG_DIR" => Some(claude.clone()),
+            name => env(name),
+        };
+        let root = cloned_into("login-in-clone", IMAGE);
+        trusted_clone(&root, &env);
+        let backend = FakeBackend::default();
+        let up = || Ok(&backend);
+        let request = trusting(Logins::parse("host:claude").unwrap());
+        let result = start(up, URL, Some(&root), "1:1", &env, request, &|_| {}).await;
+        let error = result.unwrap_err().to_string();
+        let said = "reaches the place of other repositories' clones";
+        assert!(error.contains(said), "{error}");
+        assert!(
+            !created_of(&backend, "hello"),
+            "{:?}",
+            backend.calls.lock().unwrap()
+        );
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     // Verifies: SEC-engine-socket-kept-out Q-1
@@ -8392,8 +8455,8 @@ pub(crate) mod tests {
         })
         .await;
         // After its first read the folder is read for its links, for its GitHub remote, for its
-        // Definition, and for the container it has; each is given up.
-        assert_eq!(failed, 4);
+        // Definition, for the rules of its mounts, and for the container it has; each is given up.
+        assert_eq!(failed, 5);
     }
 
     // Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets
@@ -8417,8 +8480,9 @@ pub(crate) mod tests {
             .await
         })
         .await;
-        // After the folder is made: its `.git/config`, its links, and its Definition.
-        assert_eq!(failed, 3);
+        // After the folder is made: its `.git/config`, its links, its Definition, the rules of its
+        // mounts, and the clones of other repositories they may reach.
+        assert_eq!(failed, 5);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

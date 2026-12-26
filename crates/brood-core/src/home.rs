@@ -202,6 +202,52 @@ impl Held {
         workspace: Option<&Path>,
         claude_data: Option<&Path>,
     ) -> Result<(), CoreError> {
+        let refused = self.refused(name, binds, workspace, claude_data);
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CoreError::Workspace(format!(
+            "the container of '{name}' was created with mounts that no Workspace may have now: \
+             {}; it starts no more, since only a new container applies the rule: `brood rebuild \
+             {name}` makes it anew from {}, where such a mount is refused by name; drop it there, \
+             or move its folder out of the home",
+            refused.join("; "),
+            definition.display()
+        )))
+    }
+
+    /// Refuses the create of the new container of the Workspace `name` whose binds are `binds`
+    /// (source, target), every source of the start among them, where one is let pass by no rule of
+    /// clauses 1 to 4; Brood's own pass by clause 4 (SEC-host-paths-as-kernel-resolves §4, §8).
+    pub(crate) fn refuse_new(
+        &self,
+        name: &str,
+        definition: &Path,
+        binds: &[(String, String)],
+        workspace: Option<&Path>,
+        claude_data: Option<&Path>,
+    ) -> Result<(), CoreError> {
+        let refused = self.refused(name, binds, workspace, claude_data);
+        if refused.is_empty() {
+            return Ok(());
+        }
+        Err(CoreError::Workspace(format!(
+            "{}: the new container of '{name}' would bind {}, which no Workspace may reach; no \
+             choice of logins or --allow-host-path lifts that; drop the mount, or move its folder \
+             out of the home",
+            definition.display(),
+            refused.join("; ")
+        )))
+    }
+
+    /// Each of `binds` that no rule of clauses 1 to 4 lets pass, with why, as a sentence.
+    fn refused(
+        &self,
+        name: &str,
+        binds: &[(String, String)],
+        workspace: Option<&Path>,
+        claude_data: Option<&Path>,
+    ) -> Vec<String> {
         // The folder of this Workspace's own, where it was when the container was created: the
         // setting may have moved since (OPS-claude-data-kept-per-workspace §2).
         // Its record lies beside it, so that no label names a folder of another kind.
@@ -265,7 +311,7 @@ impl Held {
                 || data
         };
         let workspace = workspace.map(as_the_kernel);
-        let refused: Vec<String> = binds
+        binds
             .iter()
             .filter(|(source, target)| !brood_own(Path::new(source), target))
             .filter_map(|(source, target)| {
@@ -285,18 +331,7 @@ impl Held {
                 )?;
                 Some(format!("{source} → {target} {why}"))
             })
-            .collect();
-        if refused.is_empty() {
-            return Ok(());
-        }
-        Err(CoreError::Workspace(format!(
-            "the container of '{name}' was created with mounts that no Workspace may have now: \
-             {}; it starts no more, since only a new container applies the rule: `brood rebuild \
-             {name}` makes it anew from {}, where such a mount is refused by name; drop it there, \
-             or move its folder out of the home",
-            refused.join("; "),
-            definition.display()
-        )))
+            .collect()
     }
 }
 

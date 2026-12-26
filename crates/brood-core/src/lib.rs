@@ -22,6 +22,7 @@ pub mod host_copy;
 pub mod ids;
 pub mod labels;
 pub mod logins;
+mod mount_rules;
 pub mod opener;
 pub mod own_volume;
 mod paths;

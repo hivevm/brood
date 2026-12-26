@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::Definition;
 
 use crate::CoreError;
-use crate::paths::{by_its_text, unfollowed};
+use crate::paths::{as_the_kernel, unfollowed};
 
 /// What a start allows by name, for this start alone (§4, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,19 +31,20 @@ pub struct HostAccess {
 }
 
 /// What `definition`, of a Git URL whose clone lies at `clone` on this host, or in the volume
-/// without one, asks of the host beyond `allowed`. Each mount of a host path gets the resolved path
-/// that was compared as its source (§4), and what lies in the clone asks for nothing. To be asked
+/// without one, asks of the host beyond `allowed`. Each mount of a host path gets the path the
+/// kernel resolves as its source, which is the path compared (§4;
+/// SEC-host-paths-as-kernel-resolves §2), and what lies in the clone asks for nothing. To be asked
 /// once Brood left out the mounts it replaces, and `refuse_unfollowed` let the others pass.
-pub fn beyond(
+pub(crate) fn beyond(
     definition: &mut Definition,
     clone: Option<&Path>,
     allowed: &Allowed,
 ) -> Option<HostAccess> {
-    let allowed_paths: Vec<PathBuf> = allowed.paths.iter().map(|p| by_its_text(p)).collect();
+    let allowed_paths: Vec<PathBuf> = allowed.paths.iter().map(|p| as_the_kernel(p)).collect();
     let mut paths = BTreeMap::new();
     let own = std::iter::once(&mut definition.workspace_mount).chain(&mut definition.mounts);
     for mount in own {
-        let Some(path) = crate::host_path(mount).map(by_its_text) else {
+        let Some(path) = crate::host_path(mount).map(as_the_kernel) else {
             continue;
         };
         mount.source = Some(path.display().to_string());
@@ -139,7 +140,7 @@ pub(crate) fn refuse_unfollowed(definition: &Definition) -> Result<(), CoreError
 pub(crate) fn refuse_moved(definition: &Definition) -> Result<(), CoreError> {
     refuse_unfollowed(definition)?;
     for (mount, source) in from_host(definition) {
-        let now = by_its_text(source);
+        let now = as_the_kernel(source);
         if now != source {
             let why = format!(
                 "leads to {} since brood checked it; something changed a link meanwhile",
@@ -358,6 +359,38 @@ mod tests {
         for path in ["missing", "missing/below", "file", "dangling/../missing"] {
             assert!(!refused(path), "{path}");
         }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_path_is_asked_for_and_mounted_where_the_kernel_resolves_it() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        // `<clone>/l/..`, with `l` a link out of the clone: its text names the clone, which asks
+        // for nothing; the kernel names the folder that holds the link's target, which is asked
+        // for, and mounted as the path compared.
+        let root = std::env::temp_dir().join(format!("brood-access-dots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("clone")).unwrap();
+        std::fs::create_dir_all(root.join("data/inner")).unwrap();
+        let root = std::fs::canonicalize(&root).unwrap();
+        std::os::unix::fs::symlink(root.join("data/inner"), root.join("clone/l")).unwrap();
+        let clone = root.join("clone");
+        let text = format!(
+            r#"{{ "image": "debian", "mounts": ["type=bind,source={}/l/..,target=/d"] }}"#,
+            clone.display()
+        );
+        let file = clone.join(".devcontainer.json");
+        let mut definition = brood_devcontainer::resolve(&clone, &file, &text, &|_| None).unwrap();
+        let asked = beyond(&mut definition, Some(&clone), &Allowed::default()).unwrap();
+        let data = root.join("data");
+        assert_eq!(asked.paths.keys().collect::<Vec<_>>(), [&data]);
+        assert_eq!(definition.mounts[0].source.as_deref(), data.to_str());
+        let allowed = Allowed {
+            paths: vec![clone.join("l/..")],
+            env: Vec::new(),
+        };
+        let mut definition = brood_devcontainer::resolve(&clone, &file, &text, &|_| None).unwrap();
+        assert!(beyond(&mut definition, Some(&clone), &allowed).is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 

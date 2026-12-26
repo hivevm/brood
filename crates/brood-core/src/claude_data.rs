@@ -708,7 +708,7 @@ fn bind(source: &Path, target: String, read_only: bool) -> Mount {
 }
 
 /// Refuses a Definition that mounts at the seed's place, or sets the seed's variable (§6).
-pub fn refuse_seed(definition: &Definition) -> Result<(), CoreError> {
+pub(crate) fn refuse_seed(definition: &Definition) -> Result<(), CoreError> {
     let file = definition.file.display();
     let seed = crate::paths::without_single_dots(SEED_TARGET);
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
