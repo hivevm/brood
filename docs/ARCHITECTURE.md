@@ -734,24 +734,28 @@ then stops the container through the Backend, and keeps it and the file of the c
 The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
-`brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's choices by `Kept::read`, and carries
-over what `Kept::again` names of them, the logins, git configuration, and display; the list of
-Workspaces reports the same as `again` for the web UI's start where the container is gone. It
-plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
-after the refusals of a start, as a new Workspace whatever state the old container is in. The
-request of a rebuild holds no mark of one: what differs reaches those steps as
-`workspace::Replacing`, the old container, the images set aside, and its display. The label
-`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which
-needs no permission for the host. Once the image is there, it creates the volumes
-`brood-git-<name>` and `brood-claude-<name>` where the new container mounts them, each with the
-label `brood.source`, so that the engine makes neither without it. Then it creates a container like
-the new one on trial and without the Workspace's labels, removes both it and the old one, writes
-git's configuration into its volume, and creates the new one. With `--no-cache`, the module
-`aside` moves the tags of its images to names under `brood-replaced` meanwhile, and back where
-the rebuild fails. The API's `POST` on `rebuild` does the same with `force`, and answers with
-the messages of a start, one a line. The new container takes up the Workspace's folder of Claude
-Code's data, or its volume, as the old one had it
+`brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module `rebuild`
+of `brood-core` then reads the old container's choices by `Kept::read`, and carries over what
+`Kept::again` names of them, the logins, git configuration, and display; the list of Workspaces
+reports the same as `again` for the web UI's start where the container is gone. It plans its source
+by the steps of a start, and brings it up by `workspace::bring_up`, the steps after the refusals of
+a start, as a new Workspace whatever state the old container is in. The request of a rebuild holds
+no mark of one: what differs reaches those steps as `workspace::Replacing`, the old container, the
+images set aside, and its display. The label `brood.from-url` tells a Git URL's clone in a host
+folder from a folder the user named, which needs no permission for the host. A new container is made
+by four steps of `workspace`, in order. `prepare_image` makes the image, the security option of the
+host binds, and holds an old container that writes its clone on the host still. `prepare_volumes`
+judges the container's mounts once more by the rules of a mount from the host, then creates the
+volumes `brood-git-<name>` and `brood-claude-<name>` where the new container mounts them, each with
+the label `brood.source`, so that the engine makes neither without it. `replace_old` creates a
+container like the new one on trial and without the Workspace's labels, and removes both it and the
+old one; where it or the volumes fail, the old container held still runs on. `create_new` writes
+git's configuration into its volume, or removes the volume where the new one has none, forgets the
+old display, and creates the new one. With `--no-cache`, the module `aside` moves the tags of its
+images to names under `brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST`
+on `rebuild` does the same with `force`, and answers with the messages of a start, one a line. The
+new container takes up the Workspace's folder of Claude Code's data, or its volume, as the old one
+had it
 ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of

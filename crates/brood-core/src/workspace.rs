@@ -1743,7 +1743,9 @@ pub(crate) async fn bring_up<B: Backend>(
 
 /// Creates and starts the container of `plan`, its image pulled or built first, and returns its id.
 /// The container `replaced` goes once the engine took one like the new one. `aside` holds the
-/// images of a rebuild without the cache.
+/// images of a rebuild without the cache. It runs four steps in this order, each with what the one
+/// before it returns: `prepare_image`, `prepare_volumes`, `replace_old`, and `create_new`
+/// (API-workspace-rebuilt-from-its-definition §4).
 async fn create<B: Backend>(
     backend: &B,
     plan: &Plan,
@@ -1753,11 +1755,51 @@ async fn create<B: Backend>(
     aside: Option<&Aside>,
     progress: Progress<'_>,
 ) -> Result<String, CoreError> {
+    let writer = replaced.filter(|old| old.state == "running");
+    let writer = writer.map(|old| old.container.as_str());
+    let ready = prepare_image(
+        backend,
+        plan,
+        host_command,
+        display,
+        writer,
+        aside,
+        progress,
+    );
+    let ready = ready.await?;
+    let volumes = prepare_volumes(backend, plan, &ready).await;
+    replace_old(backend, plan, &ready, replaced, volumes).await?;
+    create_new(backend, plan, ready, replaced.is_some(), display, progress).await
+}
+
+/// What the new container of a plan is created from, once its image is there: its spec, the
+/// labels of Brood's that its image carries and the container was not given, the archive git's
+/// volume is written with, and the old container held still while it is replaced.
+struct Ready<'a> {
+    spec: ContainerSpec,
+    /// Each label of Brood's from the image that the container was not given, emptied.
+    foreign: HashMap<String, String>,
+    /// What the volume of git's configuration is written with; none without one.
+    git_archive: Option<Vec<u8>>,
+    /// The old container that writes to its clone on the host, held still from here on.
+    held: Option<&'a str>,
+}
+
+/// The first step of `create`: the image pulled or built, its Features installed, the host command
+/// run, the container's spec made with the display and the security option of its host binds, and
+/// an old `writer` of a clone on the host held still.
+async fn prepare_image<'a, B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    host_command: Option<&Command>,
+    display: &crate::display::Start,
+    writer: Option<&'a str>,
+    aside: Option<&Aside>,
+    progress: Progress<'_>,
+) -> Result<Ready<'a>, CoreError> {
     // The image of the Definition: pulled, or built from its Dockerfile where the engine
     // lacks it (ARC-images-built-from-dockerfile).
     let mut definition = plan.definition.clone();
-    let writer = replaced.filter(|old| old.state == "running");
-    let writer = writer.map(|old| old.container.as_str());
     if definition.build.is_some() {
         // A Definition from a Git URL reads nothing outside its clone into the build.
         let bounds = match &plan.kind {
@@ -1863,38 +1905,68 @@ async fn create<B: Backend>(
     if let Some(writer) = held {
         build::hold_still(backend, writer).await?;
     }
+    Ok(Ready {
+        spec: container_spec,
+        foreign,
+        git_archive,
+        held,
+    })
+}
+
+/// The second step of `create`: the container's mounts judged once more by the rules of a mount
+/// from the host, then the volumes of git's configuration and of Claude Code's data, made before
+/// any container mounts them, the trial's included.
+async fn prepare_volumes<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    ready: &Ready<'_>,
+) -> Result<(), CoreError> {
+    if plan.kind.from_url() {
+        crate::mount_rules::moved(&plan.definition)?;
+    }
+    // Every source's mounts are judged once more, Brood's own among them, before a volume or
+    // container of it is made, or an old container goes (SEC-host-paths-as-kernel-resolves §4).
+    let made = (&ready.spec.mounts[..], &ready.spec.labels);
+    crate::mount_rules::new_container(&plan.held, &plan.name, &plan.definition, made)?;
+    // The volume of git's configuration is made before any container mounts it, the trial's
+    // included, so that the engine makes none without its label; it is written once no old
+    // container runs on it (SEC-git-config-in-a-volume §5, §6).
+    // The image that writes it is pulled here too, so that a rebuild that cannot write it
+    // keeps its old container.
+    if ready.git_archive.is_some() {
+        Kind::Git.create(backend, &plan.name, &plan.source).await?;
+        crate::git_config::pull_writer(backend, &plan.name).await?;
+    }
+    // The volume of Claude Code's data is made before any container mounts it too, the
+    // trial's included, since the engine would make it without the label that the next start
+    // asks of it (OPS-claude-data-kept-per-workspace §3, §8).
+    if plan.logins.claude_volume.is_some() {
+        Kind::ClaudeData
+            .create(backend, &plan.name, &plan.source)
+            .await?;
+    }
+    Ok(())
+}
+
+/// The third step of `create`: the old container `replaced` goes, once a trial of the new one
+/// showed that the engine takes it. Where the `volumes` before it or this step fail, the old
+/// container held still is resumed.
+async fn replace_old<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    ready: &Ready<'_>,
+    replaced: Option<&Workspace>,
+    volumes: Result<(), CoreError>,
+) -> Result<(), CoreError> {
     let replace = async {
-        if plan.kind.from_url() {
-            crate::mount_rules::moved(&plan.definition)?;
-        }
-        // Every source's mounts are judged once more, Brood's own among them, before a volume or
-        // container of it is made, or an old container goes (SEC-host-paths-as-kernel-resolves §4).
-        let made = (&container_spec.mounts[..], &container_spec.labels);
-        crate::mount_rules::new_container(&plan.held, &plan.name, &plan.definition, made)?;
-        // The volume of git's configuration is made before any container mounts it, the trial's
-        // included, so that the engine makes none without its label; it is written once no old
-        // container runs on it (SEC-git-config-in-a-volume §5, §6).
-        // The image that writes it is pulled here too, so that a rebuild that cannot write it
-        // keeps its old container.
-        if git_archive.is_some() {
-            Kind::Git.create(backend, &plan.name, &plan.source).await?;
-            crate::git_config::pull_writer(backend, &plan.name).await?;
-        }
-        // The volume of Claude Code's data is made before any container mounts it too, the
-        // trial's included, since the engine would make it without the label that the next start
-        // asks of it (OPS-claude-data-kept-per-workspace §3, §8).
-        if plan.logins.claude_volume.is_some() {
-            Kind::ClaudeData
-                .create(backend, &plan.name, &plan.source)
-                .await?;
-        }
+        volumes?;
         // What only the engine's create refuses, such as a mount of a missing folder, shows on a
         // container that is no Workspace's and never starts. So the old one goes only once nothing
         // of the Definition can fail, and no two carry one Workspace's labels
         // (API-workspace-rebuilt-from-its-definition §4).
         if let Some(old) = replaced {
-            let mut trial = container_spec.clone();
-            trial.labels = foreign;
+            let mut trial = ready.spec.clone();
+            trial.labels = ready.foreign.clone();
             trial.labels.extend(crate::labels::of_helper("rebuild"));
             let trial = backend.create(trial).await?;
             backend.remove(&trial).await?;
@@ -1907,7 +1979,7 @@ async fn create<B: Backend>(
     }
     .await;
     if let Err(e) = replace {
-        if let Some(writer) = held
+        if let Some(writer) = ready.held
             && let Err(paused) = backend.unpause(writer).await
         {
             return Err(refuse(format!(
@@ -1916,7 +1988,26 @@ async fn create<B: Backend>(
         }
         return Err(e);
     }
-    if replaced.is_some() && !display.is_given() {
+    Ok(())
+}
+
+/// The fourth step of `create`: once the old container is gone, git's volume written for the new
+/// one or removed where it has none, the old display forgotten, and the new container created,
+/// started, and given what its remote user needs. `replaced` says whether an old one went.
+async fn create_new<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    ready: Ready<'_>,
+    replaced: bool,
+    display: &crate::display::Start,
+    progress: Progress<'_>,
+) -> Result<String, CoreError> {
+    let Ready {
+        spec: container_spec,
+        git_archive,
+        ..
+    } = ready;
+    if replaced && !display.is_given() {
         crate::display::forget(&plan.name);
     }
     // An old container that was not held still, that of a clone in the volume or one started since
@@ -1928,7 +2019,7 @@ async fn create<B: Backend>(
     // or goes where the new one has none (SEC-git-config-in-a-volume §6, §13).
     match git_archive {
         Some(archive) => crate::git_config::write_volume(backend, &plan.name, archive).await?,
-        None if replaced.is_some() => {
+        None if replaced => {
             if let Err(e) = Kind::Git.remove(backend, &plan.name).await {
                 progress(Phase::NotApplied(format!(
                     "the removal of the volume {}, which stays: {e}",
