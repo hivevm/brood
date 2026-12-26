@@ -939,7 +939,7 @@ fn update(
     change(&mut values)?;
     if values != before {
         // A link to a file elsewhere, such as one of a folder of dotfiles, stays a link.
-        let target = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
+        let target = crate::paths::existing(&named).unwrap_or_else(|_| named.clone());
         write_whole(&target, &values).map_err(failed)?;
     }
     // Checked only now: a file with two wrong values is mended one after the other, and the one

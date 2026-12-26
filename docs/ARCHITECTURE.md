@@ -152,7 +152,9 @@ The seven crates and the edges allowed between them are
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
   `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, and
-  counts a relative or empty variable as unset
+  counts a relative or empty variable as unset, and its module `paths` alone resolves a host path,
+  by the kernel's reading and by the text's: a source an engine binds is judged by both, and a path
+  Brood opens or names itself reads as the kernel resolves it
   ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one

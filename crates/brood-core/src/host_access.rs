@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::Definition;
 
 use crate::CoreError;
-use crate::claude::{resolved, unfollowed};
+use crate::paths::{by_its_text, unfollowed};
 
 /// What a start allows by name, for this start alone (§4, §7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,11 +39,11 @@ pub fn beyond(
     clone: Option<&Path>,
     allowed: &Allowed,
 ) -> Option<HostAccess> {
-    let allowed_paths: Vec<PathBuf> = allowed.paths.iter().map(|p| resolved(p)).collect();
+    let allowed_paths: Vec<PathBuf> = allowed.paths.iter().map(|p| by_its_text(p)).collect();
     let mut paths = BTreeMap::new();
     let own = std::iter::once(&mut definition.workspace_mount).chain(&mut definition.mounts);
     for mount in own {
-        let Some(path) = crate::host_path(mount).map(resolved) else {
+        let Some(path) = crate::host_path(mount).map(by_its_text) else {
             continue;
         };
         mount.source = Some(path.display().to_string());
@@ -139,7 +139,7 @@ pub(crate) fn refuse_unfollowed(definition: &Definition) -> Result<(), CoreError
 pub(crate) fn refuse_moved(definition: &Definition) -> Result<(), CoreError> {
     refuse_unfollowed(definition)?;
     for (mount, source) in from_host(definition) {
-        let now = resolved(source);
+        let now = by_its_text(source);
         if now != source {
             let why = format!(
                 "leads to {} since brood checked it; something changed a link meanwhile",

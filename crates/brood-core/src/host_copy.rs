@@ -104,12 +104,13 @@ impl Copies {
             )
         })?;
         let home = env("HOME").filter(|h| !h.is_empty());
-        let home = home.map(|h| crate::claude::resolved(Path::new(&h)));
+        let home = home.map(|h| crate::paths::as_the_kernel(Path::new(&h)));
         let path = env("PATH").unwrap_or_default();
-        // The file compares resolved, its own link included, as a mount's source does (§2).
+        // The file compares as the kernel resolves it, its own link included, since the host runs
+        // it (SEC-host-paths-as-kernel-resolves §7).
         let outside = |curl: &Path| {
             home.as_ref()
-                .is_some_and(|home| !crate::claude::resolved(curl).starts_with(home))
+                .is_some_and(|home| !crate::paths::as_the_kernel(curl).starts_with(home))
         };
         let curl = std::env::split_paths(&path)
             .map(|dir| dir.join("curl"))

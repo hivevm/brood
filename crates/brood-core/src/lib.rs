@@ -24,6 +24,7 @@ pub mod labels;
 pub mod logins;
 pub mod opener;
 pub mod own_volume;
+mod paths;
 mod place;
 pub mod rebuild;
 pub mod removal;
@@ -518,17 +519,6 @@ pub struct ContainerSpec {
 /// (SEC-home-reached-by-named-folders §1), and the engine's socket (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
-}
-
-/// A mount's target without `.`, a doubled slash, and a trailing slash: two targets are one where
-/// these are equal. The one rule for the place of a login (SEC-logins-host-or-none
-/// §3) and for a Feature's mount against the Definition's (API-definition-subset-grown-by-adrs §11).
-/// A `..` stays as written.
-pub fn mount_target(target: &str) -> PathBuf {
-    std::path::Path::new(target)
-        .components()
-        .filter(|c| *c != std::path::Component::CurDir)
-        .collect()
 }
 
 /// Gives `spec` the security option `label=disable` where one of its mounts binds a host path and

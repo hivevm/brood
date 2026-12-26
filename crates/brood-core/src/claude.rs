@@ -2,7 +2,7 @@
 //! own, or none (SEC-logins-host-or-none). They take the place of what the
 //! Definition mounts for them.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use brood_devcontainer::{Definition, Mount, MountKind};
 
@@ -106,60 +106,6 @@ pub struct Shared {
     pub claude_volume: Option<(String, String)>,
 }
 
-/// `path` without `.` and `..`, its deepest existing ancestor with its symbolic links resolved,
-/// and the rest as written: a folder that does not exist yet still compares by where it would lie.
-/// Paths compare with `..` removed (SEC-home-reached-by-named-folders §2): a `..` with no name
-/// before it is dropped, where `brood_devcontainer::normal` keeps it, since that one cleans paths
-/// that may be relative and must not climb out unseen. For an absolute path the two agree once
-/// links are resolved, as `/..` is `/`; only a relative path, a bind source of `share`, differs.
-pub(crate) fn resolved(path: &Path) -> PathBuf {
-    let lexical = without_dots(path);
-    let mut existing = lexical.as_path();
-    let mut rest = Vec::new();
-    loop {
-        if let Ok(real) = std::fs::canonicalize(existing) {
-            return rest.iter().rev().fold(real, |path, part| path.join(part));
-        }
-        match (existing.parent(), existing.file_name()) {
-            (Some(parent), Some(name)) => {
-                rest.push(name.to_os_string());
-                existing = parent;
-            }
-            _ => return lexical,
-        }
-    }
-}
-
-/// Where `resolved` cannot say where `path` ends on the host, and why: at a link that leads
-/// nowhere, or below a folder this user may not read. A part that does not exist yet is none.
-pub(crate) fn unfollowed(path: &Path) -> Option<(PathBuf, std::io::Error)> {
-    for existing in without_dots(path).ancestors() {
-        match std::fs::canonicalize(existing) {
-            Ok(_) => return None,
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound || existing.is_symlink() => {
-                return Some((existing.to_path_buf(), e));
-            }
-            Err(_) => {}
-        }
-    }
-    None
-}
-
-/// `path` without `.` and `..`, its links left as they are.
-fn without_dots(path: &Path) -> PathBuf {
-    let mut lexical = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                lexical.pop();
-            }
-            other => lexical.push(other),
-        }
-    }
-    lexical
-}
-
 /// The host's folder of `login`, or why there is none that the engine can bind (§3).
 fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<PathBuf, CoreError> {
     match login.host_folder(env) {
@@ -194,11 +140,13 @@ pub fn apply(
     // The mounts of the host's own folders, each with its login.
     let mut own: Vec<(Login, Mount)> = Vec::new();
     for mount in std::mem::take(&mut definition.mounts) {
-        let source = crate::host_path(&mount).map(resolved);
+        let source = crate::host_path(&mount).map(crate::paths::by_its_text);
         let login = source.and_then(|source| {
             let holds = |login: &Login| {
                 let folders = candidate_folders(*login, env);
-                folders.iter().any(|f| resolved(f) == source)
+                folders
+                    .iter()
+                    .any(|f| crate::paths::as_the_kernel(f) == source)
             };
             Login::ALL.into_iter().find(holds)
         });
@@ -259,9 +207,9 @@ pub fn apply(
         // Brood's own mount lies at the target, or for `gh` at `hosts.yml` in it (§3).
         let file_at = Path::new(&target).join(login.file()).display().to_string();
         let lies_there = |m: &Mount| {
-            let at = crate::mount_target(&m.target);
-            at == crate::mount_target(&target)
-                || (login == Login::Gh && at == crate::mount_target(&file_at))
+            let at = crate::paths::without_single_dots(&m.target);
+            at == crate::paths::without_single_dots(&target)
+                || (login == Login::Gh && at == crate::paths::without_single_dots(&file_at))
         };
         if lies_there(&definition.workspace_mount) {
             return Err(refuse(format!(
@@ -272,7 +220,10 @@ pub fn apply(
             )));
         }
         if let Some(added) = shared.mounts.iter().find(|m| {
-            let (a, b) = (crate::mount_target(&m.target), crate::mount_target(&target));
+            let (a, b) = (
+                crate::paths::without_single_dots(&m.target),
+                crate::paths::without_single_dots(&target),
+            );
             a.starts_with(&b) || b.starts_with(&a)
         }) {
             return Err(refuse(format!(
@@ -412,44 +363,6 @@ pub(crate) fn candidate_folders(
     }
     folders.retain(|f| f.is_absolute());
     folders
-}
-
-/// Creates each missing folder with the mode `0700`, since the engine binds no missing source
-/// (§3). A folder that exists keeps its mode; missing parents get the usual one.
-pub fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
-    use std::os::unix::fs::DirBuilderExt;
-    for folder in folders.iter().filter(|f| !f.exists()) {
-        if let Some(parent) = folder.parent() {
-            std::fs::create_dir_all(parent).map_err(CoreError::Io)?;
-        }
-        match std::fs::DirBuilder::new().mode(0o700).create(folder) {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(CoreError::Io(e));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
-/// Creates each of `files` that is missing, empty, with the mode `0600`; its folder is made first by
-/// [`create_missing`]. One that exists keeps what it holds and its mode (§3).
-pub fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
-    use std::os::unix::fs::OpenOptionsExt;
-    for file in files {
-        let made = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(file);
-        match made {
-            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => {
-                return Err(CoreError::Io(e));
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -780,24 +693,6 @@ pub(crate) mod tests {
         let shared = share(&d, &host(&vars)).unwrap();
         assert_eq!(shared.mounts[0].target, "/c", "{:?}", shared.mounts);
         assert_eq!(shared.replaced.len(), 1);
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_missing_folder_is_made_for_the_user_alone_and_an_existing_one_keeps_its_mode() {
-        use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("brood-login-mode-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let missing = root.join("home/.config/gh");
-        let parent = root.join("home/.config");
-        let existing = root.join("home/.claude");
-        std::fs::create_dir_all(&existing).unwrap();
-        std::fs::set_permissions(&existing, std::fs::Permissions::from_mode(0o755)).unwrap();
-        create_missing(&[missing.clone(), existing.clone()]).unwrap();
-        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode(&missing), 0o700);
-        assert_ne!(mode(&parent), 0o700);
-        assert_eq!(mode(&existing), 0o755);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

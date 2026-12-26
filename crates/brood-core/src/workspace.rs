@@ -334,7 +334,7 @@ async fn reaches_clones<B: Backend>(
     }
     // What lies in the own clone reaches no other.
     let paths: Vec<_> = mounts()
-        .filter_map(|m| Some((m, claude::resolved(crate::host_path(m)?))))
+        .filter_map(|m| Some((m, crate::paths::by_its_text(crate::host_path(m)?))))
         .filter(|(_, path)| !own.is_some_and(|own| path.starts_with(own)))
         .collect();
     if paths.is_empty() {
@@ -347,7 +347,7 @@ async fn reaches_clones<B: Backend>(
         .chain(volume.map(|v| PathBuf::from(v.mountpoint)))
         .chain(filled.clones_in.clone())
         .chain(own.map(Path::to_path_buf))
-        .map(|folder| claude::resolved(&folder))
+        .map(|folder| crate::paths::as_the_kernel(&folder))
         .collect();
     let reached = paths.iter().find_map(|(mount, path)| {
         let reaches = |c: &&PathBuf| path.starts_with(c) || c.starts_with(path);
@@ -396,7 +396,7 @@ pub(crate) fn plan_settled(
 /// it starts none: one spelling per folder, so that a trailing slash, `..`, or a symbolic link
 /// names the same source.
 pub fn source_folder(folder: &Path) -> Result<PathBuf, CoreError> {
-    let source = std::fs::canonicalize(folder)
+    let source = crate::paths::existing(folder)
         .map_err(|e| refuse(format!("{} is no folder: {e}", folder.display())))?;
     if !source.is_dir() {
         return Err(refuse(format!("{} is no folder", source.display())));
@@ -1072,7 +1072,7 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
     // refused before that.
     let (folder, links) = budget
         .read(source, |source| {
-            let folder = std::fs::canonicalize(source).ok();
+            let folder = crate::paths::existing(source).ok();
             let links = folder
                 .as_deref()
                 .is_some_and(|folder| refuse_links_to_definition(folder).is_err());
@@ -1112,7 +1112,7 @@ async fn container_of_clone<B: Backend>(
     source: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
 ) -> Result<Option<crate::ContainerSummary>, CoreError> {
-    let canonical = |source: &Path| Ok(std::fs::canonicalize(source).ok());
+    let canonical = |source: &Path| Ok(crate::paths::existing(source).ok());
     let Some(folder) = budget.read(source, canonical).await? else {
         return Ok(None);
     };
@@ -1138,7 +1138,7 @@ async fn plan_again<B: Backend>(
 ) -> Result<Plan, CoreError> {
     let folder = budget
         .read(source, |source| {
-            std::fs::canonicalize(source)
+            crate::paths::existing(source)
                 .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))
         })
         .await?;
@@ -1643,7 +1643,9 @@ pub(crate) async fn bring_up<B: Backend>(
                     .binds
                     .iter()
                     .map(|(source, _)| PathBuf::from(source))
-                    .filter(|source| source.parent().map(claude::resolved).as_deref() == Some(host))
+                    .filter(|source| {
+                        source.parent().map(crate::paths::as_the_kernel).as_deref() == Some(host)
+                    })
                     .collect();
                 remade = Some((host.to_path_buf(), own.clone(), at_top));
             }
@@ -2166,8 +2168,8 @@ async fn create<B: Backend>(
 
 /// Makes the login folders and files the engine needs: it binds no missing source.
 fn make_login_folders(plan: &Plan) -> Result<(), CoreError> {
-    claude::create_missing(&plan.logins.folders)?;
-    claude::create_missing_files(&plan.logins.files)
+    crate::paths::create_missing(&plan.logins.folders)?;
+    crate::paths::create_missing_files(&plan.logins.files)
 }
 
 /// How a start goes on with the Workspace of its name.
@@ -2314,10 +2316,10 @@ pub fn commands(
 
 /// Adds the Features' `mounts` to the Definition's. A mount of the Definition wins over a
 /// Feature's at the same target; returns a line naming each Feature's mount it took the place
-/// of. Targets compare by the one rule of `mount_target`, as the targets of the logins do
+/// of. Targets compare by `paths::without_single_dots`, as the targets of the logins do
 /// (API-definition-subset-grown-by-adrs §11).
 pub fn merge_mounts(mounts: &mut Vec<crate::Mount>, features: Vec<crate::Mount>) -> Vec<String> {
-    let target = |m: &crate::Mount| crate::mount_target(&m.target);
+    let target = |m: &crate::Mount| crate::paths::without_single_dots(&m.target);
     let mut not_applied = Vec::new();
     for mount in features {
         if mounts.iter().any(|m| target(m) == target(&mount)) {

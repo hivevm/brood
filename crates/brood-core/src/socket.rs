@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use brood_devcontainer::Definition;
 
-use crate::claude::resolved;
+use crate::paths::by_its_text;
 use crate::{CoreError, Mount};
 
 /// The engine's sockets on this host that exist: the one `DOCKER_HOST` names, and the places
@@ -40,7 +40,7 @@ fn sockets(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     }
     let mut found: Vec<PathBuf> = places
         .iter()
-        .filter_map(|p| std::fs::canonicalize(p).ok())
+        .filter_map(|p| crate::paths::existing(p).ok())
         .collect();
     found.sort();
     found.dedup();
@@ -94,7 +94,7 @@ fn leave_out_among(definition: &mut Definition, sockets: &[PathBuf]) -> Result<(
 fn reached<'s>(mount: &Mount, sockets: &'s [PathBuf]) -> Option<(PathBuf, &'s Path)> {
     // A mount from the host, by the one rule of `host_path`; a source that is no absolute path
     // reaches no socket the engine would mount (SEC-engine-socket-kept-out §1).
-    let source = resolved(crate::host_path(mount).filter(|s| s.is_absolute())?);
+    let source = by_its_text(crate::host_path(mount).filter(|s| s.is_absolute())?);
     let socket = sockets.iter().find(|s| s.starts_with(&source))?;
     Some((source, socket))
 }

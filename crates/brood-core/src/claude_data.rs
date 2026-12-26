@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
-use crate::claude::{Login, candidate_folders, resolved};
+use crate::claude::{Login, candidate_folders};
 use crate::own_volume::Kind;
+use crate::paths::as_the_kernel;
 
 /// Where the host's `plugins/` lies, read-only, as Claude Code's seed of plugins (§6).
 pub const SEED_TARGET: &str = "/brood/claude-plugins";
@@ -115,10 +116,10 @@ pub fn refused_folder(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Op
     if !folder.is_absolute() {
         return Some("it takes an absolute folder of the host".into());
     }
-    let folder = resolved(folder);
-    let overlap = |other: &Path| crate::home::overlap(&folder, &resolved(other));
+    let folder = as_the_kernel(folder);
+    let overlap = |other: &Path| crate::home::overlap(&folder, &as_the_kernel(other));
     if let Some(home) = crate::xdg::home(env)
-        && resolved(&home).starts_with(&folder)
+        && as_the_kernel(&home).starts_with(&folder)
     {
         return Some(format!("it is the home ({}) or holds it", home.display()));
     }
@@ -247,11 +248,11 @@ impl Data {
             None => None,
         };
         // The record first, so that no folder of a Workspace lies there without one (§3).
-        crate::claude::create_missing(std::slice::from_ref(&self.folder))?;
+        crate::paths::create_missing(std::slice::from_ref(&self.folder))?;
         std::fs::write(self.record(name), format!("{}\n", recorded(source)))
             .map_err(CoreError::Io)?;
         let own = self.of(name);
-        crate::claude::create_missing(std::slice::from_ref(&own))?;
+        crate::paths::create_missing(std::slice::from_ref(&own))?;
         let mut layout = Layout {
             folder: own.clone(),
             ..Layout::default()
@@ -271,7 +272,7 @@ impl Data {
             return Ok(layout);
         };
         let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
-        crate::claude::create_missing(&places)?;
+        crate::paths::create_missing(&places)?;
         let at = |entry: &str| format!("{}/{entry}", self.target.trim_end_matches('/'));
         for place in PLACES {
             layout.mounts.push(bind(&own.join(place), at(place), false));
@@ -342,7 +343,7 @@ pub(crate) fn refused_volume(name: &str, source: &str, holds: &str) -> CoreError
 /// missing, with what the host lacks of the places and the settings; a symbolic link among them is
 /// refused (§5, §6).
 fn base_entries(host: &Path) -> Result<Vec<String>, CoreError> {
-    crate::claude::create_missing(&[host.to_path_buf()])?;
+    crate::paths::create_missing(&[host.to_path_buf()])?;
     let mut entries = names(host)?;
     if let Some(link) = entries.iter().find(|(_, link)| *link) {
         return Err(CoreError::Workspace(format!(
@@ -394,7 +395,7 @@ fn make_missing(host: &Path) -> Result<(), CoreError> {
         .map(|f| host.join(f))
         .filter(|f| std::fs::symlink_metadata(f).is_err())
         .collect();
-    crate::claude::create_missing(&folders)?;
+    crate::paths::create_missing(&folders)?;
     for (file, content) in SETTINGS_FILES {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
@@ -461,10 +462,10 @@ impl Layout {
 /// its binds need and that folder or the host's folder `host` lost since: the engine binds no
 /// missing source (§5, §6). A container without the login binds neither (§8).
 pub fn remake(host: &Path, own: &Path) -> Result<(), CoreError> {
-    crate::claude::create_missing(&[host.to_path_buf()])?;
+    crate::paths::create_missing(&[host.to_path_buf()])?;
     make_missing(host)?;
     let places: Vec<PathBuf> = PLACES.iter().map(|p| own.join(p)).collect();
-    crate::claude::create_missing(&places)
+    crate::paths::create_missing(&places)
 }
 
 /// A folder of Claude Code's data in the data folder, as `brood claude-data ls` lists it (§11).
@@ -490,10 +491,10 @@ fn workspace_of<'a>(
     folder: &Path,
     workspaces: &'a [crate::workspace::Workspace],
 ) -> Option<&'a crate::workspace::Workspace> {
-    let folder = resolved(folder);
+    let folder = as_the_kernel(folder);
     workspaces.iter().find(|w| {
         let label = w.claude_data.as_deref().filter(|l| !l.is_empty());
-        label.is_some_and(|l| resolved(Path::new(l)) == folder)
+        label.is_some_and(|l| as_the_kernel(Path::new(l)) == folder)
     })
 }
 
@@ -709,10 +710,10 @@ fn bind(source: &Path, target: String, read_only: bool) -> Mount {
 /// Refuses a Definition that mounts at the seed's place, or sets the seed's variable (§6).
 pub fn refuse_seed(definition: &Definition) -> Result<(), CoreError> {
     let file = definition.file.display();
-    let seed = crate::mount_target(SEED_TARGET);
+    let seed = crate::paths::without_single_dots(SEED_TARGET);
     let own = std::iter::once(&definition.workspace_mount).chain(&definition.mounts);
     if let Some(mount) = own.into_iter().find(|m| {
-        let at = crate::mount_target(&m.target);
+        let at = crate::paths::without_single_dots(&m.target);
         at.starts_with(&seed) || seed.starts_with(&at)
     }) {
         return Err(CoreError::Workspace(format!(
