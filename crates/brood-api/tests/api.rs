@@ -4007,7 +4007,7 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
-    // It writes on only once its client is gone and the look for Sessions watches it.
+    // It writes on only once its client is gone, while the export still watches it.
     let go = scratch().join("headless-left-go");
     let _ = std::fs::remove_file(&go);
     let path = scratch().join("claude-headless-left");
@@ -4054,7 +4054,7 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
         }
         assert!(
             Instant::now() < deadline,
-            "the look for Sessions never took up the Session its client left"
+            "no watcher of the export follows the Session its client left"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
