@@ -1,12 +1,14 @@
 # The nuc the git hooks hand their work to (NUC-hooks-run-nuc §3): the minimum release, at least
 # the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of it, none
-# of which a project removes, and each rule of the list nuc carries for the template release.
-minimum = "0.13.0"
+# of which a project removes, each rule of the list nuc carries for the template release, and
+# comments/width, which this project turns on: a comment line of code holds to 100 columns.
+minimum = "0.15.0"
 rules = [
   "boundary/core",
   "budget/list",
   "budget/size",
   "checks/declared",
+  "comments/width",
   "devcontainer/definition",
   "devcontainer/git-settings",
   "devcontainer/lock",
@@ -65,10 +67,6 @@ not_gates = [".github/workflows/idle-tunnel.yml", ".github/workflows/release.yml
 # so the tables labelled "Setup " are left out.
 
 [[check]]
-label = "Claim self-test"
-run = ["bash", ".agents/skills/work-tickets/test-claim.sh"]
-
-[[check]]
 label = "Normalize map self-test (skill)"
 run = ["bash", ".agents/skills/normalize/test-remap.sh"]
 
@@ -81,9 +79,7 @@ label = "ShellCheck"
 run = [
   "shellcheck", "-x",
   ".agents/lib/bash.sh", ".agents/lib/pin.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".agents/lib/ticket.sh",
   ".agents/skills/normalize/remap.sh", ".agents/skills/normalize/test-remap.sh",
-  ".agents/skills/work-tickets/claim.sh", ".agents/skills/work-tickets/test-claim.sh",
   ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
 ]
 
