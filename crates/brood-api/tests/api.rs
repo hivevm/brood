@@ -4060,10 +4060,9 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     }
     std::fs::write(&go, "").unwrap();
     logged(&served, &received, &["after-the-client-left"]).await;
-    // The watcher that takes the Session up reads its kept output from the start, which it sends
-    // before the line after it, so the line sent before the client left arrives twice. The
-    // maintainer accepted the second copy for now; ticket 15 of one-place-per-concept removes it.
-    assert_eq!(times_logged(&received, "before-the-client-left"), 2);
+    // Each line reaches the collector once, whether it was written before the client left or
+    // after.
+    assert_eq!(times_logged(&received, "before-the-client-left"), 1);
     assert_eq!(times_logged(&received, "after-the-client-left"), 1);
 }
 

@@ -454,13 +454,13 @@ impl Telemetry {
 
     /// Marks the process Session `id` of `container` as one whose output `brood serve` sends
     /// itself, so that the watcher of Sessions passes it by. Returns whether it was new.
-    pub fn claim(&self, container: &str, id: u64) -> bool {
+    fn claim(&self, container: &str, id: u64) -> bool {
         self.own.lock().unwrap().insert((container.to_string(), id))
     }
 
     /// Releases the Session `id` of `container` once its exit was sent, after which it is not
     /// watched again.
-    pub fn release(&self, container: &str, id: u64) {
+    fn release(&self, container: &str, id: u64) {
         self.own
             .lock()
             .unwrap()
@@ -1004,9 +1004,7 @@ impl Stopped {
 /// is found running, every 2 seconds, and sends its output. A tunnel that fails is opened again
 /// after a wait that doubles up to a minute. The Sessions of the server it reached are
 /// forgotten, since a server started again numbers its Sessions anew. While no logs are sent, it
-/// holds no tunnel and looks for none. Its watcher leaves each exit to the clients of the Session,
-/// so that the export never decides when the Brood Server lets a Session go
-/// (API-sessions-resume-where-stopped §6).
+/// holds no tunnel and looks for none. It exports each Session by [`export_session`].
 async fn follow_sessions<S: Served>(
     shared: Arc<S>,
     telemetry: Arc<Telemetry>,
@@ -1036,13 +1034,7 @@ async fn follow_sessions<S: Served>(
                         if info.kind != "process" || info.started < since || info.exit.is_some() {
                             continue;
                         }
-                        let Some(claim) = Claim::of(&telemetry, &w.container, info.id) else {
-                            continue;
-                        };
-                        if let Ok(process) = open.watch_process(info.id).await {
-                            let process = process.leave_exit();
-                            tokio::spawn(send_process(claim, w.clone(), process));
-                        }
+                        export_session(&telemetry, open.clone_handle(), w.clone(), info.id).await;
                     }
                 }
                 Err(_) => {
@@ -1055,9 +1047,39 @@ async fn follow_sessions<S: Served>(
     }
 }
 
+/// Claims the process Session `id` of `w` for the export, watches it over `connection` from the
+/// start of its kept output, and sends its output and its exit from a task of its own
+/// (OPS-one-collector-shown-per-signal §6). That task holds `connection` and the claim until the
+/// Session ended or the watch broke, so that no claim outlives its watch. The watcher leaves the
+/// exit to the clients of the Session, so that the export never decides when the Brood Server lets
+/// a Session go (API-sessions-resume-where-stopped §6, API-chat-on-one-open-claude §4).
+///
+/// It does nothing where no logs are sent or the Session is claimed already, and returns once the
+/// watch attached or failed to.
+pub(crate) async fn export_session(
+    telemetry: &Arc<Telemetry>,
+    mut connection: brood_client::Connection,
+    w: brood_core::workspace::Workspace,
+    id: u64,
+) {
+    if !telemetry.logs_wanted() {
+        return;
+    }
+    let Some(claim) = Claim::of(telemetry, &w.container, id) else {
+        return;
+    };
+    if let Ok(process) = connection.observe_process(id).await {
+        tokio::spawn(async move {
+            // The connection holds the tunnel to the Brood Server until the Session ended.
+            let _connection = connection;
+            send_process(claim, w, process).await;
+        });
+    }
+}
+
 /// A process Session claimed for the export, released when this goes, also where the task that
 /// holds it is ended from outside.
-pub(crate) struct Claim {
+struct Claim {
     telemetry: Arc<Telemetry>,
     container: String,
     id: u64,
@@ -1065,7 +1087,7 @@ pub(crate) struct Claim {
 
 impl Claim {
     /// `None` where it is claimed already.
-    pub(crate) fn of(telemetry: &Arc<Telemetry>, container: &str, id: u64) -> Option<Self> {
+    fn of(telemetry: &Arc<Telemetry>, container: &str, id: u64) -> Option<Self> {
         telemetry.claim(container, id).then(|| Self {
             telemetry: telemetry.clone(),
             container: container.to_string(),
@@ -1081,7 +1103,7 @@ impl Drop for Claim {
 }
 
 /// Sends each line `process` writes, and its exit, as records of the Session `claim` names in `w`.
-pub(crate) async fn send_process(
+async fn send_process(
     claim: Claim,
     w: brood_core::workspace::Workspace,
     mut process: brood_client::Process,
@@ -1097,7 +1119,7 @@ pub(crate) async fn send_process(
 
 /// The lines of a process Session's output, sent as records
 /// (OPS-one-collector-shown-per-signal §6).
-pub(crate) struct SessionLines<'a> {
+struct SessionLines<'a> {
     telemetry: &'a Telemetry,
     workspace: String,
     container: String,
@@ -1106,11 +1128,7 @@ pub(crate) struct SessionLines<'a> {
 }
 
 impl<'a> SessionLines<'a> {
-    pub(crate) fn new(
-        telemetry: &'a Telemetry,
-        w: &brood_core::workspace::Workspace,
-        id: u64,
-    ) -> Self {
+    fn new(telemetry: &'a Telemetry, w: &brood_core::workspace::Workspace, id: u64) -> Self {
         Self {
             telemetry,
             workspace: w.name.clone(),
@@ -1139,7 +1157,7 @@ impl<'a> SessionLines<'a> {
     }
 
     /// Sends the lines `event` completes; `false` once it was the last.
-    pub(crate) fn event(&mut self, event: brood_client::ProcessEvent) -> bool {
+    fn event(&mut self, event: brood_client::ProcessEvent) -> bool {
         match event {
             brood_client::ProcessEvent::Stdout(data) => {
                 self.output(&data, false);

@@ -1936,14 +1936,12 @@ async fn claude<B: Backend>(
     let ran = async {
         let mut process = connection.run_session(&argv, &[], &folder, true).await?;
         let session = process.id();
-        // Its output is sent from here, where it is read, and the watcher of Sessions passes it
-        // by (OPS-one-collector-shown-per-signal §6). The claim goes with this read, also where
-        // the client leaves first, so that the look for Sessions takes the rest up.
-        let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
-        let mut claimed = telemetry.zip(session).and_then(|(t, id)| {
-            let claim = telemetry::Claim::of(t, &container, id)?;
-            Some((claim, telemetry::SessionLines::new(t, &workspace, id)))
-        });
+        // Exported from its start by a watcher of its own, before this reads anything, which goes
+        // on where the client leaves first (OPS-one-collector-shown-per-signal §6).
+        if let Some(id) = session {
+            let handle = connection.clone_handle();
+            telemetry::export_session(&shared.telemetry, handle, workspace, id).await;
+        }
         // Claude Code reads a piped input up to its end; it gets none.
         process.control().close_stdin().await?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
@@ -1955,11 +1953,7 @@ async fn claude<B: Backend>(
             into.extend_from_slice(&data[..data.len().min(room)]);
         };
         loop {
-            let event = process.next().await?;
-            if let (Some((_, lines)), Some(event)) = (claimed.as_mut(), event.clone()) {
-                lines.event(event);
-            }
-            match event {
+            match process.next().await? {
                 Some(ProcessEvent::Stdout(data)) => keep(&mut stdout, data),
                 Some(ProcessEvent::Stderr(data)) => keep(&mut stderr, data),
                 Some(ProcessEvent::Exit(status)) => {
@@ -1998,25 +1992,15 @@ async fn claude_detached<B: Backend>(
 ) -> Result<u64, brood_client::ClientError> {
     let process = connection.run_session(argv, &[], folder, true).await?;
     let id = process.id().ok_or(brood_client::ClientError::Closed)?;
-    // Claimed at once, so that it is read from its start, which the next look for Sessions may
-    // come too late for.
-    let telemetry = Some(&shared.telemetry).filter(|t| t.logs_wanted());
-    let claimed = telemetry.and_then(|t| telemetry::Claim::of(t, &workspace.container, id));
+    // Exported at once, so that it is read from its start, which the next look for Sessions may
+    // come too late for. The client that asked may attach only after the exit, and takes it.
+    telemetry::export_session(&shared.telemetry, connection, workspace, id).await;
     let closed = if open {
         Ok(())
     } else {
         process.control().close_stdin().await
     };
     process.detach().await;
-    if let Some(claim) = claimed {
-        tokio::spawn(async move {
-            // The connection holds the tunnel to the Brood Server until the Session ended.
-            if let Ok(process) = connection.watch_process(id).await {
-                // The client that asked may attach only after the exit, and takes it.
-                telemetry::send_process(claim, workspace, process.leave_exit()).await;
-            }
-        });
-    }
     closed?;
     Ok(id)
 }
