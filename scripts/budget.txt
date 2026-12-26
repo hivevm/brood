@@ -9,7 +9,7 @@
 1769 .agents/skills/normalize/
 1360 .agents/skills/plan-feature/
 8020 .agents/skills/propose-adr/
-2041 .agents/skills/review/
+2085 .agents/skills/review/
 1008 .agents/skills/setup-project/
 1305 .agents/skills/work-tickets/
 1998 AGENTS.md
