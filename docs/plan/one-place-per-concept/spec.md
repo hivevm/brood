@@ -80,7 +80,7 @@ Three suspected defects are verified first, since each could change what the lat
 - One module writes and reads every label of a Workspace's record. One type holds every choice the
   record keeps. The list of Workspaces and the API read through it. This needs a `proposed` ADR or
   a revision of ARC-workspaces-recorded-as-container-labels, which ARC-record-labels-in-one-module
-  became, first (ticket 06).
+  superseded, first (ticket 06).
 - The host's folders from `HOME` and the XDG variables are worked out once, by the rule of
   SEC-host-paths-as-kernel-resolves §2. A relative variable counts as unset everywhere.
 - The rules for a mount from the host run in one place and one order for each source.

@@ -638,8 +638,8 @@ pub struct Request {
     /// The git configuration the call names (SEC-git-config-in-a-volume §2).
     pub git: Option<crate::git_config::Git>,
     /// Let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-allowed-per-start §4). Only `brood up` and `brood rebuild` ask it; the API
-    /// leaves it unasked.
+    /// (SEC-host-ports-allowed-per-start §4): `--allow-host-ports` of `brood up` and
+    /// `brood rebuild`, or `allowHostPorts` of the API's start.
     pub allow_host_ports: bool,
     /// Let a Git URL's Definition expose an `appPort` on the host address it names
     /// (API-daemon-exposes-app-ports §15).
@@ -649,8 +649,8 @@ pub struct Request {
     pub allowed: Allowed,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
-    /// Install Claude Code where the Workspace lacks it
-    /// (OPS-programs-current-from-host-copies §2).
+    /// Bring Claude Code in where the Workspace lacks it, or up to the host's copy where it is
+    /// older (OPS-programs-current-from-host-copies §2).
     pub with_claude: bool,
     /// Install `gh` where the Workspace lacks it (OPS-programs-current-from-host-copies §2).
     pub with_gh: bool,
