@@ -6,13 +6,13 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{FIRST, Fake, SECOND, Served, TWO, conversations};
+use super::{FIRST, Fake, SECOND, Served, TWO, conversations, wait};
 
 mod navigation;
 
@@ -272,23 +272,22 @@ impl Page {
 
     /// `until`, whose failure names what each of `named`, expressions of the page, held then.
     async fn until_naming(&mut self, expression: &str, named: &[&str]) {
-        let since = Instant::now();
-        loop {
-            let last = self.ask(expression).await;
-            if last == Ok(Value::Bool(true)) {
-                return;
+        let bound = self.wait;
+        let mut last = Ok(Value::Null);
+        let held = wait::within(bound, async || {
+            last = self.ask(expression).await;
+            (last == Ok(Value::Bool(true))).then_some(())
+        })
+        .await;
+        if held.is_none() {
+            let shown = self.ask("document.body.innerText").await;
+            let mut held = String::new();
+            for name in named {
+                let value = self.ask(name).await;
+                held.push_str(&format!("\n{name}: {value:?}"));
             }
-            if since.elapsed() > self.wait {
-                let shown = self.ask("document.body.innerText").await;
-                let mut held = String::new();
-                for name in named {
-                    let value = self.ask(name).await;
-                    held.push_str(&format!("\n{name}: {value:?}"));
-                }
-                let report = self.report();
-                panic!("never true: {expression}\nlast: {last:?}{held}\nshown: {shown:?}{report}");
-            }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            let report = self.report();
+            panic!("never true: {expression}\nlast: {last:?}{held}\nshown: {shown:?}{report}");
         }
     }
 }
@@ -1322,11 +1321,8 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.until("document.getElementById('rebuild').open").await;
     fake.containers.lock().unwrap().clear();
     page.run(go).await;
-    let since = Instant::now();
-    while fake.containers.lock().unwrap().is_empty() {
-        assert!(since.elapsed() < WAIT, "nothing was started");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let started = || !fake.containers.lock().unwrap().is_empty();
+    wait::until("nothing was started", async || started()).await;
     // Verifies: SEC-git-config-in-a-volume
     // The start names the choice of git the lost container had.
     let env = fake.created.lock().unwrap().last().unwrap().clone();
@@ -1612,20 +1608,18 @@ async fn controls_until(
     subtypes: &[&str],
     done: impl Fn(&[Value]) -> bool,
 ) -> Vec<Value> {
-    let since = Instant::now();
-    loop {
-        let text = std::fs::read_to_string(home.join("controls")).unwrap_or_default();
+    let mut text = String::new();
+    let asked = wait::within(WAIT, async || {
+        text = std::fs::read_to_string(home.join("controls")).unwrap_or_default();
         let asked: Vec<Value> = text
             .lines()
             .map(|l| serde_json::from_str::<Value>(l).unwrap()["request"].clone())
             .filter(|r| subtypes.iter().any(|s| r["subtype"] == *s))
             .collect();
-        if done(&asked) {
-            return asked;
-        }
-        assert!(since.elapsed() < WAIT, "{text}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        done(&asked).then_some(asked)
+    })
+    .await;
+    asked.unwrap_or_else(|| panic!("{text}"))
 }
 
 /// The labels of the model menu.
@@ -2016,17 +2010,12 @@ async fn answered(page: &mut Page, home: &std::path::Path) -> Value {
     // The badge goes with the card it stood under.
     page.until("document.querySelector('#questions .needs-input') === null")
         .await;
-    let since = Instant::now();
-    loop {
-        if let Ok(text) = std::fs::read_to_string(home.join("answered"))
-            && let Some(line) = text.lines().next()
-        {
-            let answer: Value = serde_json::from_str(line).unwrap();
-            return answer["response"]["response"].clone();
-        }
-        assert!(since.elapsed() < WAIT, "Claude Code got no answer");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait::found("Claude Code got no answer", async || {
+        let text = std::fs::read_to_string(home.join("answered")).ok()?;
+        let answer: Value = serde_json::from_str(text.lines().next()?).unwrap();
+        Some(answer["response"]["response"].clone())
+    })
+    .await
 }
 
 /// A key pressed and let go on what has the focus.
@@ -2699,11 +2688,8 @@ async fn the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code()
         .await;
     }
     page.until(&format!("{note}.hidden")).await;
-    let since = Instant::now();
-    while !std::fs::read_to_string(&file).is_ok_and(|t| t.contains("2000")) {
-        assert!(since.elapsed() < WAIT, "the last change was not kept");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let kept = || std::fs::read_to_string(&file).is_ok_and(|t| t.contains("2000"));
+    wait::until("the last change was not kept", async || kept()).await;
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
     assert_eq!(kept["claude.telemetryLogInterval"], json!(2000));
 }
@@ -2826,19 +2812,14 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     let file = home.join(".config/brood/settings.json");
     // A value of `null` waits for the key to be gone.
     let kept = async |key: &str, value: Value| {
-        let since = Instant::now();
-        while !std::fs::read_to_string(&file)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .is_some_and(|kept| kept[key] == value)
-        {
-            let text = std::fs::read_to_string(&file).unwrap_or_default();
-            assert!(
-                since.elapsed() < WAIT,
-                "{key} was not kept as {value}: {text}"
-            );
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        let mut text = String::new();
+        let held = wait::within(WAIT, async || {
+            text = std::fs::read_to_string(&file).unwrap_or_default();
+            let kept = serde_json::from_str::<Value>(&text).ok()?;
+            (kept[key] == value).then_some(())
+        })
+        .await;
+        assert!(held.is_some(), "{key} was not kept as {value}: {text}");
     };
 
     // Few options stand side by side, and a fourth makes a menu of them. No choice of the page
@@ -3214,16 +3195,12 @@ async fn a_reading_of_the_settings_leaves_a_field_the_user_is_typing_in() {
 async fn kept_when(home: &std::path::Path, holds: impl Fn(&Value) -> bool) -> Value {
     let file = home.join(".config/brood/settings.json");
     let mut kept = Value::Null;
-    for _ in 0..50 {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            kept = serde_json::from_str(&text).unwrap();
-            if holds(&kept) {
-                return kept;
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
-    panic!("the settings never held it: {kept}");
+    let held = wait::within(wait::HANG, async || {
+        kept = serde_json::from_str(&std::fs::read_to_string(&file).ok()?).unwrap();
+        holds(&kept).then(|| kept.clone())
+    })
+    .await;
+    held.unwrap_or_else(|| panic!("the settings never held it: {kept}"))
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3471,17 +3448,7 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
         .await;
     page.until("!document.getElementById('folder-chooser').open")
         .await;
-    let file = home.join(".config/brood/settings.json");
-    let mut kept = Value::Null;
-    for _ in 0..50 {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            kept = serde_json::from_str(&text).unwrap();
-            if !kept["start.cloneInto"].is_null() {
-                break;
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    let kept = kept_when(&home, |kept| !kept["start.cloneInto"].is_null()).await;
     assert_eq!(kept["start.cloneInto"], json!(into.display().to_string()));
     assert_eq!(
         page.ask("document.getElementById('settings').open").await,
@@ -3558,17 +3525,7 @@ async fn the_settings_show_each_topic_in_a_section_of_its_own_with_only_its_keys
         "{field}.value = {folder:?}; {field}.dispatchEvent(new Event('change'))"
     ))
     .await;
-    let file = home.join(".config/brood/settings.json");
-    let mut kept = Value::Null;
-    for _ in 0..50 {
-        if let Ok(text) = std::fs::read_to_string(&file) {
-            kept = serde_json::from_str(&text).unwrap();
-            if !kept["claude.dataFolder"].is_null() {
-                break;
-            }
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-    }
+    let kept = kept_when(&home, |kept| !kept["claude.dataFolder"].is_null()).await;
     assert_eq!(kept["claude.dataFolder"], json!(folder));
 }
 
@@ -4013,10 +3970,7 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
         // waits for all three.
         let record = data.join(format!("{name}.brood-source"));
         let settled = || gone(name) && data.join(name).exists() == keep && record.exists() == keep;
-        let deadline = Instant::now() + Duration::from_secs(10);
-        while !settled() && Instant::now() < deadline {
-            tokio::time::sleep(Duration::from_millis(50)).await;
-        }
+        wait::within(wait::HANG, async || settled().then_some(())).await;
         assert!(gone(name), "{name}");
         let left = data.join(name).exists();
         assert_eq!(left, keep, "{name}");
