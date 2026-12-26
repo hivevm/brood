@@ -1400,7 +1400,7 @@ pub(crate) async fn final_plan<B: Backend>(
 
 /// What an existing container keeps of what a start would give a new one, once `reconcile` found
 /// that nothing of it refuses the start.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reconciled {
     /// The logins it has; `None` where a brood before the label made it.
     pub logins: Option<Logins>,
