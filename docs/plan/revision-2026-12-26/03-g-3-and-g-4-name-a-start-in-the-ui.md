@@ -32,8 +32,8 @@ start stream.
 ## Acceptance criteria
 
 - [ ] Given the adopted draft, when the change lands, then G-3 and G-4 read as the draft above.
-- [ ] Given the new wording, when `scripts/check-traceability.sh` runs, then a test of the API's
-      start cites G-3, and one cites G-4.
+- [ ] Given the new wording, when `nuc check` runs its rules `traceability/`, then a test of the
+      API's start cites G-3, and one cites G-4.
 
 ## Read first
 

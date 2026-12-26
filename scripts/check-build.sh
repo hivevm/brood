@@ -12,7 +12,7 @@
 #
 # The tests that need a container engine are marked #[ignore] and run in
 # scripts/check-integration.sh (OPS-rust-workspace-without-protoc §5). Cargo writes only under
-# target/, which no other check reads, so scripts/check-all.sh may run this beside the others.
+# target/, which no other check reads, so nuc gate may run this beside the others.
 #
 # Usage:
 #     scripts/check-build.sh [--root <dir>]
@@ -20,10 +20,10 @@
 # or a root that is no directory.
 
 set -uo pipefail
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/bash.sh"
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/root.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/root.sh"
 usage="scripts/check-build.sh [--root <dir>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"

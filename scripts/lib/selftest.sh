@@ -3,6 +3,10 @@
 # repository root, a temporary directory for the fixtures, the counters, the guard on a fixture's
 # path, the reader of the fixture tables, one counted assertion, and the summary.
 #
+# This project's own copy of the template's library of v0.14.5, which .agents/lib/selftest.sh
+# succeeds. It keeps what this project added: a self-test reads no git configuration and no
+# identity of the machine it runs on. The template's copy may change in any release.
+#
 # The checks a self-test exercises build fixture repositories under $work. Git hands a hook, a
 # linked worktree, and 'git -c' variables that bind every git command to one repository;
 # inherited, a fixture's commands would act on this one and could push from it. The bash floor
@@ -15,8 +19,8 @@
 #     ...
 #     summary "<Name> self-test"
 
-# shellcheck source=scripts/lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/bash.sh"
+# shellcheck source=.agents/lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/bash.sh"
 
 # shellcheck disable=SC2034 # ROOT is the sourcing self-test's
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

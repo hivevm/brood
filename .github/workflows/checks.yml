@@ -1,16 +1,14 @@
 name: Checks
 
-# Enforces the repository's rules as CI. Each job calls scripts/check-all.sh, the runner whose list
-# the git hooks run locally by 'nuc gate', and runs no script beside it (NUC-host-is-an-adapter
-# §4). The runner holds the one list of checks, sensors, and self-tests; the rule
-# github/check-lists of scripts/host/github/check-github.sh holds that each job of a workflow runs
-# its list, by the runner or by 'nuc gate --ci', and that the required checks named in
-# CONTRIBUTING.md name these jobs. On a pull request that
-# changes a path under scripts/, .agents/skills/, or .githooks/, and on main, the runner runs every
-# self-test; on any other pull request it runs a self-test by its inputs. A self-test that repeats
-# the others runs by its inputs on every pull request (NUC-checks-are-bash §6). The runner shows all
-# each check and sensor printed, with --verbose, for the reviewer. Each script's header says what it
-# checks and which ADR it holds.
+# Enforces the repository's rules as CI. Each job runs the checks by 'nuc gate --ci', as the git
+# hooks run them locally by 'nuc gate', and runs no check beside it (NUC-host-is-an-adapter §4,
+# NUC-checks-are-bash §5). nuc gate runs the list nuc carries for the template release, the rules
+# nuc.toml turns on, and the checks its [[check]] tables declare. The rule github/check-lists holds
+# that each job of a workflow runs the gate and runs no check itself, and that the required checks
+# named in CONTRIBUTING.md name these jobs. On main, every self-test runs; on a pull request, a
+# self-test may run by its inputs (NUC-checks-are-bash §6). With --verbose, nuc gate shows all each
+# check and sensor printed, for the reviewer. Each check's header or rule says what it checks and
+# which ADR it holds.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
 # accepted ADRs give them (OPS-engines-tested-by-ci):
@@ -23,26 +21,26 @@ name: Checks
 #                (ARC-host-ids-gated-per-engine §8)
 #
 # DOCKER_HOST names the engine, so the docker CLI of the check and bollard both reach it.
-# BROOD_INTEGRATION holds the options of scripts/check-integration.sh, which scripts/check-all.sh
-# hands it through the environment.
-# CHECK_ALL_JOBS is 1 beside an engine, so that no other check takes time from the engine tests.
+# BROOD_INTEGRATION holds the options of scripts/check-integration.sh, which nuc gate hands it
+# through the environment.
+# NUC_GATE_JOBS is 1 beside an engine, so that no other check takes time from the engine tests.
 #
-# Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which the shell
-# lint needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
+# Nothing is installed but nuc, the Rust toolchain, and those engines. ShellCheck, which a check of
+# nuc.toml needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
 # installs the release rust-toolchain.toml pins. The Chrome that the tests of the web UI's page run
-# in ships with that image too. The git hooks hand their work to nuc, and the
-# runner runs the self-test of the hooks, so each job installs nuc first, from a release no older
+# in ships with that image too. The git hooks hand their work to nuc, and nuc gate runs the
+# checks, so each job installs nuc first, from a release no older
 # than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
 # hivevm/nuc-tools is not used: its major tag, the one form SEC-release-actions-pinned-by-sha §1
 # allows here, moves to a new nuc unseen, and turned these jobs red on main on 2026-12-15. The jobs
 # read NUC_VERSION and NUC_SHA256 below, which move by hand. Dependabot moves only the Feature nuc
 # of the Dev Container.
 #
-# On a pull request the runner gets its range with --ci: the branch it goes into, its base, and
-# its head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
+# On a pull request nuc gate gets its range with --ci: the branch it goes into, its base, and its
+# head. The tests-kept, binding ADRs, plain rules, and review binding sensors read it, and the
 # fixups check fails a pull request into main that carries a fixup commit. The review binding
 # sensor reads the hand-off commit at the head (AGENTS.md, section 5) and reports for the reviewer.
-# A push to main, the weekly run, and a run started by hand name no pull request, and the runner
+# A push to main, the weekly run, and a run started by hand name no pull request, and nuc gate
 # reads as it does locally. The scripts that run on a human's instruction run here only as their
 # self-tests (NUC-checks-are-bash §7).
 #
@@ -81,8 +79,8 @@ permissions:
   contents: read
 
 env:
-  NUC_VERSION: 0.11.0
-  NUC_SHA256: 9fc95c5e074018d739f920e76a4a41e2692cbe7cf7cabcba3282fb70e0e8b4f1
+  NUC_VERSION: 0.12.0
+  NUC_SHA256: d085f1bbd35925cd32ee422b370558b0a1f653cbf7c781591d539c48a9814505
 
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
@@ -99,7 +97,7 @@ jobs:
     steps:
       # Submodules are checked out because the link check resolves relative targets against the
       # working tree: a documentation link into a submodule would otherwise break in CI while
-      # working locally. Their *contents* are never read — check-docs.sh enumerates via
+      # working locally. Their *contents* are never read — the docs rules enumerate via
       # `git ls-files`, which lists a submodule as one gitlink entry, not as its files. The whole
       # history is fetched: the sensors and the fixups check read the commits of the range, the
       # rule docs/adr-identifiers the identifiers of deleted ADRs, and the rule
@@ -124,7 +122,7 @@ jobs:
       # sensors read as their head; the review binding sensor and the fixups check read the
       # pull request's own head.
       - name: Run the checks, the sensors, and the self-tests
-        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        run: nuc gate --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
           # The runner's Docker stays out of reach: the job integration runs the engine tests.
           DOCKER_HOST: unix:///nonexistent/no-engine.sock
@@ -153,10 +151,10 @@ jobs:
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
       - name: Run everything, the tests against the runner's Docker included
-        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        run: nuc gate --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
           BROOD_INTEGRATION: --require-engine
-          CHECK_ALL_JOBS: 1
+          NUC_GATE_JOBS: 1
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -209,10 +207,10 @@ jobs:
           [ -S "$socket" ] || { echo "Podman's rootless socket never appeared" >&2; exit 1; }
           echo "DOCKER_HOST=unix://$socket" >> "$GITHUB_ENV"
       - name: Run everything, Q-4's checklist against Podman included
-        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        run: nuc gate --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
           BROOD_INTEGRATION: --require-engine --checklist
-          CHECK_ALL_JOBS: 1
+          NUC_GATE_JOBS: 1
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -271,10 +269,10 @@ jobs:
       - name: Show the engine
         run: docker version
       - name: Run everything, Q-4's checklist against Kiri included
-        run: bash scripts/check-all.sh --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
+        run: nuc gate --verbose --ci "$INTO" "$BASE" "$HEAD_SHA"
         env:
           BROOD_INTEGRATION: --require-engine --checklist
-          CHECK_ALL_JOBS: 1
+          NUC_GATE_JOBS: 1
           RUST_TEST_THREADS: 1
           INTO: ${{ github.base_ref }}
           BASE: ${{ github.event.pull_request.base.sha }}

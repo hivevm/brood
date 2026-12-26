@@ -17,7 +17,7 @@
 #
 # With --check-inputs, which takes no version, it checks what a release needs without building:
 # the workspace's version has the form X.Y.Z, and the licences, the README, and
-# scripts/build-server.sh are in place. scripts/check-all.sh runs it, so that a push finds a
+# scripts/build-server.sh are in place. nuc gate runs it, so that a push finds a
 # release broken before a human starts one.
 #
 # The archive is packed in a fixed order, with the owners and times set. Two packings with the same
@@ -28,12 +28,12 @@
 #     scripts/build-release.sh [--root <dir>] [--check-tag] <X.Y.Z>
 #     scripts/build-release.sh [--root <dir>] --check-inputs
 # Exit code 0 on success, 1 when the version is refused or a step fails, 2 on wrong arguments.
-# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
-# shellcheck source-path=SCRIPTDIR source=lib/root.sh
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/bash.sh
+# shellcheck source-path=SCRIPTDIR source=../.agents/lib/root.sh
 
 set -uo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/bash.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/root.sh"
 usage="scripts/build-release.sh [--root <dir>] [--check-tag] <X.Y.Z> | --check-inputs"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"
