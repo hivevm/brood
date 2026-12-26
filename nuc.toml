@@ -31,6 +31,7 @@ rules = [
   "docs/skill-pointers",
   "docs/template-identity",
   "docs/template-release",
+  "github/check-lists",
   "github/opens-no-issue",
   "github/template-identity",
   "hook/commit-docs",
@@ -52,6 +53,12 @@ rules = [
   "traceability/criteria",
   "traceability/sensor-tests",
 ]
+
+# The workflows that publish or run on a schedule rather than gate a pull request, which
+# github/check-lists leaves alone: the release builds and publishes the archive a human starts
+# (OPS-releases-with-one-binary), and the idle test of the Exec Tunnel takes ten minutes, runs
+# weekly, and gates no pull request (OPS-engines-tested-by-ci §11).
+not_gates = [".github/workflows/idle-tunnel.yml", ".github/workflows/release.yml"]
 
 # The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
 # under .agents/ and .github/scripts/, and ShellCheck on those scripts. This project has no setup,
@@ -121,6 +128,10 @@ label = "Action references"
 run = ["bash", ".github/scripts/check-action-refs.sh"]
 
 [[check]]
+label = "Self-test library self-test"
+run = ["bash", "scripts/test-selftest-lib.sh"]
+
+[[check]]
 label = "ShellCheck (own)"
 run = [
   "shellcheck", "-x",
@@ -128,4 +139,5 @@ run = [
   "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-build.sh",
   "scripts/check-integration.sh", "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
   "scripts/test-check-build.sh", "scripts/test-check-integration.sh",
+  "scripts/test-selftest-lib.sh",
 ]
