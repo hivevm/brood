@@ -475,7 +475,7 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
 /// host's server, and one the host refuses is closed at once.
 #[tokio::test]
 async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
-    //! Verifies: SEC-host-ports-refuse-the-engine G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
     let host = upper_server().await;
     let inside = free_port();
     let connection = connection().await;
@@ -612,7 +612,7 @@ async fn fake_engine(engine: std::sync::Arc<std::sync::atomic::AtomicBool>) -> u
 /// before a connection is joined when the engine starts later; an ordinary server is joined.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_where_the_engine_answers_is_refused_at_listen_and_before_a_connection() {
-    // Verifies: SEC-host-ports-refuse-the-engine Q-1
+    // Verifies: SEC-host-ports-allowed-per-start Q-1
     let connection = connection().await;
 
     // The engine answers at Listen: the port is refused, and nothing listens in the container.

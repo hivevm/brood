@@ -40,7 +40,7 @@ a Unix socket of the host's user
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
-([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
+([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)).
 It loads `gh` from the releases of `github.com/cli/cli` alike.
 Where a collector is named, `brood serve` sends its own and its Workspaces' telemetry to it over
 OTLP, and each Workspace's software reaches the same collector through a port `brood daemon` holds
@@ -71,7 +71,7 @@ The seven crates and the edges allowed between them are
   terminal runs the user's login shell on a pseudo-terminal, served by plain threads, and its
   module `forward` connects a forwarded port's call to a server inside the container. It also
   listens for the call `Listen` and joins each connection it accepts to a call `Accept`
-  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). Its
+  ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). Its
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static for musl
@@ -100,7 +100,7 @@ The seven crates and the edges allowed between them are
   ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
-  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `phases` holds the phases a start reports, where it reports them, and what it
   reached, which `workspace`, `build`, `features`, `display`, and `rebuild` take from it alone.
   Its module `start_steps` settles what a UI asked of a start or a rebuild with the settings,
@@ -129,7 +129,7 @@ The seven crates and the edges allowed between them are
   start allows only by name
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
   keeps the host user's home from every Workspace but through its folder and its logins
-  ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). Its module
+  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
   `logins` holds the choice of the host's login or none per program, and keeps no profiles; its
   module `claude` mounts the logins so chosen or withholds them, its module `claude_data` lays a
   folder of each Workspace's own over the places of each use in Claude Code's folder, and the
@@ -147,7 +147,7 @@ The seven crates and the edges allowed between them are
   git's and Claude Code's data's, by their kind, and refuses one without the label `brood.source`,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
-  ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)),
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)),
   and its module `socket` keeps the engine's socket out of every Workspace
   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md),
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
@@ -200,7 +200,7 @@ The seven crates and the edges allowed between them are
   host port where a container engine answers `GET /_ping`, and otherwise knows no engine. Its
   module `claude` asks the login shell for Claude Code, and installs it from the host's copy or by
   Anthropic's installer
-  ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)).
 - **brood-api** — the local HTTP and WebSocket API of `brood serve`, on axum, with the web UI
   embedded under `web/`. It checks the token and the origin of every request first, and reaches
   Workspaces through `brood-core` and `brood-client` as the CLI does. Every UI uses this API alone
@@ -242,7 +242,7 @@ The seven crates and the edges allowed between them are
   `Holder` holds the forwards of every running Workspace for `brood daemon`, and its `found_rule`
   decides which found port a holder serves. It opens the host's browser where a port's attributes
   ask, and holds the host's ports a Workspace reaches
-  ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). Its module
+  ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). Its module
   `containers` streams the foreign containers with their counts, and the logs of one, and starts,
   stops, or removes one, through the Backend alone
   ([API-foreign-containers-started-stopped-removed](adr/API-foreign-containers-started-stopped-removed.md)).
@@ -479,7 +479,7 @@ The files and processes services ride the same tunnel (G-7):
    it where the Workspace folder is the home, holds it, or meets one of Brood's folders or a
    login's, and where a mount from the host lies in the home, holds it, or meets one of those
    folders, but for one in the Workspace folder, whatever the logins and the start allow
-   ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). The module
+   ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). The module
    `claude_data` ends it where a mount lies at, in, or around `/brood/claude-plugins`, or where the
    Definition sets `CLAUDE_CODE_PLUGIN_SEED_DIR`. Where a login is withheld, a `${localEnv:...}`
    of its variable ends it; a mount that reaches it the module `home` ended already. Where a login
@@ -530,7 +530,7 @@ The files and processes services ride the same tunnel (G-7):
    `hosts.yml`, the copy of git's configuration of a container from before its volume, and the
    display's cookie of that Workspace in
    Brood's state folder
-   ([SEC-home-reached-by-named-folders §5](adr/SEC-home-reached-by-named-folders.md)). Brood
+   ([SEC-host-paths-as-kernel-resolves §5](adr/SEC-host-paths-as-kernel-resolves.md)). Brood
    refuses a name another source holds, and starts again the container of the same source where it
    is stopped. For a stopped container with Claude Code's login and its own folder of data, it
    makes the host's folder and that folder's places again once nothing refuses the start, and
@@ -604,17 +604,17 @@ The files and processes services ride the same tunnel (G-7):
    `gh`, the module `host_copy` of `brood-core` has the host's `curl` load the latest release into
    the host's cache, unless it is there, and checks its SHA-256. It takes the first `curl` of
    `PATH` that lies outside the home, link resolved, and none without a home
-   ([SEC-home-reached-by-named-folders §7](adr/SEC-home-reached-by-named-folders.md)). The module
+   ([SEC-host-paths-as-kernel-resolves §7](adr/SEC-host-paths-as-kernel-resolves.md)). The module
    `gh` places the binary as root. Where such a copy is at hand, the module `features` left a
    Feature for `gh` out of the image, and one for Claude Code alike
-   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
+   ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)).
 6. Unless `--no-claude` or the setting `start.claude` says otherwise, the module `claude` of
    `brood-client` asks the login shell
    for `claude`. Where it finds none, the module `host_copy` has the host's `curl`
    load Anthropic's release into the host's cache, unless it is there, and checks its SHA-256.
    `brood-client` writes it into the Workspace, where it installs itself as the Workspace's user.
    Without such a copy, Anthropic's installer runs there, with `curl` or `wget` and `bash`
-   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
+   ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)).
 7. The module `lifecycle` of `brood-api` runs the create commands through the Brood Server until
    the file `/var/lib/brood/created` records them, then `postStartCommand` on each start.
 
@@ -769,7 +769,7 @@ Every command that acts in a Workspace's container finds it through `workspace::
 `brood-core`, directly, through `session::connect`, or through `target` of `brood-cli`. Given an
 argument, it takes the container of the Workspace of that name, otherwise the argument as a
 container's name or id. Given none, it takes the current Workspace's
-([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
 `brood stats` alone, given none, shows every running Workspace.
 
 `brood forward [<name>]`
@@ -777,7 +777,7 @@ container's name or id. Given none, it takes the current Workspace's
 so. It refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
 with `--host-port`, it holds the host's ports it names until it ends
-([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). It
+([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). It
 calls `reach_host` of `brood-client` for each, with the calls and the probe of the holder's step 6
 below, outside the holder. The daemon alone runs the holder, for each running Workspace; a tunnel
 that fails to open is tried again:
@@ -813,7 +813,7 @@ that fails to open is tried again:
    and again before it dials each connection, the holder sends `GET /_ping` to the host's port.
    An answer `200` with a header `Api-Version` is the container engine's. The holder then ends
    `Listen`, which closes the port's connections, and shows the port with its error
-   ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). The daemon
+   ([SEC-host-ports-allowed-per-start §6](adr/SEC-host-ports-allowed-per-start.md)). The daemon
    tries it again a few seconds later; `brood forward --host-port` ends with the error.
 7. Where a port's `onAutoForward` asks for the browser, the daemon opens the host's browser on
    it once while the container runs.

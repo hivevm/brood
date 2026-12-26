@@ -1,6 +1,6 @@
 # ARC-start-removal-steps-in-core: The steps before a start, the steps of a removal, and the guard of running Sessions live once in brood-core, which the CLI and the API both call
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, every command that starts, rebuilds, stops, or removes a Workspace or removes its data of Claude Code

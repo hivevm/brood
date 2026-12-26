@@ -191,7 +191,7 @@ async fn install_copy(
 }
 
 /// Places the host's copy of `gh` in the Workspace where its login shell finds none
-/// (OPS-programs-installed-from-host-copies §2 to §8). The error says why it has none.
+/// (OPS-programs-current-from-host-copies §2 to §8). The error says why it has none.
 async fn provide_gh<B: Backend>(
     backend: &B,
     container: &str,

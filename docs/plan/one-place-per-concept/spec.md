@@ -47,7 +47,7 @@ Three suspected defects are verified first, since each could change what the lat
 
 - G-14, G-37, and G-38 name the CLI and the UI alike, and both must hold alike. G-3, G-4, and
   G-41 hold for a start by either.
-- No criterion names the home; SEC-home-reached-by-named-folders decides it, and the home's rule
+- No criterion names the home; SEC-host-paths-as-kernel-resolves decides it, and the home's rule
   judges the path the engine binds.
 - The rest serves no criterion directly. It is the simplicity of
   [`AGENTS.md` §1](../../../AGENTS.md#1-principles), asked for by the maintainer, with the cost the
@@ -79,9 +79,10 @@ Three suspected defects are verified first, since each could change what the lat
   (ticket 05), after ticket 01 has shown what the engines bind.
 - One module writes and reads every label of a Workspace's record. One type holds every choice the
   record keeps. The list of Workspaces and the API read through it. This needs a `proposed` ADR or
-  a revision of ARC-workspaces-recorded-as-container-labels first (ticket 06).
+  a revision of ARC-workspaces-recorded-as-container-labels, which ARC-record-labels-in-one-module
+  superseded, first (ticket 06).
 - The host's folders from `HOME` and the XDG variables are worked out once, by the rule of
-  SEC-home-reached-by-named-folders §2. A relative variable counts as unset everywhere.
+  SEC-host-paths-as-kernel-resolves §2. A relative variable counts as unset everywhere.
 - The rules for a mount from the host run in one place and one order for each source.
 - A Workspace's own volumes, of git and of Claude Code's data, share one module, parameterised by
   kind.
@@ -121,10 +122,10 @@ Three suspected defects are verified first, since each could change what the lat
 ## ADR impact
 
 - Binding: ARC-crates-with-local-api, ARC-start-steps-in-one-place,
-  ARC-workspaces-recorded-as-container-labels, ARC-workspace-paths-and-clone-targets,
-  ARC-backends-open-to-new-operations, SEC-home-reached-by-named-folders,
+  ARC-record-labels-in-one-module, ARC-workspace-paths-and-clone-targets,
+  ARC-backends-open-to-new-operations, SEC-host-paths-as-kernel-resolves,
   SEC-host-access-asked-each-start, SEC-git-config-in-a-volume, OPS-claude-data-kept-per-workspace,
-  SEC-logins-host-or-none, SEC-host-ports-refuse-the-engine, API-chat-on-one-open-claude,
+  SEC-logins-host-or-none, SEC-host-ports-allowed-per-start, API-chat-on-one-open-claude,
   OPS-one-collector-shown-per-signal, API-ui-through-local-http-api, and the `NUC-` ADRs of the
   base. Each ticket's session reads them by the binding-ADRs sensor.
 - New `proposed` ADRs before the implementation they bind:

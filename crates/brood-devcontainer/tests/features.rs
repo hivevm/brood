@@ -285,7 +285,7 @@ fn a_features_dependencies_mounts_and_unapplied_properties_are_read() {
         "{error}"
     );
     // Nor by a volume whose source is an absolute path, which mounts the host's folder as a bind
-    // does (SEC-home-reached-by-named-folders §1), in either form.
+    // does (SEC-host-paths-as-kernel-resolves §1), in either form.
     for mounts in [
         r#"[ "type=volume,source=/home,target=/h" ]"#,
         r#"[ { "type": "volume", "source": "/home", "target": "/h" } ]"#,

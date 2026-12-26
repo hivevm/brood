@@ -1,6 +1,6 @@
 # ARC-record-labels-in-one-module: The engine's labels are the only record of the Workspaces, one module of brood-core writes and reads them, and one file names the current one
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that finds or lists a Workspace, every change that writes or reads a label Brood writes

@@ -1,6 +1,6 @@
 //! Workspaces: their names (ARC-workspace-paths-and-clone-targets), their start from a Definition
 //! through the Backend (API-definition-subset-grown-by-adrs), and their record as container
-//! labels with the current one in a file (ARC-workspaces-recorded-as-container-labels).
+//! labels with the current one in a file (ARC-record-labels-in-one-module).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -115,7 +115,7 @@ pub struct Plan {
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
     /// What the home's rule needs to judge the container that exists
-    /// (SEC-home-reached-by-named-folders §5).
+    /// (SEC-host-paths-as-kernel-resolves §5).
     pub held: crate::home::Held,
     /// The host's files of git's configuration, which a start writes anew into the volume of a
     /// container with it, or into the copy of a container from before the volume
@@ -185,7 +185,7 @@ fn git_of(request: &Request, filled: &Filled) -> crate::git_config::Git {
 
 /// The host's copies of the programs Brood brings into a Workspace; `None` for one it does not
 /// bring, or that this host can keep no copy of. They decide which of the Definition's Features
-/// are left out (OPS-programs-installed-from-host-copies §12, §13).
+/// are left out (OPS-programs-current-from-host-copies §12, §13).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Programs {
     pub claude: Option<Copies>,
@@ -638,8 +638,8 @@ pub struct Request {
     /// The git configuration the call names (SEC-git-config-in-a-volume §2).
     pub git: Option<crate::git_config::Git>,
     /// Let a Git URL's Definition reach the host's ports it names
-    /// (SEC-host-ports-refuse-the-engine §4). Only `brood up` and `brood rebuild` ask it; the API
-    /// leaves it unasked.
+    /// (SEC-host-ports-allowed-per-start §4): `--allow-host-ports` of `brood up` and
+    /// `brood rebuild`, or `allowHostPorts` of the API's start.
     pub allow_host_ports: bool,
     /// Let a Git URL's Definition expose an `appPort` on the host address it names
     /// (API-daemon-exposes-app-ports §15).
@@ -649,9 +649,10 @@ pub struct Request {
     pub allowed: Allowed,
     /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
     pub display: bool,
-    /// Install Claude Code where the Workspace lacks it (OPS-programs-installed-from-host-copies §2).
+    /// Bring Claude Code in where the Workspace lacks it, or up to the host's copy where it is
+    /// older (OPS-programs-current-from-host-copies §2).
     pub with_claude: bool,
-    /// Install `gh` where the Workspace lacks it (OPS-programs-installed-from-host-copies §2).
+    /// Install `gh` where the Workspace lacks it (OPS-programs-current-from-host-copies §2).
     pub with_gh: bool,
 }
 
@@ -1158,7 +1159,7 @@ fn port_list(ports: &[u16]) -> String {
 
 /// The ports of the host's loopback the Workspace of `plan` reaches: its Definition's
 /// `hostPorts`, for a Git URL's only where the user allowed them
-/// (SEC-host-ports-refuse-the-engine §4).
+/// (SEC-host-ports-allowed-per-start §4).
 pub fn host_ports(plan: &Plan) -> Vec<u16> {
     if plan.kind.from_url() && !plan.request.allow_host_ports {
         Vec::new()
@@ -1426,7 +1427,8 @@ pub(crate) struct Remade {
 /// Reconciles the existing `container` of the plan, which `step` starts or finds running, with
 /// the plan: it refuses what the container keeps and this start does not allow, names each choice
 /// this start asks otherwise, and returns what the container keeps. A container keeps what it was
-/// created with, and the daemon holds the ports of its label (SEC-host-ports-refuse-the-engine §4).
+/// created with, and the daemon holds the ports of its label
+/// (SEC-host-ports-allowed-per-start §4).
 /// A start refuses a port the label holds and the Definition or the request of this start does not
 /// allow, and names a port it allows that the container lacks.
 pub(crate) async fn reconcile<B: Backend>(
@@ -1441,7 +1443,7 @@ pub(crate) async fn reconcile<B: Backend>(
     // asks otherwise is named below.
     let kept = crate::labels::Kept::read(&info.labels, &plan.name, Default::default())?;
     // A mount the home's rule refuses keeps the container from any start, before anything
-    // runs in it (SEC-home-reached-by-named-folders §5).
+    // runs in it (SEC-host-paths-as-kernel-resolves §5).
     let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
     let claude_data = kept.claude_data.clone();
     crate::mount_rules::existing(
@@ -2582,7 +2584,7 @@ pub struct Workspace {
     pub again: crate::labels::Again,
 }
 
-/// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
+/// The Workspaces on the engine, by name (ARC-record-labels-in-one-module §2).
 pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> {
     let mut workspaces: Vec<Workspace> = backend
         .list(NAME_LABEL)
@@ -2628,7 +2630,7 @@ pub fn short(id: &str) -> &str {
 }
 
 /// The file that names the current Workspace: `$XDG_STATE_HOME/brood/current`, or
-/// `~/.local/state/brood/current` (ARC-workspaces-recorded-as-container-labels §4).
+/// `~/.local/state/brood/current` (ARC-record-labels-in-one-module §4).
 pub fn current_file() -> Result<PathBuf, CoreError> {
     current_file_in(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
 }
@@ -2709,7 +2711,7 @@ pub async fn stop<B: Backend>(backend: &B, workspace: &Workspace) -> Result<bool
 /// - Given an argument, the container of the Workspace of that name. Where no Workspace carries
 ///   the name, the argument stays a container's name or id, as given. A container whose name is
 ///   another Workspace's name so reaches that Workspace.
-/// - Given none, the current Workspace's container (ARC-workspaces-recorded-as-container-labels
+/// - Given none, the current Workspace's container (ARC-record-labels-in-one-module
 ///   §6). Without a current Workspace, or where its container is gone or stopped, an error that
 ///   says so.
 ///
@@ -2753,7 +2755,7 @@ pub async fn resolve<B: Backend>(
 #[cfg(test)]
 pub(crate) mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-definition-subset-grown-by-adrs G-11
-    //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
+    //! Verifies: ARC-record-labels-in-one-module ARC-backends-open-to-new-operations
     //! Verifies: ARC-record-labels-in-one-module
     //! Verifies: SEC-logins-host-or-none ARC-git-urls-cloned-by-helper G-4
     //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
@@ -3039,7 +3041,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: OPS-programs-installed-from-host-copies G-11
+    // Verifies: OPS-programs-current-from-host-copies G-11
     #[tokio::test]
     async fn the_feature_of_gh_is_left_out_only_where_the_host_has_a_copy_to_place() {
         let root = folder(
@@ -3645,7 +3647,7 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("neither"), "{error}");
     }
 
-    // Verifies: SEC-home-reached-by-named-folders SEC-host-display-for-workspace
+    // Verifies: SEC-host-paths-as-kernel-resolves SEC-host-display-for-workspace
     #[tokio::test]
     async fn broods_own_mounts_of_the_home_pass_beside_the_workspace_folder() {
         let source = folder("own-mounts", "alpha", IMAGE);
@@ -3692,7 +3694,7 @@ pub(crate) mod tests {
         assert!(from_home.iter().all(own), "{from_home:?}");
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine SEC-host-display-for-workspace
+    // Verifies: SEC-host-ports-allowed-per-start SEC-host-display-for-workspace
     #[tokio::test]
     async fn a_label_of_the_image_speaks_for_no_choice_of_the_user() {
         let source = folder("labels-of-image", "alpha", IMAGE);
@@ -3941,12 +3943,12 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-25
     #[tokio::test]
     async fn a_container_that_reaches_host_ports_its_start_no_longer_allows_is_refused_per_source()
     {
         // A container created when its Definition named 9222, which no Definition or request of
-        // this start names (SEC-host-ports-refuse-the-engine §4).
+        // this start names (SEC-host-ports-allowed-per-start §4).
         for (source, name, outcome, calls, _) in
             start_holding_host_ports("host-ports-dropped", IMAGE, "9222", false).await
         {
@@ -4051,7 +4053,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-25
     #[tokio::test]
     async fn host_ports_reordered_or_repeated_are_no_difference_per_source() {
         let named = r#"{ "image": "debian",
@@ -4068,7 +4070,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-25
     #[test]
     fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -5166,7 +5168,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_is_taken_without_a_current_workspace() {
-        // Verifies: ARC-workspaces-recorded-as-container-labels
+        // Verifies: ARC-record-labels-in-one-module
         let backend = FakeBackend::with(&[("1", "alpha", "/src/alpha")]);
         let file = folder("no-current", "state", "{}")
             .join("brood")
@@ -6369,7 +6371,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-home-reached-by-named-folders
+    // Verifies: SEC-host-paths-as-kernel-resolves
     #[test]
     fn a_start_with_the_hosts_logins_refuses_a_mount_of_the_hosts_copy() {
         let local = folder(
@@ -6514,10 +6516,10 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-logins-host-or-none
+    // Verifies: ARC-record-labels-in-one-module SEC-logins-host-or-none
     // Verifies: SEC-host-display-for-workspace SEC-git-config-in-a-volume
     // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
-    // Verifies: SEC-host-ports-refuse-the-engine
+    // Verifies: SEC-host-ports-allowed-per-start
     #[tokio::test]
     async fn a_start_names_each_kept_choice_it_asks_and_the_container_lacks() {
         use crate::git_config::Git;
@@ -6959,7 +6961,7 @@ pub(crate) mod tests {
             }
         }
         // A mount of a login's folder is refused as a mount of the home, which names no login: no
-        // choice of logins lifts it (SEC-home-reached-by-named-folders §8).
+        // choice of logins lifts it (SEC-host-paths-as-kernel-resolves §8).
         let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
         let backend = volume_with(mount);
         let started = start(
@@ -7394,7 +7396,8 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_git_urls_definition_mounts_no_other_clone() {
         let (home, env) = env_with_home("other-clones");
-        // The clones lie outside the home, which no mount reaches (SEC-home-reached-by-named-folders).
+        // The clones lie outside the home, which no mount reaches
+        // (SEC-host-paths-as-kernel-resolves).
         let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
         let _ = std::fs::remove_dir_all(&outside);
         let src = outside.join("src");
@@ -7500,7 +7503,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders
+    // Verifies: SEC-logins-host-or-none SEC-host-paths-as-kernel-resolves
     #[tokio::test]
     async fn a_git_urls_bind_that_reaches_a_login_is_refused_as_a_mount_of_the_home_by_any_choice()
     {
@@ -7594,7 +7597,7 @@ pub(crate) mod tests {
         refused_with_all_allowed(&backend, None, env, request).await
     }
 
-    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders G-34
+    // Verifies: SEC-logins-host-or-none SEC-host-paths-as-kernel-resolves G-34
     #[tokio::test]
     async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
         let (home, env) = env_with_home("left-out");
@@ -7631,7 +7634,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-host-or-none SEC-home-reached-by-named-folders
+    // Verifies: SEC-logins-host-or-none SEC-host-paths-as-kernel-resolves
     #[tokio::test]
     async fn a_git_urls_mount_reaches_no_login_by_any_form() {
         let home = std::path::PathBuf::from(no_env("HOME").unwrap());
@@ -7657,7 +7660,7 @@ pub(crate) mod tests {
                  "source=${localEnv:HOME}/nope/../.claude/x,target=/n,type=bind" ] }"#
                 .to_string(),
         ] {
-            // The home refuses it, whatever the logins (SEC-home-reached-by-named-folders §6).
+            // The home refuses it, whatever the logins (SEC-host-paths-as-kernel-resolves §6).
             for share in [false, true] {
                 let error = start_url(&definition, &no_env, share).await;
                 let error = error.unwrap_or_else(|| panic!("started {definition}"));
@@ -7896,7 +7899,7 @@ pub(crate) mod tests {
         assert!(error.contains("container engine's socket"), "{error}");
     }
 
-    // Verifies: SEC-home-reached-by-named-folders
+    // Verifies: SEC-host-paths-as-kernel-resolves
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_refused_from_every_source_until_rebuilt() {
         let (home, env) = env_with_home("held");
@@ -8170,13 +8173,13 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-home-reached-by-named-folders OPS-programs-installed-from-host-copies SEC-logins-host-or-none
+    // Verifies: SEC-host-paths-as-kernel-resolves OPS-programs-current-from-host-copies SEC-logins-host-or-none
     #[tokio::test]
     async fn a_mount_of_the_home_is_refused_from_every_source_under_every_choice_of_logins() {
         let (home, home_env) = env_with_home("home-mounts");
         // Claude Code's folder and the cache of the copies lie outside the home here: the same
         // rule keeps them, before any choice of logins is judged
-        // (OPS-programs-installed-from-host-copies §6, SEC-home-reached-by-named-folders §4).
+        // (OPS-programs-current-from-host-copies §6, SEC-host-paths-as-kernel-resolves §4).
         let outside = home.with_file_name(format!("{}-out", home.file_name().unwrap().display()));
         let (claude, cache) = (outside.join("claude"), outside.join("cache"));
         let vars = [
@@ -9064,7 +9067,7 @@ pub(crate) mod tests {
 
     // Verifies: SEC-host-display-for-workspace G-26
     // Verifies: SEC-lifecycle-and-host-commands G-22
-    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-25
     #[tokio::test]
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {

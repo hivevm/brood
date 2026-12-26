@@ -1,6 +1,6 @@
 # SEC-host-paths-as-kernel-resolves: A Definition reaches the host user's home only through the Workspace folder and the logins, and each host path reads as the kernel resolves it
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, the start and the rebuild of a Workspace through the API, the start preview of the API, the clone of a Git URL into a host folder, and the host's `curl` that loads the copies of Claude Code and `gh`

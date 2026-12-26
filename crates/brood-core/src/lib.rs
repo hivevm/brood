@@ -369,7 +369,7 @@ pub struct ContainerInfo {
     /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
-    /// created with, which a start of it keeps (SEC-home-reached-by-named-folders §5).
+    /// created with, which a start of it keeps (SEC-host-paths-as-kernel-resolves §5).
     pub binds: Vec<(String, String)>,
 }
 
@@ -518,7 +518,8 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the home
-/// (SEC-home-reached-by-named-folders §1), and the engine's socket (SEC-engine-socket-kept-out §1).
+/// (SEC-host-paths-as-kernel-resolves §1), and the engine's socket
+/// (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
 }

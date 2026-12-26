@@ -18,15 +18,15 @@ pub enum Phase {
     /// Installing the Features into the derived image, by their digest references.
     InstallingFeature(String),
     /// A Feature of the Definition was left out, since Brood brings its program itself, as a
-    /// sentence (OPS-programs-installed-from-host-copies §14).
+    /// sentence (OPS-programs-current-from-host-copies §14).
     FeaturesReplaced(String),
     /// Loading the latest release of `gh` on the host, which had no copy of it.
     LoadingGh,
     /// Placing `gh`, which the Workspace lacked, with a sentence where the host's copy was not
-    /// checked for a newer version (OPS-programs-installed-from-host-copies §8, §11).
+    /// checked for a newer version (OPS-programs-current-from-host-copies §8, §11).
     InstallingGh(Option<String>),
     /// The Workspace has no `gh`, though it was asked for, for the reason given
-    /// (OPS-programs-installed-from-host-copies §10, §11).
+    /// (OPS-programs-current-from-host-copies §10, §11).
     GhMissing(String),
     /// Something the Definition asks for that Brood accepts and does not apply, as a sentence.
     NotApplied(String),

@@ -389,7 +389,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-host-or-none OPS-programs-installed-from-host-copies G-34
+    //! Verifies: SEC-logins-host-or-none OPS-programs-current-from-host-copies G-34
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(

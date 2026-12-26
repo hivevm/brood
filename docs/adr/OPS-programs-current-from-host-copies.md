@@ -1,6 +1,6 @@
 # OPS-programs-current-from-host-copies: Brood brings Claude Code and gh into a Workspace from verified copies on the host, apart from their logins, and brings an older Claude Code up to its copy
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, `brood claude`, the start of a Workspace through the API, the Claude Code endpoints of the API, the start form and the chat of the web UI, and the folders `brood/claude` and `brood/gh` in the host user's cache
@@ -110,10 +110,10 @@ its copy, and leave their Features out.
    - Brood must refuse a mount of a Definition whose source lies in the cache or holds it, before
      any call to the engine.
    - Brood must refuse a mount that holds the host user's whole home too
-     ([SEC-home-reached-by-named-folders §1](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md)).
    - The home's rule makes both refusals, whatever the choice of logins.
    - It refuses the cache as part of the folder `brood` of the host user's cache, wherever it lies
-     ([SEC-home-reached-by-named-folders §4](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
    - Brood must refuse a platform that the release does not name, so that no name a Workspace
      gives becomes a path of the host.
 7. **Install.** Brood must compare the cached file with its SHA-256 before it hands the file to the

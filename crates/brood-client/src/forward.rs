@@ -492,10 +492,10 @@ async fn carry(connection: Connection, port: u16, socket: TcpStream) -> Result<(
 
 /// Holds a port of the host's loopback that the Workspace reaches: `localhost:<port>` in the
 /// container, carried through the Exec Tunnel to `127.0.0.1:<port>` of the host
-/// (SEC-host-ports-refuse-the-engine §1, §2). It returns when the tunnel ends, or at once
+/// (SEC-host-ports-allowed-per-start §1, §2). It returns when the tunnel ends, or at once
 /// with the error that kept it from listening, such as a port taken in the container. A port
 /// where the container engine answers is refused at `Listen` and again before each connection,
-/// and its connections close (SEC-host-ports-refuse-the-engine §6). `opened` is called once it
+/// and its connections close (SEC-host-ports-allowed-per-start §6). `opened` is called once it
 /// listens; `failed` with each connection the host refused.
 pub async fn reach_host(
     connection: &Connection,
@@ -557,7 +557,7 @@ pub async fn reach_host_at(
     }
 }
 
-/// How long the probe of a host port waits for its answer (SEC-host-ports-refuse-the-engine §6).
+/// How long the probe of a host port waits for its answer (SEC-host-ports-allowed-per-start §6).
 const PROBE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
 
 /// The error of a host port where the container engine answers.
@@ -571,7 +571,7 @@ fn engine_answers(host: SocketAddr) -> String {
 /// Whether the container engine answers on `host`: a plain `GET /_ping` gets the status `200`
 /// and a header `Api-Version`, as Docker and Podman answer. A port that is closed, answers
 /// otherwise, or answers nothing within `PROBE_WAIT` is not the engine's
-/// (SEC-host-ports-refuse-the-engine §6).
+/// (SEC-host-ports-allowed-per-start §6).
 async fn is_engine(host: SocketAddr) -> bool {
     let probe = async {
         let mut socket = TcpStream::connect(host).await.ok()?;
@@ -682,7 +682,7 @@ async fn carry_to_host(connection: Connection, host: SocketAddr, id: u64) -> Res
 
 /// The error of a `Listen` the Brood Server refused. A server that predates the call answers it
 /// as unimplemented, with no message of its own, so the error names the call and how the new
-/// server is taken up (SEC-host-ports-refuse-the-engine §1).
+/// server is taken up (SEC-host-ports-allowed-per-start §1).
 fn refused_listen(status: &tonic::Status) -> String {
     if status.code() == tonic::Code::Unimplemented {
         return "the Workspace's Brood Server predates the call Listen; \
@@ -697,12 +697,12 @@ fn refused_listen(status: &tonic::Status) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-ports-refuse-the-engine G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
     use super::{engine_head, refused_listen};
 
     #[test]
     fn the_engines_answer_is_its_status_and_header_and_another_is_not() {
-        // Verifies: SEC-host-ports-refuse-the-engine Q-1
+        // Verifies: SEC-host-ports-allowed-per-start Q-1
         assert!(engine_head(
             b"HTTP/1.1 200 OK\r\nAPI-Version: 1.41\r\nLibpod-API-Version: 5.2.0\r\n\r\n"
         ));

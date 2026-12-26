@@ -1261,7 +1261,7 @@ mod tests {
         let kept = all.start(url, Asked::default(), &|_| None);
         assert!(!kept.request.with_claude && kept.filled.into_is_default);
         assert_eq!(kept.into.as_deref(), Some(Path::new("/src")));
-        // Verifies: OPS-programs-installed-from-host-copies
+        // Verifies: OPS-programs-current-from-host-copies
         let gh = |kept: &Kept, gh| {
             let asked = Asked {
                 gh,
