@@ -4010,6 +4010,252 @@ pub(crate) mod tests {
         }
     }
 
+    /// The engine's calls, in order, of a new container of `definition` and of its rebuild once it
+    /// runs, from each source: a local folder, a clone in the volume, and a clone in a host folder.
+    async fn calls_of_a_creation_and_a_rebuild_per_source(
+        case: &str,
+        definition: &str,
+    ) -> Vec<(&'static str, Vec<String>, Vec<String>, Vec<String>)> {
+        let local = folder(case, "alpha", definition);
+        let into = cloned_into(&format!("{case}-into"), definition);
+        let local = local.to_str().unwrap();
+        let mut results = Vec::new();
+        for (kind, source, mut backend, target) in [
+            ("a local folder", local, FakeBackend::default(), None),
+            ("a clone in the volume", URL, volume_with(definition), None),
+            (
+                "a clone in a host folder",
+                URL,
+                FakeBackend::default(),
+                Some(into.as_path()),
+            ),
+        ] {
+            // Each source keeps Claude Code's data in a folder of its own, at the start and the
+            // rebuild alike: two of them name their Workspace `hello`.
+            let data = format!(
+                "{}/{case}-{}",
+                no_env("XDG_DATA_HOME").unwrap(),
+                results.len()
+            );
+            let env = move |name: &str| match name {
+                "XDG_DATA_HOME" => Some(data.clone()),
+                name => no_env(name),
+            };
+            let request = Request::default();
+            let up = super::start(
+                || Ok(&backend),
+                source,
+                target,
+                "1:1",
+                &env,
+                request,
+                &|_| {},
+            );
+            let up = up.await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let created = std::mem::take(&mut *backend.calls.lock().unwrap());
+            // The engine answers the labels the container was created with.
+            let labels = backend
+                .created
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .labels
+                .clone();
+            backend.info.labels = labels;
+            let again = crate::rebuild::rebuild(
+                &backend,
+                &up.name,
+                "1:1",
+                &env,
+                Request::default(),
+                false,
+                &|_| {},
+            );
+            again.await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let rebuilt = std::mem::take(&mut *backend.calls.lock().unwrap());
+            // A rebuild that cannot write git's volume keeps the old container, which runs on.
+            let labels = backend
+                .created
+                .lock()
+                .unwrap()
+                .last()
+                .unwrap()
+                .labels
+                .clone();
+            backend.info.labels = labels;
+            backend.pull_fails = Some((crate::git::HELPER_IMAGE.into(), "offline".into()));
+            let again = crate::rebuild::rebuild(
+                &backend,
+                &up.name,
+                "1:1",
+                &env,
+                Request::default(),
+                false,
+                &|_| {},
+            );
+            let error = again
+                .await
+                .err()
+                .unwrap_or_else(|| panic!("{kind}: rebuilt"));
+            assert!(error.to_string().contains("offline"), "{kind}: {error}");
+            let failed = backend.calls.lock().unwrap().clone();
+            results.push((kind, created, rebuilt, failed));
+        }
+        results
+    }
+
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-git-config-in-a-volume
+    // OPS-claude-data-kept-per-workspace G-38
+    #[tokio::test]
+    async fn a_new_container_and_its_rebuild_call_the_engine_in_one_order_per_source() {
+        // The helpers' image, which clones a Git URL and writes git's volume, by a short name.
+        let short = |calls: Vec<String>| -> Vec<String> {
+            let helper = crate::git::HELPER_IMAGE;
+            calls
+                .into_iter()
+                .map(|c| c.replace(helper, "helper"))
+                .collect()
+        };
+        // The helpers that clone a URL into the volume and read its Definition, at each plan, the
+        // first of them `new<first>`.
+        let clone_at = |first: usize| -> Vec<String> {
+            let id = |k: usize| format!("new{}", first + k);
+            vec![
+                "volume dc-projects".into(),
+                "pull helper".into(),
+                "create".into(),
+                format!("remove {}", id(0)),
+                "pull helper".into(),
+                "create".into(),
+                format!("start {}", id(1)),
+                format!("wait {}", id(1)),
+                format!("remove {}", id(1)),
+                "pull helper".into(),
+                "create".into(),
+                format!("remove {}", id(2)),
+                "pull helper".into(),
+                "create".into(),
+                format!("remove {}", id(3)),
+            ]
+        };
+        let strings =
+            |calls: &[&str]| -> Vec<String> { calls.iter().map(|c| c.to_string()).collect() };
+        let with = |before: Vec<String>, after: &[&str]| [before, strings(after)].concat();
+        for (kind, created, rebuilt, failed) in
+            calls_of_a_creation_and_a_rebuild_per_source("creation-order", IMAGE).await
+        {
+            let (created, rebuilt, failed) = (short(created), short(rebuilt), short(failed));
+            let (want_created, want_rebuilt, want_failed) = match kind {
+                "a local folder" => (
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "volume brood-git-alpha",
+                        "pull helper",
+                        "write brood-git-alpha",
+                        "create",
+                        "start new0",
+                    ]),
+                    // The trial goes, then the old container, then git's volume is written for the
+                    // new one (API-workspace-rebuilt-from-its-definition §4,
+                    // SEC-git-config-in-a-volume §6).
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "volume brood-git-alpha",
+                        "pull helper",
+                        "create",
+                        "remove new1",
+                        "remove new0",
+                        "write brood-git-alpha",
+                        "create",
+                        "start new2",
+                    ]),
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "volume brood-git-alpha",
+                        "pull helper",
+                    ]),
+                ),
+                "a clone in the volume" => (
+                    with(
+                        clone_at(0),
+                        &[
+                            "pull debian:bookworm-slim",
+                            "volume brood-git-hello",
+                            "pull helper",
+                            "volume brood-claude-hello",
+                            "write brood-git-hello",
+                            "create",
+                            "start new4",
+                            "run new4",
+                        ],
+                    ),
+                    // Its old container runs on until it goes: it writes no clone on the host.
+                    with(
+                        clone_at(5),
+                        &[
+                            "pull debian:bookworm-slim",
+                            "volume brood-git-hello",
+                            "pull helper",
+                            "volume brood-claude-hello",
+                            "create",
+                            "remove new9",
+                            "remove new4",
+                            "write brood-git-hello",
+                            "create",
+                            "start new10",
+                            "run new10",
+                        ],
+                    ),
+                    // The helper's image is the one that clones, so the plan fails first.
+                    strings(&["volume dc-projects", "pull helper"]),
+                ),
+                _ => (
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "volume brood-git-hello",
+                        "pull helper",
+                        "volume brood-claude-hello",
+                        "write brood-git-hello",
+                        "create",
+                        "start new0",
+                        "run new0",
+                    ]),
+                    // The old container, which writes the clone on the host, holds still from
+                    // before the volumes until it goes (SEC-host-access-asked-each-start §10).
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "pause new0",
+                        "volume brood-git-hello",
+                        "pull helper",
+                        "volume brood-claude-hello",
+                        "create",
+                        "remove new1",
+                        "remove new0",
+                        "write brood-git-hello",
+                        "create",
+                        "start new2",
+                        "run new2",
+                    ]),
+                    // The failed volumes resume it.
+                    strings(&[
+                        "pull debian:bookworm-slim",
+                        "pause new2",
+                        "volume brood-git-hello",
+                        "pull helper",
+                        "unpause new2",
+                    ]),
+                ),
+            };
+            assert_eq!(created, want_created, "{kind}: a new container");
+            assert_eq!(rebuilt, want_rebuilt, "{kind}: a rebuild");
+            assert_eq!(
+                failed, want_failed,
+                "{kind}: a rebuild that cannot write git's volume"
+            );
+        }
+    }
+
     /// Starts a new container of `definition` once from each source: a local folder, a clone in
     /// the volume, and a clone in a host folder, each with `request`. Each yields the source, the
     /// outcome, the containers the engine created, and the phases of the start.
