@@ -4109,6 +4109,201 @@ pub(crate) mod tests {
         }
     }
 
+    // Verifies: API-daemon-exposes-app-ports SEC-host-access-asked-each-start G-42
+    #[tokio::test]
+    async fn a_git_urls_container_refused_for_its_exposure_is_told_the_local_way_only_on_the_host()
+    {
+        let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
+        let held = (EXPOSED_LABEL, "0.0.0.0:4320");
+        for (source, _, outcome, _, _) in start_holding("exposed-local", named, held, false).await {
+            if !source.starts_with(URL) {
+                assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
+                continue;
+            }
+            let error = outcome.err().unwrap_or_else(|| panic!("{source}: started"));
+            assert!(
+                matches!(&error, CoreError::Exposure { .. }),
+                "{source}: {error:?}"
+            );
+            let on_host = !source.ends_with("None");
+            assert_eq!(
+                error.to_string().contains("runs commands on it unasked"),
+                on_host,
+                "{source}: {error}"
+            );
+        }
+    }
+
+    /// Starts a new container of `definition` once from each source: a local folder, a clone in
+    /// the volume, and a clone in a host folder, each with `request`. Each yields the source, the
+    /// outcome, the containers the engine created, and the phases of the start.
+    async fn start_new_per_source(
+        case: &str,
+        definition: &str,
+        request: Request,
+    ) -> Vec<(
+        &'static str,
+        Result<Up, CoreError>,
+        Vec<ContainerSpec>,
+        Vec<(&'static str, String)>,
+    )> {
+        let local = folder(case, "alpha", definition);
+        let into = cloned_into(&format!("{case}-into"), definition);
+        let local = local.to_str().unwrap();
+        let mut results = Vec::new();
+        for (kind, source, backend, target) in [
+            ("a local folder", local, FakeBackend::default(), None),
+            ("a clone in the volume", URL, volume_with(definition), None),
+            (
+                "a clone in a host folder",
+                URL,
+                FakeBackend::default(),
+                Some(into.as_path()),
+            ),
+        ] {
+            let phases = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| {
+                let detail = p.detail().unwrap_or_default().to_string();
+                phases.lock().unwrap().push((p.key(), detail));
+            };
+            let request = request.clone();
+            let up = start(
+                || Ok(&backend),
+                source,
+                target,
+                "1:1",
+                &no_env,
+                request,
+                &progress,
+            );
+            let up = up.await;
+            let created = backend.created.lock().unwrap().clone();
+            let created = created
+                .into_iter()
+                .filter(|c| !c.labels.contains_key(HELPER_LABEL))
+                .collect();
+            results.push((kind, up, created, phases.into_inner().unwrap()));
+        }
+        results
+    }
+
+    // Verifies: SEC-host-ports-allowed-per-start G-25
+    #[tokio::test]
+    async fn a_new_containers_host_ports_are_refused_per_source_unless_a_local_folder_or_allowed() {
+        let named =
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
+        for allow in [false, true] {
+            let request = Request {
+                allow_host_ports: allow,
+                ..Request::default()
+            };
+            for (kind, up, created, _) in
+                start_new_per_source(&format!("new-host-ports-{allow}"), named, request).await
+            {
+                let from_url = kind != "a local folder";
+                if from_url && !allow {
+                    let error = up.err().unwrap_or_else(|| panic!("{kind}: started"));
+                    assert!(
+                        matches!(&error, CoreError::HostPorts { ports, .. } if ports == &[9222]),
+                        "{kind}: {error:?}"
+                    );
+                    assert!(created.is_empty(), "{kind}: {created:?}");
+                } else {
+                    up.unwrap_or_else(|e| panic!("{kind} {allow}: {e}"));
+                    let labels = &created.last().unwrap().labels;
+                    assert_eq!(labels[HOST_PORTS_LABEL], "9222", "{kind} {allow}");
+                }
+            }
+        }
+    }
+
+    // Verifies: API-daemon-exposes-app-ports G-42
+    #[tokio::test]
+    async fn a_new_containers_exposure_is_held_back_per_source_unless_a_local_folder_or_allowed() {
+        let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
+        for allow in [false, true] {
+            let request = Request {
+                allow_exposure: allow,
+                ..Request::default()
+            };
+            for (kind, up, created, phases) in
+                start_new_per_source(&format!("new-exposure-{allow}"), named, request).await
+            {
+                let from_url = kind != "a local folder";
+                up.unwrap_or_else(|e| panic!("{kind} {allow}: {e}"));
+                let labels = &created.last().unwrap().labels;
+                let held = from_url && !allow;
+                assert_eq!(
+                    labels.get(EXPOSED_LABEL).map(String::as_str),
+                    (!held).then_some("0.0.0.0:4320"),
+                    "{kind} {allow}"
+                );
+                let told = phases
+                    .iter()
+                    .any(|(k, d)| *k == "not-applied" && d.contains("--allow-exposure"));
+                assert_eq!(told, held, "{kind} {allow}: {phases:?}");
+            }
+        }
+    }
+
+    // Verifies: SEC-host-access-asked-each-start
+    #[tokio::test]
+    async fn a_new_containers_host_access_is_asked_per_source_unless_a_local_folder_or_allowed() {
+        let reached = std::env::temp_dir().join(format!("brood-ws-reached-{}", std::process::id()));
+        std::fs::create_dir_all(&reached).unwrap();
+        let reached = std::fs::canonicalize(&reached).unwrap();
+        let definition = format!(
+            r#"{{ "image": "debian", "mounts": [ "source={},target=/r,type=bind" ] }}"#,
+            reached.display()
+        );
+        for allow in [false, true] {
+            let request = Request {
+                allowed: Allowed {
+                    paths: allow.then(|| reached.clone()).into_iter().collect(),
+                    env: Vec::new(),
+                },
+                ..Request::default()
+            };
+            let case = format!("new-host-access-{allow}");
+            for (kind, up, created, _) in start_new_per_source(&case, &definition, request).await {
+                let from_url = kind != "a local folder";
+                if from_url && !allow {
+                    let Err(CoreError::HostAccess(asked)) = up else {
+                        panic!("{kind}: {up:?}");
+                    };
+                    assert!(asked.paths.contains_key(&reached), "{kind}: {asked:?}");
+                    assert!(created.is_empty(), "{kind}: {created:?}");
+                } else {
+                    up.unwrap_or_else(|e| panic!("{kind} {allow}: {e}"));
+                    assert_eq!(created.len(), 1, "{kind} {allow}");
+                }
+            }
+        }
+    }
+
+    // Verifies: SEC-logins-host-or-none
+    #[tokio::test]
+    async fn a_new_containers_mount_of_the_volume_of_clones_is_refused_per_source_but_a_local_folders()
+     {
+        let definition =
+            r#"{ "image": "debian", "mounts": [ "source=dc-projects,target=/all,type=volume" ] }"#;
+        for (kind, up, created, _) in
+            start_new_per_source("new-volume-of-clones", definition, Request::default()).await
+        {
+            if kind == "a local folder" {
+                up.unwrap_or_else(|e| panic!("{kind}: {e}"));
+                assert_eq!(created.len(), 1, "{kind}");
+            } else {
+                let error = up.err().unwrap_or_else(|| panic!("{kind}: started"));
+                assert!(
+                    error.to_string().contains("other repositories' clones"),
+                    "{kind}: {error}"
+                );
+                assert!(created.is_empty(), "{kind}: {created:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_link_on_the_way_to_a_url_clones_definition_or_lockfile_is_refused() {
         // Verifies: SEC-url-sources-read-within-clone
