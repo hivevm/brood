@@ -580,7 +580,7 @@ pub struct WorkspaceView {
     pub forwards: Vec<ForwardView>,
 }
 
-/// The choices of `kept::Again`, named as the fields of a start (`StartOptions`) name them.
+/// The choices of `labels::Again`, named as the fields of a start (`StartOptions`) name them.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 pub struct AgainView {
     #[serde(skip_serializing_if = "Option::is_none")]
