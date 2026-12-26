@@ -2,6 +2,8 @@
 //! (`docs/CONVENTIONS.md`, *A test waits for the state it reads next*). A wait looks again every
 //! `PACE`, and its deadline only fails a run that hangs.
 
+mod check;
+
 use std::time::{Duration, Instant};
 
 /// How long a wait may take before it fails the test: a bound that only fails a run that hangs,
