@@ -660,9 +660,10 @@ through a symbolic link, and a build reads nothing outside it.
    log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
    process Session found running, looked for every 2 seconds, and after a failed connection at a
    wait that doubles up to a minute, through a watcher on a tunnel of its own. A Session the API
-   starts detached, such as the chat's Claude Code, is read from its start. Every watcher of the
-   export leaves the Session's exit to its clients, so that the export never decides when the
-   Brood Server lets a Session go
+   starts, detached as the chat's Claude Code or with a prompt, is read from its start. One function
+   of `telemetry`, `export_session`, claims and watches a Session for the export, by
+   `observe_process` of `brood-client`, a watcher that leaves the Session's exit to its clients
+   from its start, so that the export never decides when the Brood Server lets a Session go
    ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md),
    [API-chat-on-one-open-claude §4](adr/API-chat-on-one-open-claude.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the

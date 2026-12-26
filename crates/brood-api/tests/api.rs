@@ -4007,7 +4007,7 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
-    // It writes on only once its client is gone and the look for Sessions watches it.
+    // It writes on only once its client is gone, while the export still watches it.
     let go = scratch().join("headless-left-go");
     let _ = std::fs::remove_file(&go);
     let path = scratch().join("claude-headless-left");
@@ -4054,16 +4054,15 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
         }
         assert!(
             Instant::now() < deadline,
-            "the look for Sessions never took up the Session its client left"
+            "no watcher of the export follows the Session its client left"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
     std::fs::write(&go, "").unwrap();
     logged(&served, &received, &["after-the-client-left"]).await;
-    // The watcher that takes the Session up reads its kept output from the start, which it sends
-    // before the line after it, so the line sent before the client left arrives twice. The
-    // maintainer accepted the second copy for now; ticket 15 of one-place-per-concept removes it.
-    assert_eq!(times_logged(&received, "before-the-client-left"), 2);
+    // Each line reaches the collector once, whether it was written before the client left or
+    // after.
+    assert_eq!(times_logged(&received, "before-the-client-left"), 1);
     assert_eq!(times_logged(&received, "after-the-client-left"), 1);
 }
 
