@@ -110,10 +110,10 @@ its copy, and leave their Features out.
    - Brood must refuse a mount of a Definition whose source lies in the cache or holds it, before
      any call to the engine.
    - Brood must refuse a mount that holds the host user's whole home too
-     ([SEC-home-reached-by-named-folders §1](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md)).
    - The home's rule makes both refusals, whatever the choice of logins.
    - It refuses the cache as part of the folder `brood` of the host user's cache, wherever it lies
-     ([SEC-home-reached-by-named-folders §4](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
    - Brood must refuse a platform that the release does not name, so that no name a Workspace
      gives becomes a path of the host.
 7. **Install.** Brood must compare the cached file with its SHA-256 before it hands the file to the
