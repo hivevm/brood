@@ -1751,13 +1751,26 @@ pub(crate) async fn bring_up<B: Backend>(
                 true => format!(". {}", host_access::made_local(Path::new(&plan.source))),
                 false => String::new(),
             };
-            return Err(refuse(format!(
+            let message = format!(
                 "Workspace '{}' reaches {} of the host, which this start does not allow; \
                  {}{allow}{local}",
                 plan.name,
                 port_list(&unallowed),
                 anew(&plan, "")
-            )));
+            );
+            // The refusal says what a permission lifts only where the Definition still names
+            // each port, so that allowing them starts it (SEC-host-ports-allowed-per-start §4).
+            let named = &plan.definition.brood.host_ports;
+            return Err(
+                if !allow.is_empty() && unallowed.iter().all(|p| named.contains(p)) {
+                    CoreError::HostPorts {
+                        ports: unallowed,
+                        message,
+                    }
+                } else {
+                    refuse(message)
+                },
+            );
         }
         if held != allowed {
             progress(Phase::NotApplied(format!(
@@ -2288,6 +2301,26 @@ pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError
     }
     if let (Step::Create, Some(access)) = (&step, &plan.host_access) {
         return Err(CoreError::HostAccess(Box::new(access.clone())));
+    }
+    // A new container of a Git URL reaches the host's ports only by this start's permission
+    // (SEC-host-ports-allowed-per-start §4).
+    let named = port_set(plan.definition.brood.host_ports.clone());
+    if matches!(step, Step::Create)
+        && plan.from_url
+        && !plan.request.allow_host_ports
+        && !named.is_empty()
+    {
+        return Err(CoreError::HostPorts {
+            message: format!(
+                "the definition of Workspace '{}' reaches {} of the host's loopback \
+                 (customizations.brood.hostPorts), which a Git URL's Workspace reaches only by \
+                 permission: `brood up --allow-host-ports` allows them, or allowHostPorts in the \
+                 API; read the definition first",
+                plan.name,
+                port_list(&named)
+            ),
+            ports: named,
+        });
     }
     // The container keeps its mounts and its environment, but the folder, the user, and the start
     // command come from the Definition as it is now.
@@ -4001,7 +4034,7 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine G-25
+    // Verifies: SEC-host-ports-refuse-the-engine SEC-host-ports-allowed-per-start G-25
     #[tokio::test]
     async fn a_container_that_reaches_host_ports_its_start_no_longer_allows_is_refused_per_source()
     {
@@ -4044,9 +4077,58 @@ pub(crate) mod tests {
                     error.to_string().contains("--allow-host-ports"),
                     "{source}: {error}"
                 );
+                // The API names the ports, so that a permission starts it
+                // (SEC-host-ports-allowed-per-start §4).
+                assert!(
+                    matches!(&error, CoreError::HostPorts { ports, .. } if ports == &[9222]),
+                    "{source}: {error:?}"
+                );
             } else {
                 assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
             }
+        }
+    }
+
+    // Verifies: SEC-host-ports-allowed-per-start G-25
+    #[tokio::test]
+    async fn a_new_git_urls_container_with_host_ports_is_refused_before_it_is_made_unless_allowed()
+    {
+        let named = r#"{ "image": "debian",
+            "customizations": { "brood": { "hostPorts": [9223, 9222] } } }"#;
+        for allow in [false, true] {
+            let backend = volume_with(named);
+            let request = Request {
+                allow_host_ports: allow,
+                ..Request::default()
+            };
+            let up = start(|| Ok(&backend), URL, None, "1:1", &no_env, request, &|_| {}).await;
+            let created = backend.created.lock().unwrap().clone();
+            if allow {
+                up.unwrap_or_else(|e| panic!("{e}"));
+                let labels = &created.last().unwrap().labels;
+                assert_eq!(port_set(host_ports_of(labels)), [9222, 9223]);
+                continue;
+            }
+            let error = up.expect_err("started");
+            let text = error.to_string();
+            assert!(
+                text.contains("9222, 9223") && text.contains("--allow-host-ports"),
+                "{text}"
+            );
+            assert!(
+                matches!(&error, CoreError::HostPorts { ports, .. } if ports == &[9222, 9223]),
+                "{error:?}"
+            );
+            // The helpers that clone the URL come before its Definition is read.
+            let made = created
+                .iter()
+                .filter(|c| !c.labels.contains_key("brood.helper"));
+            assert_eq!(made.count(), 0, "{created:?}");
+            let calls = backend.calls.lock().unwrap().clone();
+            assert!(
+                calls.iter().all(|c| !c.starts_with("pull debian")),
+                "{calls:?}"
+            );
         }
     }
 
@@ -6433,23 +6515,36 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-logins-host-or-none
+    // Verifies: SEC-logins-host-or-none SEC-host-ports-allowed-per-start
     #[tokio::test]
     async fn a_trusted_urls_workspace_reaches_no_port_and_no_display_of_the_host_by_its_entry() {
         let (home, env) = env_with_home("trusted-ports");
+        // Its entry allows no host port: the start is refused as any Git URL's is.
         let backend = volume_with(
-            r#"{ "image": "debian",
-                 "customizations": { "brood": { "hostPorts": [9222], "display": true } } }"#,
+            r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+        );
+        let up = start(
+            || Ok(&backend),
+            URL,
+            None,
+            "1:1",
+            &env,
+            trusting(Logins::HOST),
+            &|_| {},
+        );
+        let error = up.await.expect_err("started");
+        assert!(
+            matches!(&error, CoreError::HostPorts { ports, .. } if ports == &[9222]),
+            "{error}"
+        );
+        let backend = volume_with(
+            r#"{ "image": "debian", "customizations": { "brood": { "display": true } } }"#,
         );
         let phases = phases_of(&backend, URL, &env, trusting(Logins::HOST)).await;
         let named = |text: &str| phases.iter().any(|(_, d)| d.contains(text));
-        assert!(
-            named("--allow-host-ports") && named("the logins of the host"),
-            "{phases:?}"
-        );
+        assert!(named("the logins of the host"), "{phases:?}");
         let created = backend.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.labels[LOGINS_LABEL], "host");
-        assert!(!created.labels.contains_key(HOST_PORTS_LABEL));
         assert!(
             !created.labels.contains_key(crate::display::DISPLAY_LABEL),
             "{:?}",

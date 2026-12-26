@@ -1963,6 +1963,43 @@ async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_a
     assert_eq!(done["done"]["name"], "exposes", "{done}");
 }
 
+// Verifies: SEC-host-ports-allowed-per-start G-25
+#[tokio::test(flavor = "multi_thread")]
+async fn a_git_urls_host_ports_are_refused_with_their_numbers_until_allowed_at_each_start() {
+    let url = "https://example.com/team/ports.git";
+    let into = clone_with(
+        "into-ports",
+        url,
+        r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#,
+    );
+    // The fake's containers answer with the label of one created with the permission.
+    let fake = Fake::default();
+    fake.labels
+        .lock()
+        .unwrap()
+        .insert("brood.host-ports".into(), "9222".into());
+    let served = Served::start(fake.clone()).await;
+    let request = |allow: bool| {
+        serde_json::json!({
+            "source": url, "into": into.display().to_string(), "claude": false,
+            "allowHostPorts": allow,
+        })
+    };
+    // A new container: refused before it is made, with the ports named.
+    let (phases, refused) = start_over(&served, request(false)).await;
+    assert_eq!(phases, ["cloning"], "{refused}");
+    assert_eq!(refused["hostPorts"], serde_json::json!([9222]), "{refused}");
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.contains("--allow-host-ports"), "{error}");
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "ports", "{done}");
+    // The container exists and reaches the port: its start asks again.
+    let (_, refused) = start_over(&served, request(false)).await;
+    assert_eq!(refused["hostPorts"], serde_json::json!([9222]), "{refused}");
+    let (_, done) = start_over(&served, request(true)).await;
+    assert_eq!(done["done"]["name"], "ports", "{done}");
+}
+
 // Verifies: SEC-host-access-asked-each-start
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
