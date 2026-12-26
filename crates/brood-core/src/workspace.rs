@@ -101,11 +101,8 @@ pub struct Plan {
     /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no new
     /// container is made of it then (SEC-host-access-asked-each-start §5).
     pub host_access: Option<HostAccess>,
-    /// The source is a clone in the volume, which `up` gives to the remote user of each new
-    /// container (ARC-git-urls-cloned-by-helper §7).
-    pub volume_clone: bool,
-    /// The source came from a Git URL, cloned into the volume or into a host folder.
-    pub from_url: bool,
+    /// The kind of its source, and the host folder its host command runs in.
+    pub kind: SourceKind,
     /// What the user asked of the start, whole: `start` hands a request on as one value, so that
     /// no source's path copies its flags one by one.
     pub request: Request,
@@ -113,9 +110,6 @@ pub struct Plan {
     pub filled: Filled,
     /// Where the host's display is read from; this process's own by default.
     pub display_reader: crate::display::Reader,
-    /// Where the host command runs: the source folder, or the user's home for a clone in the
-    /// volume.
-    pub host_folder: Option<PathBuf>,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
     /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
@@ -128,6 +122,47 @@ pub struct Plan {
     pub git_copy: crate::git_config::HostCopy,
     /// The variables of git a new container gets (SEC-git-config-in-a-volume §9, §11).
     pub git_given: crate::git_config::Given,
+}
+
+/// The kind of a plan's source: a local folder, or a Git URL cloned into a host folder or into the
+/// volume (ARC-workspace-paths-and-clone-targets §5). Each holds the host folder that the host
+/// command runs in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SourceKind {
+    /// A local folder the user named, where the host command runs.
+    Folder(PathBuf),
+    /// The clone of a Git URL in this host folder, where the host command runs. Without its
+    /// container it is a local folder.
+    HostClone(PathBuf),
+    /// The clone of a Git URL in the volume, which `up` gives to the remote user of each new
+    /// container (ARC-git-urls-cloned-by-helper §7). The host command runs in the user's `home`.
+    VolumeClone { home: Option<PathBuf> },
+}
+
+impl SourceKind {
+    /// Whether the source came from a Git URL, cloned into the volume or into a host folder.
+    pub fn from_url(&self) -> bool {
+        !matches!(self, Self::Folder(_))
+    }
+
+    /// Whether the source is a clone in the volume.
+    pub fn in_volume(&self) -> bool {
+        matches!(self, Self::VolumeClone { .. })
+    }
+
+    /// Whether the source is the clone of a Git URL in a host folder.
+    pub fn on_host(&self) -> bool {
+        matches!(self, Self::HostClone(_))
+    }
+
+    /// Where the host command runs: the source folder, or the user's home for a clone in the
+    /// volume.
+    pub fn host_folder(&self) -> Option<&Path> {
+        match self {
+            Self::Folder(folder) | Self::HostClone(folder) => Some(folder),
+            Self::VolumeClone { home } => home.as_deref(),
+        }
+    }
 }
 
 impl Plan {
@@ -296,7 +331,7 @@ fn data_folder(filled: &Filled, env: &dyn Fn(&str) -> Option<String>) -> Option<
 pub fn plan(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Result<Plan, CoreError> {
     let settled = Settled::default();
     let chosen = settled.logins_of_folder(folder);
-    plan_folder(folder, env, false, settled, chosen)
+    plan_folder(folder, env, SourceKind::Folder, settled, chosen)
 }
 
 /// `plan` with the settings of `settled`.
@@ -307,7 +342,7 @@ pub(crate) fn plan_settled(
     settled: Settled,
 ) -> Result<Plan, CoreError> {
     let chosen = settled.logins_of_folder(folder);
-    plan_folder(folder, env, false, settled, chosen)
+    plan_folder(folder, env, SourceKind::Folder, settled, chosen)
 }
 
 /// The folder that a start of the local folder `folder` records as its Workspace's source, or why
@@ -322,16 +357,16 @@ pub fn source_folder(folder: &Path) -> Result<PathBuf, CoreError> {
     Ok(source)
 }
 
-/// `plan` for `request`, with the logins of `chosen`; `from_url` tells a clone of a Git URL from a
-/// folder the user named (SEC-logins-host-or-none §1, §2).
+/// `plan` for `request`, with the logins of `chosen`; `kind` tells a clone of a Git URL from a
+/// folder the user named, by the folder (SEC-logins-host-or-none §1, §2).
 fn plan_folder(
     folder: &Path,
     env: &dyn Fn(&str) -> Option<String>,
-    from_url: bool,
+    kind: fn(PathBuf) -> SourceKind,
     settled: Settled,
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
-    plan_read(read_source(folder)?, env, from_url, settled, chosen)
+    plan_read(read_source(folder)?, env, kind, settled, chosen)
 }
 
 /// `plan_folder`, with the folder read within `budget`.
@@ -339,12 +374,12 @@ async fn plan_folder_within(
     budget: &Budget,
     folder: &Path,
     env: &(dyn Fn(&str) -> Option<String> + Sync),
-    from_url: bool,
+    kind: fn(PathBuf) -> SourceKind,
     settled: Settled,
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     let read = budget.read(folder, read_source).await?;
-    let (prepared, definition) = prepare(read, env, from_url, settled, chosen)?;
+    let (prepared, definition) = prepare(read, env, kind, settled, chosen)?;
     let source = prepared.source.clone();
     let owned = prepared.checking(env).owned();
     let (definition, checked) = owned
@@ -378,11 +413,11 @@ fn read_source(folder: &Path) -> Result<SourceRead, CoreError> {
 fn plan_read(
     read: SourceRead,
     env: &dyn Fn(&str) -> Option<String>,
-    from_url: bool,
+    kind: fn(PathBuf) -> SourceKind,
     settled: Settled,
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
-    let (prepared, mut definition) = prepare(read, env, from_url, settled, chosen)?;
+    let (prepared, mut definition) = prepare(read, env, kind, settled, chosen)?;
     let source = prepared.source.clone();
     let checked = prepared
         .checking(env)
@@ -397,7 +432,7 @@ struct Prepared {
     read: Vec<String>,
     choice: Logins,
     trust: Trust,
-    from_url: bool,
+    kind: SourceKind,
     request: Request,
     filled: Filled,
 }
@@ -406,7 +441,7 @@ struct Prepared {
 fn prepare(
     (source, name, files): SourceRead,
     env: &dyn Fn(&str) -> Option<String>,
-    from_url: bool,
+    kind: fn(PathBuf) -> SourceKind,
     settled: Settled,
     (choice, trust): (Logins, Trust),
 ) -> Result<(Prepared, Definition), CoreError> {
@@ -420,12 +455,12 @@ fn prepare(
         .map_err(|e| definition_error(&file, e))?;
     let read = guard.into_read();
     let prepared = Prepared {
+        kind: kind(source.clone()),
         source,
         name,
         read,
         choice,
         trust,
-        from_url,
         request,
         filled,
     };
@@ -443,7 +478,7 @@ impl Prepared {
                 git_of(&self.request, &self.filled),
                 &self.filled.git_profiles,
             ),
-            allowed: self.from_url.then_some(&self.request.allowed),
+            allowed: self.kind.from_url().then_some(&self.request.allowed),
             data: self.filled.claude_data.as_deref(),
         }
     }
@@ -460,7 +495,7 @@ impl Prepared {
             name,
             choice,
             trust,
-            from_url,
+            kind,
             request,
             filled,
             ..
@@ -478,12 +513,10 @@ impl Prepared {
             programs: Programs::default(),
             reaches_clones: None,
             host_access,
-            volume_clone: false,
-            from_url,
+            kind,
             request,
             filled,
             display_reader: crate::display::Reader::default(),
-            host_folder: Some(source),
             host_ids: HostIds::of_this_user(),
         }
     }
@@ -937,7 +970,8 @@ pub(crate) async fn plan_clone<B: Backend>(
     chosen: (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     budget.read(folder, refuse_links_to_definition).await?;
-    let mut plan = plan_folder_within(budget, folder, env, true, settled, chosen).await?;
+    let mut plan =
+        plan_folder_within(budget, folder, env, SourceKind::HostClone, settled, chosen).await?;
     let own = Own::Folder(Path::new(&plan.source));
     plan.reaches_clones = reaches_clones(
         backend,
@@ -973,7 +1007,7 @@ pub(crate) async fn plan_by_folder<'b, B: Backend + 'b>(
         .await?;
     let local = async |settled: Settled| {
         let chosen = settled.logins_of_folder_within(budget, source).await?;
-        plan_folder_within(budget, source, env, false, settled, chosen).await
+        plan_folder_within(budget, source, env, SourceKind::Folder, settled, chosen).await
     };
     // The Definition of a clone is read by the rules of one alone. So the engine is asked first
     // where Brood recorded the folder, or where a link leads to the Definition. Any other folder is
@@ -1072,7 +1106,7 @@ async fn plan_again<B: Backend>(
 /// How the user gets a new container for `plan`. A clone on the host stays a Git URL's by a
 /// rebuild alone: without a container its folder is a local one.
 pub(crate) fn anew(plan: &Plan, options: &str) -> String {
-    if plan.from_url && !plan.volume_clone {
+    if plan.kind.on_host() {
         format!("`brood rebuild {}{options}` creates it anew", plan.name)
     } else {
         format!(
@@ -1212,12 +1246,12 @@ pub async fn plan_url_with<B: Backend>(
         programs: Programs::default(),
         reaches_clones,
         host_access,
-        volume_clone: true,
-        from_url: true,
+        kind: SourceKind::VolumeClone {
+            home: crate::xdg::home(env),
+        },
         request,
         filled,
         display_reader: crate::display::Reader::default(),
-        host_folder: crate::xdg::home(env),
         host_ids: None,
     })
 }
@@ -1277,7 +1311,7 @@ fn port_list(ports: &[u16]) -> String {
 /// `hostPorts`, for a Git URL's only where the user allowed them
 /// (SEC-host-ports-refuse-the-engine §4).
 pub fn host_ports(plan: &Plan) -> Vec<u16> {
-    if plan.from_url && !plan.request.allow_host_ports {
+    if plan.kind.from_url() && !plan.request.allow_host_ports {
         Vec::new()
     } else {
         plan.definition.brood.host_ports.clone()
@@ -1288,7 +1322,7 @@ pub fn host_ports(plan: &Plan) -> Vec<u16> {
 /// port: for a Git URL's Definition only where the user allowed it
 /// (API-daemon-exposes-app-ports §15).
 pub fn exposed(plan: &Plan) -> Vec<std::net::SocketAddr> {
-    if plan.from_url && !plan.request.allow_exposure {
+    if plan.kind.from_url() && !plan.request.allow_exposure {
         return Vec::new();
     }
     named_exposures(&plan.definition)
@@ -1339,7 +1373,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
         source: &plan.source,
         logins: &plan.choice,
         git: &plan.git(),
-        from_url: plan.from_url,
+        from_url: plan.kind.from_url(),
         claude_data: (plan.logins.claude_data.as_ref())
             .map(|data| data.of(&plan.name).display().to_string()),
         host_ports: &host_ports(plan),
@@ -1581,12 +1615,12 @@ pub(crate) async fn bring_up<B: Backend>(
             .filter(|p| !allowed.contains(p))
             .collect();
         if !unallowed.is_empty() {
-            let allow = if plan.from_url && !plan.request.allow_host_ports {
+            let allow = if plan.kind.from_url() && !plan.request.allow_host_ports {
                 ", or `brood up --allow-host-ports` allows them"
             } else {
                 ""
             };
-            let local = match plan.from_url && !plan.volume_clone {
+            let local = match plan.kind.on_host() {
                 true => format!(". {}", host_access::made_local(Path::new(&plan.source))),
                 false => String::new(),
             };
@@ -1597,7 +1631,7 @@ pub(crate) async fn bring_up<B: Backend>(
                 port_list(&unallowed),
                 anew(
                     &plan,
-                    if plan.from_url
+                    if plan.kind.from_url()
                         && !plan.request.allow_host_ports
                         && !plan.definition.brood.host_ports.is_empty()
                     {
@@ -1611,7 +1645,7 @@ pub(crate) async fn bring_up<B: Backend>(
             // each port, so that allowing them starts it (SEC-host-ports-allowed-per-start §4).
             let named = &plan.definition.brood.host_ports;
             return Err(
-                if plan.from_url
+                if plan.kind.from_url()
                     && !plan.request.allow_host_ports
                     && unallowed.iter().all(|p| named.contains(p))
                 {
@@ -1632,7 +1666,7 @@ pub(crate) async fn bring_up<B: Backend>(
                 port_list(&allowed),
                 anew(
                     &plan,
-                    if plan.from_url {
+                    if plan.kind.from_url() {
                         " --allow-host-ports"
                     } else {
                         ""
@@ -1644,8 +1678,8 @@ pub(crate) async fn bring_up<B: Backend>(
         // permission (API-daemon-exposes-app-ports §15).
         let held = kept.exposed;
         let allowed = exposed(&plan);
-        if plan.from_url && !plan.request.allow_exposure && !held.is_empty() {
-            let local = match plan.volume_clone {
+        if plan.kind.from_url() && !plan.request.allow_exposure && !held.is_empty() {
+            let local = match plan.kind.in_volume() {
                 false => format!(". {}", host_access::made_local(Path::new(&plan.source))),
                 true => String::new(),
             };
@@ -1675,7 +1709,8 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
     }
-    if matches!(decision.step, Step::Create) && plan.from_url && !plan.request.allow_exposure {
+    if matches!(decision.step, Step::Create) && plan.kind.from_url() && !plan.request.allow_exposure
+    {
         let named = named_exposures(&plan.definition);
         if !named.is_empty() {
             progress(Phase::NotApplied(format!(
@@ -1736,7 +1771,7 @@ pub(crate) async fn bring_up<B: Backend>(
     // for it (SEC-host-display-for-workspace).
     let had_display = replacing.had_display;
     let display = crate::display::start(&plan, &decision.step, had_display, has_display, progress)?;
-    if plan.from_url
+    if plan.kind.from_url()
         && !plan.request.allow_host_ports
         && !plan.definition.brood.host_ports.is_empty()
     {
@@ -1811,7 +1846,7 @@ pub(crate) async fn bring_up<B: Backend>(
             }
             display.refresh();
             if let Some(command) = &decision.host_command {
-                run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+                run_on_host(command, plan.kind.host_folder(), progress).await?;
             }
             progress(Phase::Starting);
             backend.start(&container).await?;
@@ -1850,9 +1885,9 @@ pub(crate) async fn bring_up<B: Backend>(
     let (create_commands, start_commands) = commands(&d.lifecycle, outcome, created_before);
     // Those of a new container were asked for with its mounts. What `decide` could not know yet is
     // that the create commands run again.
-    if plan.from_url && outcome != Outcome::Created && !create_commands.is_empty() {
+    if plan.kind.from_url() && outcome != Outcome::Created && !create_commands.is_empty() {
         let run = [&at_start.create, &at_start.start];
-        let clone = (!plan.volume_clone).then(|| Path::new(&plan.source));
+        let clone = (!plan.kind.in_volume()).then(|| Path::new(&plan.source));
         host_access::refuse_variables(&d, run, &plan.request.allowed, clone)?;
     }
     Ok(Up {
@@ -1887,10 +1922,12 @@ async fn create<B: Backend>(
     let writer = writer.map(|old| old.container.as_str());
     if definition.build.is_some() {
         // A Definition from a Git URL reads nothing outside its clone into the build.
-        let bounds = match (&plan.host_folder, plan.volume_clone, plan.from_url) {
-            (_, true, _) => build::Bounds::Clone(plan.name.clone(), writer.map(String::from)),
-            (Some(folder), false, true) => build::Bounds::Folder(folder.clone()),
-            _ => build::Bounds::Host,
+        let bounds = match &plan.kind {
+            SourceKind::VolumeClone { .. } => {
+                build::Bounds::Clone(plan.name.clone(), writer.map(String::from))
+            }
+            SourceKind::HostClone(folder) => build::Bounds::Folder(folder.clone()),
+            SourceKind::Folder(_) => build::Bounds::Host,
         };
         definition.image =
             build::image(backend, &plan.definition, &bounds, aside, progress).await?;
@@ -1919,8 +1956,8 @@ async fn create<B: Backend>(
     for line in derived.replaced {
         progress(Phase::FeaturesReplaced(line));
     }
-    if plan.from_url {
-        let own = plan.volume_clone.then_some(plan.name.as_str());
+    if plan.kind.from_url() {
+        let own = plan.kind.in_volume().then_some(plan.name.as_str());
         crate::mount_rules::features(&derived.mounts, own)?;
     }
     for line in derived.not_applied {
@@ -1934,7 +1971,7 @@ async fn create<B: Backend>(
         git => Some(plan.git_copy.volume_archive(&git, &plan.name)?),
     };
     if let Some(command) = host_command {
-        run_on_host(command, plan.host_folder.as_deref(), progress).await?;
+        run_on_host(command, plan.kind.host_folder(), progress).await?;
     }
     progress(Phase::Creating);
     let mut container_spec = spec(plan);
@@ -1984,12 +2021,12 @@ async fn create<B: Backend>(
     // An old container that writes to its clone on the host holds still from here on. Otherwise it
     // could make the create fail once it is gone, and without it the clone would pass for a local
     // folder (SEC-host-access-asked-each-start §10).
-    let held = writer.filter(|_| plan.from_url && !plan.volume_clone);
+    let held = writer.filter(|_| plan.kind.on_host());
     if let Some(writer) = held {
         build::hold_still(backend, writer).await?;
     }
     let replace = async {
-        if plan.from_url {
+        if plan.kind.from_url() {
             crate::mount_rules::moved(&plan.definition)?;
         }
         // Every source's mounts are judged once more, Brood's own among them, before a volume or
@@ -2023,7 +2060,7 @@ async fn create<B: Backend>(
             trial.labels.extend(crate::labels::of_helper("rebuild"));
             let trial = backend.create(trial).await?;
             backend.remove(&trial).await?;
-            if plan.from_url {
+            if plan.kind.from_url() {
                 crate::mount_rules::moved(&plan.definition)?;
             }
             backend.remove(&old.container).await?;
@@ -2046,7 +2083,7 @@ async fn create<B: Backend>(
     }
     // An old container that was not held still, that of a clone in the volume or one started since
     // the rebuild began, ran until now, and changes no link any more.
-    if plan.from_url {
+    if plan.kind.from_url() {
         crate::mount_rules::moved(&plan.definition)?;
     }
     // The old container is gone: the volume of git's configuration is written for the new one,
@@ -2070,13 +2107,14 @@ async fn create<B: Backend>(
     let container = backend.create(container_spec).await?;
     progress(Phase::Starting);
     backend.start(&container).await?;
-    let needs_user = !made.is_empty() || plan.volume_clone || plan.logins.claude_volume.is_some();
+    let needs_user =
+        !made.is_empty() || plan.kind.in_volume() || plan.logins.claude_volume.is_some();
     let user = match needs_user {
         true => remote_user(backend, &container, &plan.definition).await?,
         false => None,
     };
     give_made(backend, &container, &made, user.as_deref()).await?;
-    if plan.volume_clone {
+    if plan.kind.in_volume() {
         progress(Phase::GivingClone);
         give_clone(
             backend,
@@ -2132,7 +2170,7 @@ pub fn decide(plan: &Plan, existing: Option<&Workspace>) -> Result<Decision, Cor
         }
         Some(same) => {
             // Without its container, a clone on the host would be a local folder.
-            let way = match plan.from_url && !plan.volume_clone {
+            let way = match plan.kind.on_host() {
                 true => format!(
                     "replace its container with `brood rebuild {} --force`, which ends its Sessions",
                     plan.name
@@ -2164,7 +2202,7 @@ pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError
     // (SEC-host-ports-allowed-per-start §4).
     let named = port_set(plan.definition.brood.host_ports.clone());
     if matches!(step, Step::Create)
-        && plan.from_url
+        && plan.kind.from_url()
         && !plan.request.allow_host_ports
         && !named.is_empty()
     {
@@ -2182,14 +2220,14 @@ pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError
     }
     // The container keeps its mounts and its environment, but the folder, the user, and the start
     // command come from the Definition as it is now.
-    if plan.from_url {
+    if plan.kind.from_url() {
         let at_start = &plan.definition.variables_at_start;
         let read = match step {
             Step::Create => vec![],
             Step::Start(_) => vec![&at_start.always, &at_start.start],
             Step::Running(_) => vec![&at_start.always],
         };
-        let clone = (!plan.volume_clone).then(|| Path::new(&plan.source));
+        let clone = (!plan.kind.in_volume()).then(|| Path::new(&plan.source));
         host_access::refuse_variables(&plan.definition, read, &plan.request.allowed, clone)?;
     }
     let host_command = match step {
@@ -2197,7 +2235,7 @@ pub(crate) fn decide_step(plan: &Plan, step: Step) -> Result<Decision, CoreError
         Step::Create | Step::Start(_) => plan.definition.lifecycle.initialize.clone(),
     };
     if let Some(command) = &host_command
-        && plan.from_url
+        && plan.kind.from_url()
         && !plan.request.allow_host_command
     {
         // The definition may have changed since the user saw its command.
@@ -3291,7 +3329,7 @@ pub(crate) mod tests {
             r#"{ "image": "debian", "initializeCommand": "echo host" }"#,
         );
         let mut from_url = plan(&source, &no_env).unwrap();
-        from_url.from_url = true;
+        from_url.kind = SourceKind::HostClone(source.clone());
         for refused in [
             None,
             Some(existing(&source, "exited")),
@@ -3497,7 +3535,7 @@ pub(crate) mod tests {
         );
         let mut planned = plan(&source, &no_env).unwrap();
         assert!(crate::display::wanted(&planned));
-        planned.from_url = true;
+        planned.kind = SourceKind::HostClone(source.clone());
         assert!(
             !crate::display::wanted(&planned),
             "a Git URL's Definition asks for nothing"
@@ -4034,7 +4072,7 @@ pub(crate) mod tests {
         let mut planned = plan(&source, &no_env).unwrap();
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
         assert_eq!(host_ports_of(&spec(&planned).labels), [9222]);
-        planned.from_url = true;
+        planned.kind = SourceKind::HostClone(source.clone());
         assert!(!spec(&planned).labels.contains_key(HOST_PORTS_LABEL));
         planned.request.allow_host_ports = true;
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
@@ -4058,7 +4096,7 @@ pub(crate) mod tests {
         assert_eq!(read, ["0.0.0.0:4320", "[::]:8080"]);
         // The pairs stay as they were, the address left out.
         assert_eq!(labels[APP_PORTS_LABEL], "4320:4320,8080:80,3000:3000");
-        planned.from_url = true;
+        planned.kind = SourceKind::HostClone(source.clone());
         assert!(!spec(&planned).labels.contains_key(EXPOSED_LABEL));
         planned.request.allow_exposure = true;
         assert_eq!(
@@ -4863,7 +4901,7 @@ pub(crate) mod tests {
         let planned = plan_folder(
             &source,
             &env,
-            false,
+            SourceKind::Folder,
             request.into(),
             (planned.choice, Trust::Unasked),
         )
@@ -6307,7 +6345,7 @@ pub(crate) mod tests {
             match plan_folder(
                 &source,
                 &env,
-                false,
+                SourceKind::Folder,
                 request.into(),
                 (choice, Trust::Unasked),
             ) {
@@ -6337,7 +6375,13 @@ pub(crate) mod tests {
         );
         let source = folder("socket-in-settings", "alpha", &definition);
         let choice = (Logins::NONE, Trust::Unasked);
-        let planned = plan_folder(&source, &env, false, Request::default().into(), choice);
+        let planned = plan_folder(
+            &source,
+            &env,
+            SourceKind::Folder,
+            Request::default().into(),
+            choice,
+        );
         assert!(planned.is_ok(), "{:?}", planned.map(|_| ()));
         let backend = volume_with(&definition);
         let started = start(
@@ -6413,7 +6457,7 @@ pub(crate) mod tests {
         let (_, plan) = plan_by_folder(|| Ok(&backend), &Budget::default(), &clone, &env, request)
             .await
             .unwrap();
-        assert!(plan.from_url && plan.choice == Logins::HOST);
+        assert!(plan.kind.from_url() && plan.choice == Logins::HOST);
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -6472,7 +6516,12 @@ pub(crate) mod tests {
             again: Default::default(),
         };
         for (from_url, volume_clone) in [(false, false), (true, true), (true, false)] {
-            (plan.from_url, plan.volume_clone) = (from_url, volume_clone);
+            let folder = PathBuf::from(&plan.source);
+            plan.kind = match (from_url, volume_clone) {
+                (false, _) => SourceKind::Folder(folder),
+                (true, true) => SourceKind::VolumeClone { home: Some(folder) },
+                (true, false) => SourceKind::HostClone(folder),
+            };
             let said = decide(&plan, Some(&paused)).unwrap_err().to_string();
             let on_host = from_url && !volume_clone;
             assert_eq!(
@@ -6514,7 +6563,7 @@ pub(crate) mod tests {
             let logins = had.to_string();
             let plan = planned("true", &logins, Request::default());
             let plan = plan.await.unwrap();
-            assert!(plan.from_url && plan.choice == had, "{had}");
+            assert!(plan.kind.from_url() && plan.choice == had, "{had}");
         }
         let asked = Request {
             logins: Some(Logins::NONE),
@@ -6537,7 +6586,7 @@ pub(crate) mod tests {
         // A local folder's Definition may be a link.
         std::fs::write(&outside, IMAGE).unwrap();
         let plan = planned("false", "host", Request::default()).await.unwrap();
-        assert!(!plan.from_url);
+        assert!(!plan.kind.from_url());
 
         // The Workspace named another origin: the way out is named.
         std::fs::remove_file(&definition).unwrap();
@@ -7860,7 +7909,7 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(planned.name, "hello");
         assert_eq!(planned.source, URL);
-        assert!(planned.volume_clone);
+        assert!(planned.kind.in_volume());
         let helper = backend.created.lock().unwrap()[1].clone();
         assert_eq!(helper.image, git::HELPER_IMAGE);
         let (section, key) = clones::MARK;
@@ -8456,7 +8505,7 @@ pub(crate) mod tests {
             )
             .await
             .unwrap();
-            assert_eq!(planned.volume_clone, in_volume);
+            assert_eq!(planned.kind.in_volume(), in_volume);
         }
     }
 

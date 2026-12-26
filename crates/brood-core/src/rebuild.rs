@@ -1362,7 +1362,10 @@ mod tests {
                 &|_| {},
             );
             let mut plan = planned.await.unwrap();
-            plan.volume_clone = volume_clone;
+            if volume_clone {
+                let home = plan.kind.host_folder().map(Path::to_path_buf);
+                plan.kind = workspace::SourceKind::VolumeClone { home };
+            }
             let (from, to) = (data.clone(), home.clone());
             let swap = move || {
                 std::fs::remove_dir(&from).unwrap();
