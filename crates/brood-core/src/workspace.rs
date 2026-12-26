@@ -1309,7 +1309,9 @@ pub async fn up_with<B: Backend>(
     let existing = named(backend, &plan.name).await?;
     // Every refusal comes before the engine pulls, installs, or creates anything (§4).
     let decision = decide(&plan, existing.as_ref())?;
-    bring_up(backend, plan, decision, Replacing::default(), progress).await
+    let (plan, claude_phases) = final_plan(backend, plan, &decision, progress).await?;
+    let replacing = Replacing::default();
+    bring_up(backend, &plan, decision, claude_phases, replacing, progress).await
 }
 
 /// The Workspace that has the name `name`, of whatever source.
@@ -1320,16 +1322,18 @@ pub(crate) async fn named<B: Backend>(
     Ok(list(backend).await?.into_iter().find(|w| w.name == name))
 }
 
-/// Brings the Workspace of `plan` up as `decision` says, after its refusals: it starts the
-/// container that runs or stopped, or creates one, which replaces the container of `replacing`
-/// where a rebuild names one.
-pub(crate) async fn bring_up<B: Backend>(
+/// Makes `plan` final for `decision` before `bring_up` brings it up, so that `bring_up` changes
+/// nothing of it. It names what the Definition asks that a start does not act on, first, as a
+/// start always did. For a new container it withholds Claude Code's login from root under a
+/// rootful engine and lays out Claude Code's data, before any other call to the engine
+/// (OPS-claude-data-kept-per-workspace §2 to §7, §13). It returns the phases of Claude Code's data,
+/// which `bring_up` reports after those of the logins.
+pub(crate) async fn final_plan<B: Backend>(
     backend: &B,
     mut plan: Plan,
-    decision: Decision,
-    replacing: Replacing<'_>,
+    decision: &Decision,
     progress: Progress<'_>,
-) -> Result<Up, CoreError> {
+) -> Result<(Plan, Vec<Phase>), CoreError> {
     for property in &plan.definition.not_acted_on {
         progress(Phase::NotApplied(format!(
             "{property} of the definition, which brood does not act on"
@@ -1337,215 +1341,6 @@ pub(crate) async fn bring_up<B: Backend>(
     }
     if plan.definition.run_args.host_network {
         progress(Phase::HostNetwork);
-    }
-    // A container keeps what it was created with, and the daemon holds the ports of its label
-    // (SEC-host-ports-refuse-the-engine §4). A start refuses a port the label holds and the
-    // Definition or the request of this start does not allow, and names a port it allows that the
-    // container lacks.
-    let mut logins = Some(plan.choice.clone());
-    // The git configuration the container has, which a start writes anew
-    // (SEC-git-config-in-a-volume §6, §12).
-    let mut git = Some(plan.git());
-    // Whether the container is one from before the volume, which binds a copy under `brood/git`
-    // that a start writes on the host (SEC-git-config-in-a-volume §17).
-    let mut git_bound = false;
-    // What the binds of Claude Code's data of a stopped container need, made only once nothing
-    // refuses its start: the host's folder, its own folder, and the entries bound at the top.
-    let mut remade: Option<(PathBuf, PathBuf, Vec<PathBuf>)> = None;
-    // Whether an existing container has the host's display, which it keeps
-    // (SEC-host-display-for-workspace §5).
-    let mut has_display = None;
-    if let Step::Start(container) | Step::Running(container) = &decision.step {
-        let info = backend.inspect(container).await?;
-        // What the container keeps, read from its labels in one place; each choice this start
-        // asks otherwise is named below.
-        let kept = crate::labels::Kept::read(&info.labels, &plan.name, Default::default())?;
-        // A mount the home's rule refuses keeps the container from any start, before anything
-        // runs in it (SEC-home-reached-by-named-folders §5).
-        let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
-        let claude_data = kept.claude_data.clone();
-        crate::mount_rules::existing(
-            &plan.held,
-            &plan.name,
-            &plan.definition.file,
-            &info.binds,
-            folder.as_deref(),
-            claude_data.as_deref(),
-        )?;
-        let has = kept.logins.clone();
-        // An entry speaks up only where the container has no login: one with another was asked for.
-        let bare = has.as_ref().is_none_or(|has| *has == Logins::NONE);
-        let given = (bare && matches!(plan.trust, Trust::Given(..))).then_some(&plan.choice);
-        if let Some(asked) = plan.request.logins.as_ref().or(given)
-            && has.as_ref() != Some(asked)
-        {
-            // A brood before the label made the container, with the host's logins or without any.
-            let has = has
-                .as_ref()
-                .map_or("keeps those it was made with".into(), |h| {
-                    format!("has '{h}'")
-                });
-            progress(Phase::NotApplied(format!(
-                "the logins '{asked}', which a container gets only when it is created: it {has}; {}",
-                anew(&plan, &format!(" --logins {asked}"))
-            )));
-        }
-        logins = has;
-        let has_git = kept.git.clone();
-        if let Some(asked) = &plan.request.git
-            && has_git.as_ref() != Some(asked)
-        {
-            let has = has_git
-                .as_ref()
-                .map_or("has none of brood's".into(), |h| format!("has '{h}'"));
-            progress(Phase::NotApplied(format!(
-                "the git configuration '{asked}', which a container gets only when it is created: \
-                 it {has}; {}",
-                anew(&plan, &format!(" --git {asked}"))
-            )));
-        }
-        git = has_git;
-        git_bound = plan.held.binds_git(&info.binds);
-        // A container keeps its folder of Claude Code's data, which a change of the setting
-        // claude.dataFolder reaches only at its creation (OPS-claude-data-kept-per-workspace §1).
-        // So each start names it once the setting gives another folder, even one that asks for
-        // nothing, until the container is made anew. One from before that layout has none, and is
-        // refused or let pass by §12 there.
-        if let Some(asked) = plan.logins.claude_data.as_ref().map(|d| d.of(&plan.name))
-            && let Some(has) = claude_data.as_ref().filter(|has| **has != asked)
-        {
-            progress(Phase::NotApplied(format!(
-                "the folder {} of Claude Code's data, which a container gets only when it is \
-                 created: it has {}; {}",
-                asked.display(),
-                has.display(),
-                anew(&plan, "")
-            )));
-        }
-        has_display = Some(kept.display);
-        // The engine binds no missing source: what the binds of Claude Code's data need is made
-        // again at the start (OPS-claude-data-kept-per-workspace §5, §6).
-        if let (Step::Start(_), Some(own)) = (&decision.step, &claude_data) {
-            // A container with the login binds the places of its own folder (§5); one without it,
-            // its volume and nothing of the host (§8).
-            let with_login = info
-                .binds
-                .iter()
-                .any(|(s, _)| Path::new(s).parent() == Some(own.as_path()));
-            let host = plan.held.claude().filter(|_| with_login);
-            if let Some(host) = host {
-                let at_top: Vec<PathBuf> = info
-                    .binds
-                    .iter()
-                    .map(|(source, _)| PathBuf::from(source))
-                    .filter(|source| {
-                        source.parent().map(crate::paths::as_the_kernel).as_deref() == Some(host)
-                    })
-                    .collect();
-                remade = Some((host.to_path_buf(), own.clone(), at_top));
-            }
-        }
-        let held = port_set(kept.host_ports);
-        let allowed = port_set(host_ports(&plan));
-        let unallowed: Vec<u16> = held
-            .iter()
-            .copied()
-            .filter(|p| !allowed.contains(p))
-            .collect();
-        if !unallowed.is_empty() {
-            let allow = if plan.kind.from_url() && !plan.request.allow_host_ports {
-                ", or `brood up --allow-host-ports` allows them"
-            } else {
-                ""
-            };
-            let local = match plan.kind.on_host() {
-                true => format!(". {}", host_access::made_local(Path::new(&plan.source))),
-                false => String::new(),
-            };
-            let message = format!(
-                "Workspace '{}' reaches {} of the host, which this start does not allow; \
-                 {}{allow}{local}",
-                plan.name,
-                port_list(&unallowed),
-                anew(
-                    &plan,
-                    if plan.kind.from_url()
-                        && !plan.request.allow_host_ports
-                        && !plan.definition.brood.host_ports.is_empty()
-                    {
-                        " --allow-host-ports"
-                    } else {
-                        ""
-                    }
-                )
-            );
-            // The refusal says what a permission lifts only where the Definition still names
-            // each port, so that allowing them starts it (SEC-host-ports-allowed-per-start §4).
-            let named = &plan.definition.brood.host_ports;
-            return Err(
-                if plan.kind.from_url()
-                    && !plan.request.allow_host_ports
-                    && unallowed.iter().all(|p| named.contains(p))
-                {
-                    CoreError::HostPorts {
-                        ports: unallowed,
-                        message,
-                    }
-                } else {
-                    refuse(message)
-                },
-            );
-        }
-        if held != allowed {
-            progress(Phase::NotApplied(format!(
-                "customizations.brood.hostPorts, which a container gets only when it is created: \
-                 it reaches {} of the host, and this start allows {}; {}",
-                port_list(&held),
-                port_list(&allowed),
-                anew(
-                    &plan,
-                    if plan.kind.from_url() {
-                        " --allow-host-ports"
-                    } else {
-                        ""
-                    }
-                )
-            )));
-        }
-        // A container keeps the addresses it exposes on; a Git URL's exposes only by this start's
-        // permission (API-daemon-exposes-app-ports §15).
-        let held = kept.exposed;
-        let allowed = exposed(&plan);
-        if plan.kind.from_url() && !plan.request.allow_exposure && !held.is_empty() {
-            let local = match plan.kind.in_volume() {
-                false => format!(". {}", host_access::made_local(Path::new(&plan.source))),
-                true => String::new(),
-            };
-            return Err(CoreError::Exposure {
-                message: format!(
-                    "Workspace '{}' exposes its ports on {} of the host, which this start does \
-                     not allow: `brood up --allow-exposure` allows it, or `brood rm {}` and \
-                     `brood up` create it anew{local}",
-                    plan.name,
-                    exposed_text(&held),
-                    plan.name
-                ),
-                addresses: held,
-            });
-        }
-        if held != allowed {
-            let shown = |at: &[std::net::SocketAddr]| match at {
-                [] => "none".to_string(),
-                at => exposed_text(at),
-            };
-            progress(Phase::NotApplied(format!(
-                "the addresses of appPort, which a container gets only when it is created: it \
-                 exposes {}, and this start {}; {}",
-                shown(&held),
-                shown(&allowed),
-                anew(&plan, "")
-            )));
-        }
     }
     if matches!(decision.step, Step::Create) && plan.kind.from_url() && !plan.request.allow_exposure
     {
@@ -1558,8 +1353,8 @@ pub(crate) async fn bring_up<B: Backend>(
             )));
         }
     }
-    // Claude Code's data of a new container, laid out before any other call to the engine
-    // (OPS-claude-data-kept-per-workspace §2 to §7, §13); its phases follow those of the logins.
+    // Claude Code's data of a new container, laid out before any other call to the engine; its
+    // phases follow those of the logins.
     let mut claude_phases = Vec::new();
     // Root in a container of a rootful engine writes the shared base as the host's root, so such
     // a container gets no login of Claude Code (§4).
@@ -1570,7 +1365,6 @@ pub(crate) async fn bring_up<B: Backend>(
         && plan.logins.withhold_claude()
     {
         plan.choice.claude = Source::None;
-        logins = Some(plan.choice.clone());
         claude_phases.push(Phase::ClaudeLoginWithheld(format!(
             "the Workspace gets no login of Claude Code: its remote user is root, and under this \
              rootful engine root would write the host's Claude Code folder as the host's root; \
@@ -1599,6 +1393,273 @@ pub(crate) async fn bring_up<B: Backend>(
         plan.logins.read_only = layout.read_only;
         plan.logins.claude_volume = layout.volume;
     }
+    Ok((plan, claude_phases))
+}
+
+/// What an existing container keeps of what a start would give a new one, once `reconcile` found
+/// that nothing of it refuses the start.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reconciled {
+    /// The logins it has; `None` where a brood before the label made it.
+    pub logins: Option<Logins>,
+    /// The git configuration it has, which a start writes anew (SEC-git-config-in-a-volume §6, §12).
+    pub git: Option<crate::git_config::Git>,
+    /// Whether it is one from before the volume, which binds a copy under `brood/git` that a start
+    /// writes on the host (SEC-git-config-in-a-volume §17).
+    pub git_bound: bool,
+    /// What the binds of Claude Code's data of a stopped container need, made only once nothing
+    /// refuses its start (OPS-claude-data-kept-per-workspace §5, §6).
+    pub remade: Option<Remade>,
+    /// Whether it has the host's display, which it keeps (SEC-host-display-for-workspace §5).
+    pub display: bool,
+}
+
+/// What the binds of Claude Code's data of a stopped container need at its start: the host's
+/// folder, its own folder, and the entries of the host's folder it binds at the top.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Remade {
+    pub host: PathBuf,
+    pub own: PathBuf,
+    pub at_top: Vec<PathBuf>,
+}
+
+/// Reconciles the existing `container` of the plan, which `step` starts or finds running, with
+/// the plan: it refuses what the container keeps and this start does not allow, names each choice
+/// this start asks otherwise, and returns what the container keeps. A container keeps what it was
+/// created with, and the daemon holds the ports of its label (SEC-host-ports-refuse-the-engine §4).
+/// A start refuses a port the label holds and the Definition or the request of this start does not
+/// allow, and names a port it allows that the container lacks.
+pub(crate) async fn reconcile<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    step: &Step,
+    container: &str,
+    progress: Progress<'_>,
+) -> Result<Reconciled, CoreError> {
+    let info = backend.inspect(container).await?;
+    // What the container keeps, read from its labels in one place; each choice this start
+    // asks otherwise is named below.
+    let kept = crate::labels::Kept::read(&info.labels, &plan.name, Default::default())?;
+    // A mount the home's rule refuses keeps the container from any start, before anything
+    // runs in it (SEC-home-reached-by-named-folders §5).
+    let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
+    let claude_data = kept.claude_data.clone();
+    crate::mount_rules::existing(
+        &plan.held,
+        &plan.name,
+        &plan.definition.file,
+        &info.binds,
+        folder.as_deref(),
+        claude_data.as_deref(),
+    )?;
+    let has = kept.logins.clone();
+    // An entry speaks up only where the container has no login: one with another was asked for.
+    let bare = has.as_ref().is_none_or(|has| *has == Logins::NONE);
+    let given = (bare && matches!(plan.trust, Trust::Given(..))).then_some(&plan.choice);
+    if let Some(asked) = plan.request.logins.as_ref().or(given)
+        && has.as_ref() != Some(asked)
+    {
+        // A brood before the label made the container, with the host's logins or without any.
+        let has = has
+            .as_ref()
+            .map_or("keeps those it was made with".into(), |h| {
+                format!("has '{h}'")
+            });
+        progress(Phase::NotApplied(format!(
+            "the logins '{asked}', which a container gets only when it is created: it {has}; {}",
+            anew(plan, &format!(" --logins {asked}"))
+        )));
+    }
+    let has_git = kept.git.clone();
+    if let Some(asked) = &plan.request.git
+        && has_git.as_ref() != Some(asked)
+    {
+        let has = has_git
+            .as_ref()
+            .map_or("has none of brood's".into(), |h| format!("has '{h}'"));
+        progress(Phase::NotApplied(format!(
+            "the git configuration '{asked}', which a container gets only when it is created: \
+             it {has}; {}",
+            anew(plan, &format!(" --git {asked}"))
+        )));
+    }
+    let git_bound = plan.held.binds_git(&info.binds);
+    // A container keeps its folder of Claude Code's data, which a change of the setting
+    // claude.dataFolder reaches only at its creation (OPS-claude-data-kept-per-workspace §1).
+    // So each start names it once the setting gives another folder, even one that asks for
+    // nothing, until the container is made anew. One from before that layout has none, and is
+    // refused or let pass by §12 there.
+    if let Some(asked) = plan.logins.claude_data.as_ref().map(|d| d.of(&plan.name))
+        && let Some(has) = claude_data.as_ref().filter(|has| **has != asked)
+    {
+        progress(Phase::NotApplied(format!(
+            "the folder {} of Claude Code's data, which a container gets only when it is \
+             created: it has {}; {}",
+            asked.display(),
+            has.display(),
+            anew(plan, "")
+        )));
+    }
+    let display = kept.display;
+    // The engine binds no missing source: what the binds of Claude Code's data need is made
+    // again at the start (OPS-claude-data-kept-per-workspace §5, §6).
+    let mut remade = None;
+    if let (Step::Start(_), Some(own)) = (step, &claude_data) {
+        // A container with the login binds the places of its own folder (§5); one without it,
+        // its volume and nothing of the host (§8).
+        let with_login = info
+            .binds
+            .iter()
+            .any(|(s, _)| Path::new(s).parent() == Some(own.as_path()));
+        let host = plan.held.claude().filter(|_| with_login);
+        if let Some(host) = host {
+            let at_top: Vec<PathBuf> = info
+                .binds
+                .iter()
+                .map(|(source, _)| PathBuf::from(source))
+                .filter(|source| {
+                    source.parent().map(crate::paths::as_the_kernel).as_deref() == Some(host)
+                })
+                .collect();
+            remade = Some(Remade {
+                host: host.to_path_buf(),
+                own: own.clone(),
+                at_top,
+            });
+        }
+    }
+    let held = port_set(kept.host_ports);
+    let allowed = port_set(host_ports(plan));
+    let unallowed: Vec<u16> = held
+        .iter()
+        .copied()
+        .filter(|p| !allowed.contains(p))
+        .collect();
+    if !unallowed.is_empty() {
+        let allow = if plan.kind.from_url() && !plan.request.allow_host_ports {
+            ", or `brood up --allow-host-ports` allows them"
+        } else {
+            ""
+        };
+        let local = match plan.kind.on_host() {
+            true => format!(". {}", host_access::made_local(Path::new(&plan.source))),
+            false => String::new(),
+        };
+        let message = format!(
+            "Workspace '{}' reaches {} of the host, which this start does not allow; \
+             {}{allow}{local}",
+            plan.name,
+            port_list(&unallowed),
+            anew(
+                plan,
+                if plan.kind.from_url()
+                    && !plan.request.allow_host_ports
+                    && !plan.definition.brood.host_ports.is_empty()
+                {
+                    " --allow-host-ports"
+                } else {
+                    ""
+                }
+            )
+        );
+        // The refusal says what a permission lifts only where the Definition still names
+        // each port, so that allowing them starts it (SEC-host-ports-allowed-per-start §4).
+        let named = &plan.definition.brood.host_ports;
+        return Err(
+            if plan.kind.from_url()
+                && !plan.request.allow_host_ports
+                && unallowed.iter().all(|p| named.contains(p))
+            {
+                CoreError::HostPorts {
+                    ports: unallowed,
+                    message,
+                }
+            } else {
+                refuse(message)
+            },
+        );
+    }
+    if held != allowed {
+        progress(Phase::NotApplied(format!(
+            "customizations.brood.hostPorts, which a container gets only when it is created: \
+             it reaches {} of the host, and this start allows {}; {}",
+            port_list(&held),
+            port_list(&allowed),
+            anew(
+                plan,
+                if plan.kind.from_url() {
+                    " --allow-host-ports"
+                } else {
+                    ""
+                }
+            )
+        )));
+    }
+    // A container keeps the addresses it exposes on; a Git URL's exposes only by this start's
+    // permission (API-daemon-exposes-app-ports §15).
+    let held = kept.exposed;
+    let allowed = exposed(plan);
+    if plan.kind.from_url() && !plan.request.allow_exposure && !held.is_empty() {
+        let local = match plan.kind.in_volume() {
+            false => format!(". {}", host_access::made_local(Path::new(&plan.source))),
+            true => String::new(),
+        };
+        return Err(CoreError::Exposure {
+            message: format!(
+                "Workspace '{}' exposes its ports on {} of the host, which this start does \
+                 not allow: `brood up --allow-exposure` allows it, or `brood rm {}` and \
+                 `brood up` create it anew{local}",
+                plan.name,
+                exposed_text(&held),
+                plan.name
+            ),
+            addresses: held,
+        });
+    }
+    if held != allowed {
+        let shown = |at: &[std::net::SocketAddr]| match at {
+            [] => "none".to_string(),
+            at => exposed_text(at),
+        };
+        progress(Phase::NotApplied(format!(
+            "the addresses of appPort, which a container gets only when it is created: it \
+             exposes {}, and this start {}; {}",
+            shown(&held),
+            shown(&allowed),
+            anew(plan, "")
+        )));
+    }
+    Ok(Reconciled {
+        logins: has,
+        git: has_git,
+        git_bound,
+        remade,
+        display,
+    })
+}
+
+/// Brings the Workspace of the final `plan` up as `decision` says, after its refusals and
+/// `final_plan`: it starts the container that runs or stopped, once `reconcile` passed it, or
+/// creates one, which replaces the container of `replacing` where a rebuild names one.
+/// `claude_phases`, those `final_plan` made, follow the phases of the logins.
+pub(crate) async fn bring_up<B: Backend>(
+    backend: &B,
+    plan: &Plan,
+    decision: Decision,
+    claude_phases: Vec<Phase>,
+    replacing: Replacing<'_>,
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
+    let kept = match &decision.step {
+        Step::Start(container) | Step::Running(container) => {
+            Some(reconcile(backend, plan, &decision.step, container, progress).await?)
+        }
+        Step::Create => None,
+    };
+    let logins = match &kept {
+        Some(kept) => kept.logins.clone(),
+        None => Some(plan.choice.clone()),
+    };
     // A volume of the name of git's that is none of Brood's is refused before the engine pulls,
     // builds, or creates anything (SEC-git-config-in-a-volume §5).
     if matches!(decision.step, Step::Create) && plan.git() != crate::git_config::Git::None {
@@ -1608,7 +1669,8 @@ pub(crate) async fn bring_up<B: Backend>(
     // The host's display, read before anything is pulled or created where a new container asks
     // for it (SEC-host-display-for-workspace).
     let had_display = replacing.had_display;
-    let display = crate::display::start(&plan, &decision.step, had_display, has_display, progress)?;
+    let has_display = kept.as_ref().map(|kept| kept.display);
+    let display = crate::display::start(plan, &decision.step, had_display, has_display, progress)?;
     if plan.kind.from_url()
         && !plan.request.allow_host_ports
         && !plan.definition.brood.host_ports.is_empty()
@@ -1649,8 +1711,15 @@ pub(crate) async fn bring_up<B: Backend>(
         Step::Running(container) => (container, Outcome::Running),
         Step::Start(container) => {
             // The engine starts no bind of a missing source.
-            make_login_folders(&plan)?;
-            if let Some((host, own, at_top)) = &remade {
+            make_login_folders(plan)?;
+            // `reconcile` passed the container that starts.
+            let Reconciled {
+                git,
+                git_bound,
+                remade,
+                ..
+            } = kept.unwrap_or_default();
+            if let Some(Remade { host, own, at_top }) = &remade {
                 crate::claude_data::remake(host, own)?;
                 // An entry of the host's folder that went, or became a symbolic link, since the
                 // container was created fails its start by name
@@ -1676,7 +1745,7 @@ pub(crate) async fn bring_up<B: Backend>(
                              with what it has; {}",
                             Kind::Git.volume(&plan.name),
                             SOURCE_LABEL,
-                            anew(&plan, "")
+                            anew(plan, "")
                         )));
                     }
                 }
@@ -1695,7 +1764,7 @@ pub(crate) async fn bring_up<B: Backend>(
             let command = decision.host_command.as_ref();
             let created = create(
                 backend,
-                &plan,
+                plan,
                 command,
                 &display,
                 old,
@@ -1714,7 +1783,7 @@ pub(crate) async fn bring_up<B: Backend>(
             (created?, Outcome::Created)
         }
     };
-    let d = plan.definition;
+    let d = &plan.definition;
     let at_start = d.variables_at_start.clone();
     // The marker is read only where it decides anything.
     let created_before = outcome != Outcome::Created
@@ -1726,14 +1795,14 @@ pub(crate) async fn bring_up<B: Backend>(
     if plan.kind.from_url() && outcome != Outcome::Created && !create_commands.is_empty() {
         let run = [&at_start.create, &at_start.start];
         let clone = (!plan.kind.in_volume()).then(|| Path::new(&plan.source));
-        host_access::refuse_variables(&d, run, &plan.request.allowed, clone)?;
+        host_access::refuse_variables(d, run, &plan.request.allowed, clone)?;
     }
     Ok(Up {
-        name: plan.name,
-        source: plan.source,
+        name: plan.name.clone(),
+        source: plan.source.clone(),
         container,
-        folder: d.workspace_folder,
-        user: d.remote_user.or(d.container_user),
+        folder: d.workspace_folder.clone(),
+        user: d.remote_user.clone().or(d.container_user.clone()),
         outcome,
         logins,
         create_commands,
@@ -4619,6 +4688,142 @@ pub(crate) mod tests {
         assert!(error.to_string().contains("/elsewhere/alpha"), "{error}");
         assert_eq!(said.into_inner().unwrap(), ["not-applied", "host-network"]);
         assert!(backend.calls.lock().unwrap().is_empty());
+    }
+
+    // Verifies: OPS-claude-data-kept-per-workspace SEC-git-config-in-a-volume
+    // SEC-host-display-for-workspace SEC-logins-host-or-none
+    #[tokio::test]
+    async fn reconcile_returns_what_an_existing_container_keeps_per_source() {
+        let case = "reconciled";
+        let local = folder(case, "alpha", IMAGE);
+        let into = cloned_into(&format!("{case}-into"), IMAGE);
+        let local = local.to_str().unwrap();
+        for (n, (kind, source, backend, target)) in [
+            ("a local folder", local, FakeBackend::default(), None),
+            ("a clone in the volume", URL, volume_with(IMAGE), None),
+            (
+                "a clone in a host folder",
+                URL,
+                FakeBackend::default(),
+                Some(into.as_path()),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            // A home with a login of Claude Code and an entry Brood does not know, and a folder of
+            // Claude Code's data of each source's own.
+            let data = format!("{}/{case}-{n}", no_env("XDG_DATA_HOME").unwrap());
+            let (home, _) = env_with_home(&format!("{case}-{n}"));
+            std::fs::create_dir_all(home.join(".claude")).unwrap();
+            std::fs::write(home.join(".claude/.credentials.json"), "{}").unwrap();
+            std::fs::write(home.join(".claude/notes"), "mine").unwrap();
+            let text = home.display().to_string();
+            let env = move |name: &str| match name {
+                "XDG_DATA_HOME" => Some(data.clone()),
+                "HOME" => Some(text.clone()),
+                _ => None,
+            };
+            let request = Request::default();
+            let up = super::start(
+                || Ok(&backend),
+                source,
+                target,
+                "1:1",
+                &env,
+                request,
+                &|_| {},
+            );
+            let up = up.await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            // The container as it was created; planning again clones anew.
+            let created = backend.created.lock().unwrap().last().unwrap().clone();
+            let request = Request::default().into();
+            let planned = plan_source(
+                || Ok(&backend),
+                source,
+                target,
+                "1:1",
+                &env,
+                request,
+                &|_| {},
+            );
+            let (_, planned) = planned.await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let binds: Vec<(String, String)> = created
+                .mounts
+                .iter()
+                .filter(|m| m.kind == MountKind::Bind)
+                .map(|m| (m.source.clone().unwrap(), m.target.clone()))
+                .collect();
+            let mut backend = backend;
+            backend.info.labels = created.labels.clone();
+            backend.info.binds = binds.clone();
+            let id = up.container.as_str();
+            let said = std::sync::Mutex::new(Vec::new());
+            let progress = |p: Phase| said.lock().unwrap().push(p.key());
+            let stopped = Step::Start(id.into());
+            let reconciled = reconcile(&backend, &planned, &stopped, id, &progress);
+            let reconciled = reconciled.await.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            assert!(said.lock().unwrap().is_empty(), "{kind}: {said:?}");
+            // A local folder gets the login of Claude Code, and the binds of its data need the
+            // host's folder, the own one, and the entries at its top; a Git URL's gets the
+            // volume, which needs nothing of the host.
+            let remade = (kind == "a local folder").then(|| {
+                let host = planned.held.claude().unwrap().to_path_buf();
+                let own = planned
+                    .logins
+                    .claude_data
+                    .as_ref()
+                    .unwrap()
+                    .of(&planned.name);
+                let at_top = binds
+                    .iter()
+                    .map(|(source, _)| PathBuf::from(source))
+                    .filter(|source| source.parent() == Some(host.as_path()))
+                    .collect::<Vec<_>>();
+                assert!(at_top.contains(&host.join("notes")), "{at_top:?}");
+                Remade { host, own, at_top }
+            });
+            let want = Reconciled {
+                logins: Some(planned.choice.clone()),
+                git: Some(planned.git()),
+                git_bound: false,
+                remade,
+                display: false,
+            };
+            assert_eq!(reconciled, want, "{kind}: a stopped container");
+            // A running one needs nothing made again.
+            let running = Step::Running(id.into());
+            let reconciled = reconcile(&backend, &planned, &running, id, &|_| {})
+                .await
+                .unwrap();
+            let want = Reconciled {
+                remade: None,
+                ..want
+            };
+            assert_eq!(reconciled, want, "{kind}: a running container");
+            // One from before the volume binds git's copy; one with the display keeps it; one
+            // with another choice keeps its own.
+            let copy = crate::git_config::host_copy(&env).unwrap();
+            std::fs::create_dir_all(&copy).unwrap();
+            backend
+                .info
+                .binds
+                .push((copy.display().to_string(), "/brood/git/host".into()));
+            let labels = &mut backend.info.labels;
+            labels.insert(crate::labels::DISPLAY_LABEL.into(), "1".into());
+            labels.insert(crate::labels::LOGINS_LABEL.into(), "none".into());
+            labels.insert(crate::labels::GIT_LABEL.into(), "none".into());
+            let reconciled = reconcile(&backend, &planned, &running, id, &|_| {}).await;
+            let reconciled = reconciled.unwrap_or_else(|e| panic!("{kind}: {e}"));
+            let want = Reconciled {
+                logins: Some(Logins::NONE),
+                git: Some(crate::git_config::Git::None),
+                git_bound: true,
+                display: true,
+                ..want
+            };
+            assert_eq!(reconciled, want, "{kind}: a container of other choices");
+        }
     }
 
     /// Starts a new container of `definition` once from each source: a local folder, a clone in

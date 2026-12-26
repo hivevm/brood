@@ -144,7 +144,8 @@ async fn replace<B: Backend>(
         aside: no_cache.then(Aside::default),
         had_display,
     };
-    workspace::bring_up(backend, plan, decision, replacing, progress).await
+    let (plan, claude_phases) = workspace::final_plan(backend, plan, &decision, progress).await?;
+    workspace::bring_up(backend, &plan, decision, claude_phases, replacing, progress).await
 }
 
 #[cfg(test)]

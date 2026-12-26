@@ -516,7 +516,10 @@ The files and processes services ride the same tunnel (G-7):
    choices a container keeps by its labels, its logins, display, git configuration, folder of
    Claude Code's data, exposed addresses, ports of the host, pairs of `appPort`, and collector's
    port, are read once, by `Kept::read` of the module `labels`; a start of an existing container
-   names each that it asks otherwise. A start of an existing container and a rebuild each refuse a
+   names each that it asks otherwise. One function, `workspace::reconcile`, reconciles an existing
+   container with the plan, and returns what it keeps: its logins, its git configuration, the bind
+   of git's old copy, what the binds of Claude Code's data need at the start of a stopped
+   container, and its display. A start of an existing container and a rebuild each refuse a
    label of the logins or of git it cannot read, such as one that names a profile of an older
    Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
    container refuses, before anything runs in it, each bind its inspection shows that the module
@@ -533,17 +536,21 @@ The files and processes services ride the same tunnel (G-7):
    makes the host's folder and that folder's places again once nothing refuses the start, and
    refuses the start by name where an entry of the host's folder it binds is gone or became a
    symbolic link.
-3. For a new Workspace, `workspace` first withholds Claude Code's login under a rootful engine
-   where the Definition's remote user is root or named by neither user key, and names it in the
-   phase `claude-login-withheld`. The module `claude_data` then refuses a folder
-   `<data folder>/<name>` whose record `<name>.brood-source` names another source. It creates the
-   Workspace's folder and its record. Without Claude Code's login, it mounts the volume
-   `brood-claude-<name>` alone at Claude Code's place, which Brood creates before the container and
-   gives to the remote user after its start, and binds no host path for it. With it, it reads the
-   names at the top of the host's Claude Code folder, refuses a symbolic link among them, creates
-   what the host lacks of the places and the settings, and gives the binds over the base, the seed
-   of plugins at `/brood/claude-plugins`. It names the phases `claude-data`, `claude-data-kept`,
-   and `claude-data-shared`
+3. Between the decision and the steps that bring the plan up, `workspace::final_plan` makes the plan
+   final, at a start and a rebuild alike, so that `workspace::bring_up` takes it unchanged. It first
+   names what the Definition asks that a start does not act on, `host-network`, and a Git URL's
+   `appPort` addresses it does not apply, so that they come before a refusal of Claude Code's data.
+   For a new Workspace, it first withholds Claude Code's login under a rootful engine where the
+   Definition's remote user is root or named by neither user key, and makes the phase
+   `claude-login-withheld`. The module `claude_data` then refuses a folder `<data folder>/<name>`
+   whose record `<name>.brood-source` names another source. It creates the Workspace's folder and
+   its record. Without Claude Code's login, it mounts the volume `brood-claude-<name>` alone at
+   Claude Code's place, which Brood creates before the container and gives to the remote user after
+   its start, and binds no host path for it. With it, it reads the names at the top of the host's
+   Claude Code folder, refuses a symbolic link among them, creates what the host lacks of the places
+   and the settings, and gives the binds over the base, the seed of plugins at
+   `/brood/claude-plugins`. `bring_up` names the phases `claude-login-withheld`, `claude-data`,
+   `claude-data-kept`, and `claude-data-shared` after those of the logins
    ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). Then it
    pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
@@ -738,24 +745,24 @@ The API's `POST` on `stop` does the same with `force`
 of `brood-core` then reads the old container's choices by `Kept::read`, and carries over what
 `Kept::again` names of them, the logins, git configuration, and display; the list of Workspaces
 reports the same as `again` for the web UI's start where the container is gone. It plans its source
-by the steps of a start, and brings it up by `workspace::bring_up`, the steps after the refusals of
-a start, as a new Workspace whatever state the old container is in. The request of a rebuild holds
-no mark of one: what differs reaches those steps as `workspace::Replacing`, the old container, the
-images set aside, and its display. The label `brood.from-url` tells a Git URL's clone in a host
-folder from a folder the user named, which needs no permission for the host. A new container is made
-by four steps of `workspace`, in order. `prepare_image` makes the image, the security option of the
-host binds, and holds an old container that writes its clone on the host still. `prepare_volumes`
-judges the container's mounts once more by the rules of a mount from the host, then creates the
-volumes `brood-git-<name>` and `brood-claude-<name>` where the new container mounts them, each with
-the label `brood.source`, so that the engine makes neither without it. `replace_old` creates a
-container like the new one on trial and without the Workspace's labels, and removes both it and the
-old one; where it or the volumes fail, the old container held still runs on. `create_new` writes
-git's configuration into its volume, or removes the volume where the new one has none, forgets the
-old display, and creates the new one. With `--no-cache`, the module `aside` moves the tags of its
-images to names under `brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST`
-on `rebuild` does the same with `force`, and answers with the messages of a start, one a line. The
-new container takes up the Workspace's folder of Claude Code's data, or its volume, as the old one
-had it
+by the steps of a start, and brings it up by `workspace::final_plan` and `workspace::bring_up`, the
+steps after the refusals of a start, as a new Workspace whatever state the old container is in. The
+request of a rebuild holds no mark of one: what differs reaches those steps as
+`workspace::Replacing`, the old container, the images set aside, and its display. The label
+`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which needs
+no permission for the host. A new container is made by four steps of `workspace`, in order.
+`prepare_image` makes the image, the security option of the host binds, and holds an old container
+that writes its clone on the host still. `prepare_volumes` judges the container's mounts once more
+by the rules of a mount from the host, then creates the volumes `brood-git-<name>` and
+`brood-claude-<name>` where the new container mounts them, each with the label `brood.source`, so
+that the engine makes neither without it. `replace_old` creates a container like the new one on
+trial and without the Workspace's labels, and removes both it and the old one; where it or the
+volumes fail, the old container held still runs on. `create_new` writes git's configuration into its
+volume, or removes the volume where the new one has none, forgets the old display, and creates the
+new one. With `--no-cache`, the module `aside` moves the tags of its images to names under
+`brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST` on `rebuild` does the
+same with `force`, and answers with the messages of a start, one a line. The new container takes up
+the Workspace's folder of Claude Code's data, or its volume, as the old one had it
 ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of
