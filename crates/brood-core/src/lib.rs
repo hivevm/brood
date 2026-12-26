@@ -32,6 +32,7 @@ mod socket;
 pub mod start_steps;
 pub mod trust;
 pub mod workspace;
+pub mod xdg;
 
 pub use brood_devcontainer::{
     AppPort, Command, Mount, MountKind, OnAutoForward, PortAttributes, PortProtocol,

@@ -336,11 +336,8 @@ pub(crate) fn host_copy(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf>
 
 /// Each file of the host that git reads as global, by the name of its copy (§1).
 fn host_files(env: &dyn Fn(&str) -> Option<String>) -> Vec<(&'static str, PathBuf)> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let home = absolute("HOME");
-    let git = absolute("XDG_CONFIG_HOME")
-        .or_else(|| home.as_ref().map(|h| h.join(".config")))
-        .map(|config| config.join("git"));
+    let home = crate::xdg::home(env);
+    let git = crate::xdg::config(env).map(|config| config.join("git"));
     let mut files = Vec::new();
     for name in COPIES {
         let file = match name {

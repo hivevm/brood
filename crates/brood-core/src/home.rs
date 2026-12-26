@@ -12,11 +12,8 @@ use crate::claude::{Login, candidate_folders, resolved};
 /// host names one, by the same rules as the modules that keep them
 /// (SEC-home-reached-by-named-folders §3, §4).
 fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
     // The default of `claude.dataFolder` lies in it (OPS-claude-data-kept-per-workspace §1).
-    let data = absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))
-        .map(|data| data.join("brood"));
+    let data = crate::xdg::data(env).map(|data| data.join("brood"));
     brood_folders_but_data(env)
         .into_iter()
         .chain(data)
@@ -28,7 +25,7 @@ fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
 pub(crate) fn brood_folders_but_data(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     let cache = crate::host_copy::folder(crate::host_copy::Program::Claude, env)
         .and_then(|copies| copies.parent().map(Path::to_path_buf));
-    let state = Some(crate::display::state_dir(env)).filter(|state| state.is_absolute());
+    let state = crate::display::state_dir(env);
     [crate::settings::folder(env), cache, state]
         .into_iter()
         .flatten()
@@ -38,9 +35,7 @@ pub(crate) fn brood_folders_but_data(env: &dyn Fn(&str) -> Option<String>) -> Ve
 /// The home `HOME` names, where it names an absolute path: Brood's own folders and the logins'
 /// are found only from one, so a relative or empty one counts as unset (§2).
 fn absolute_home(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    env("HOME")
-        .filter(|h| h.starts_with('/'))
-        .map(PathBuf::from)
+    crate::xdg::home(env)
 }
 
 /// Whether `a` and `b` are one path, or one lies in the other.
@@ -186,9 +181,7 @@ impl Held {
                 .map(|f| resolved(&f))
                 .collect(),
             git: crate::git_config::host_copy(env).and_then(|host| host.parent().map(resolved)),
-            state: Some(crate::display::state_dir(env))
-                .filter(|s| s.is_absolute())
-                .map(|s| resolved(&s)),
+            state: crate::display::state_dir(env).map(|s| resolved(&s)),
             claude: Login::Claude.host_folder(env).map(|f| resolved(&f)),
         }
     }

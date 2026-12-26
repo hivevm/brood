@@ -66,12 +66,9 @@ impl Login {
         if let Some(dir) = set(self.variable()) {
             return Some(PathBuf::from(dir));
         }
-        let home = set("HOME").map(PathBuf::from);
         match self {
-            Self::Claude => home.map(|h| h.join(".claude")),
-            Self::Gh => set("XDG_CONFIG_HOME")
-                .map(|c| Path::new(&c).join("gh"))
-                .or_else(|| home.map(|h| h.join(".config").join("gh"))),
+            Self::Claude => crate::xdg::home(env).map(|h| h.join(".claude")),
+            Self::Gh => crate::xdg::config(env).map(|c| c.join("gh")),
         }
     }
 }
@@ -174,7 +171,8 @@ fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<Path
             login.variable()
         ))),
         None => Err(CoreError::Workspace(format!(
-            "brood finds no folder of the host's {} login: neither {} nor HOME is set",
+            "brood finds no folder of the host's {} login: neither {} nor HOME names an absolute \
+             folder",
             login.name(),
             login.variable()
         ))),
@@ -404,11 +402,11 @@ pub(crate) fn candidate_folders(
     if let Some(dir) = set(login.variable()) {
         folders.push(PathBuf::from(dir));
     }
-    let home = set("HOME").map(PathBuf::from);
+    let home = crate::xdg::home(env);
     match login {
         Login::Claude => folders.extend(home.map(|h| h.join(".claude"))),
         Login::Gh => {
-            folders.extend(set("XDG_CONFIG_HOME").map(|c| Path::new(&c).join("gh")));
+            folders.extend(crate::xdg::config(env).map(|c| c.join("gh")));
             folders.extend(home.map(|h| h.join(".config").join("gh")));
         }
     }

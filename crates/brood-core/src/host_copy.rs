@@ -97,8 +97,12 @@ impl Copies {
     /// is unset or empty: a Workspace that writes a folder of the home could plant one there
     /// (SEC-home-reached-by-named-folders §7).
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
-        let folder = folder(program, env)
-            .ok_or("the host names no cache folder: neither XDG_CACHE_HOME nor HOME is set")?;
+        let folder = folder(program, env).ok_or_else(|| {
+            format!(
+                "the host names no cache folder: {}",
+                crate::xdg::missing("XDG_CACHE_HOME")
+            )
+        })?;
         let home = env("HOME").filter(|h| !h.is_empty());
         let home = home.map(|h| crate::claude::resolved(Path::new(&h)));
         let path = env("PATH").unwrap_or_default();
@@ -334,10 +338,7 @@ impl Copies {
 /// The folder of the host's copies of `program` (§5); `None` where the host names no cache
 /// folder.
 pub(crate) fn folder(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let cache =
-        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))?;
-    Some(cache.join("brood").join(program.folder()))
+    crate::xdg::cache(env).map(|cache| cache.join("brood").join(program.folder()))
 }
 
 /// The version `text` names. It becomes a file's name, so anything else is refused.

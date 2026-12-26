@@ -38,8 +38,9 @@ pub struct Host<'a> {
     pub gpu: &'a dyn Fn() -> Vec<(String, u32)>,
     /// Writes a cookie of `display` for any host name into `file`; the error where it cannot.
     pub cookie: &'a dyn Fn(&str, &Path) -> Result<(), String>,
-    /// The folder Brood keeps its state in, where the cookie of `workspace` is written.
-    pub state: PathBuf,
+    /// The folder Brood keeps its state in, where the cookie of `workspace` is written; `None`
+    /// where the host names none.
+    pub state: Option<PathBuf>,
 }
 
 fn bind(source: &str, target: &str) -> Mount {
@@ -63,24 +64,29 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
 
     // Wayland: the socket itself, since its file descriptors cross no relay (§2).
     if let Some(name) = set("WAYLAND_DISPLAY") {
-        let runtime = set("XDG_RUNTIME_DIR");
+        // A relative runtime folder counts as unset (SEC-host-paths-as-kernel-resolves §2).
+        let runtime = crate::xdg::runtime(host.env);
         let socket = if name.starts_with('/') {
-            PathBuf::from(&name)
+            Some(PathBuf::from(&name))
         } else {
-            PathBuf::from(runtime.unwrap_or_default()).join(&name)
+            runtime.map(|runtime| runtime.join(&name))
         };
-        if (host.exists)(&socket) {
-            display
-                .mounts
-                .push(bind(&socket.display().to_string(), WAYLAND_TARGET));
-            display
-                .env
-                .push(format!("WAYLAND_DISPLAY={WAYLAND_TARGET}"));
-        } else {
-            display.notes.push(format!(
+        match socket {
+            None => display
+                .notes
+                .push("XDG_RUNTIME_DIR names no absolute folder, so no Wayland is given".into()),
+            Some(socket) if (host.exists)(&socket) => {
+                display
+                    .mounts
+                    .push(bind(&socket.display().to_string(), WAYLAND_TARGET));
+                display
+                    .env
+                    .push(format!("WAYLAND_DISPLAY={WAYLAND_TARGET}"));
+            }
+            Some(socket) => display.notes.push(format!(
                 "the Wayland socket {} is missing, so no Wayland is given",
                 socket.display()
-            ));
+            )),
         }
     }
 
@@ -95,9 +101,18 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
                 .notes
                 .push(format!("{X11_SOCKETS} is missing, so no X11 is given"));
         } else {
+            // The cookie lies in the state folder, which a relative home names none of
+            // (SEC-host-paths-as-kernel-resolves §2).
+            let Some(state) = &host.state else {
+                return Err(
+                    "HOME is no absolute path, and XDG_STATE_HOME names none, so brood has \
+                            no state folder for the X11 cookie; set HOME to an absolute path"
+                        .into(),
+                );
+            };
             display.mounts.push(bind(X11_SOCKETS, X11_SOCKETS));
             display.env.push(format!("DISPLAY={name}"));
-            let file = cookie_file(&host.state, workspace);
+            let file = cookie_file(state, workspace);
             match (host.cookie)(&name, &file) {
                 Ok(()) => {
                     display
@@ -133,7 +148,7 @@ pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
         exists: &|p: &Path| p.exists(),
         gpu: &Vec::new,
         cookie: &|_, _| Ok(()),
-        state: PathBuf::new(),
+        state: state_dir(env),
     };
     of_host("", &host).map(|_| ())
 }
@@ -269,7 +284,10 @@ impl Start {
         env: &dyn Fn(&str) -> Option<String>,
         cookie: &dyn Fn(&str, &Path) -> Result<(), String>,
     ) {
-        let file = cookie_file(&state_dir(env), &self.name);
+        let Some(state) = state_dir(env) else {
+            return;
+        };
+        let file = cookie_file(&state, &self.name);
         if let Some(display) = env("DISPLAY").filter(|d| d.starts_with(':'))
             && file.exists()
         {
@@ -311,7 +329,9 @@ impl Start {
 /// Removes the X11 cookie of the Workspace `name`, which goes with its container (§3).
 pub fn forget(name: &str) {
     let env = |n: &str| std::env::var(n).ok();
-    let _ = std::fs::remove_file(cookie_file(&state_dir(&env), name));
+    if let Some(state) = state_dir(&env) {
+        let _ = std::fs::remove_file(cookie_file(&state, name));
+    }
 }
 
 /// The devices under `/dev/dri` of this host, each with its group.
@@ -397,12 +417,10 @@ pub fn cookie_file(state: &Path, name: &str) -> PathBuf {
     state.join("display").join(format!("{name}.xauth"))
 }
 
-/// The folder Brood keeps its state in: `$XDG_STATE_HOME/brood`, else `~/.local/state/brood`.
-pub fn state_dir(env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
-    match env("XDG_STATE_HOME").filter(|v| v.starts_with('/')) {
-        Some(state) => PathBuf::from(state).join("brood"),
-        None => PathBuf::from(env("HOME").unwrap_or_default()).join(".local/state/brood"),
-    }
+/// The folder Brood keeps its state in: `$XDG_STATE_HOME/brood`, else `~/.local/state/brood`;
+/// `None` where neither names an absolute folder (SEC-host-paths-as-kernel-resolves §2).
+pub fn state_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+    crate::xdg::state(env).map(|state| state.join("brood"))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -421,7 +439,7 @@ mod tests {
             exists,
             gpu,
             cookie,
-            state: PathBuf::from("/home/me/.local/state/brood"),
+            state: Some(PathBuf::from("/home/me/.local/state/brood")),
         }
     }
 
@@ -535,11 +553,48 @@ mod tests {
     #[test]
     fn the_state_folder_follows_xdg_state_home_or_the_home() {
         let xdg = |n: &str| (n == "XDG_STATE_HOME").then(|| "/s".to_string());
-        assert_eq!(state_dir(&xdg), PathBuf::from("/s/brood"));
+        assert_eq!(state_dir(&xdg), Some(PathBuf::from("/s/brood")));
         let home = |n: &str| (n == "HOME").then(|| "/home/me".to_string());
         assert_eq!(
             state_dir(&home),
-            PathBuf::from("/home/me/.local/state/brood")
+            Some(PathBuf::from("/home/me/.local/state/brood"))
         );
+    }
+
+    #[test]
+    fn a_relative_home_names_no_state_folder_and_x11_is_refused_by_name() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        // (HOME, XDG_STATE_HOME): neither names an absolute folder.
+        for (home, state) in [("relative", None), ("", None), ("relative", Some("state"))] {
+            let env = |n: &str| match n {
+                "HOME" => Some(home.to_string()),
+                "XDG_STATE_HOME" => state.map(String::from),
+                "DISPLAY" => Some(":0".into()),
+                _ => None,
+            };
+            assert_eq!(state_dir(&env), None, "{home:?} {state:?}");
+            let mut host = host_with(&env, &|_| true, &Vec::new, &|_, _| Ok(()));
+            host.state = state_dir(&env);
+            let error = of_host("alpha", &host).unwrap_err();
+            assert!(error.contains("HOME is no absolute path"), "{error}");
+        }
+    }
+
+    #[test]
+    fn a_relative_runtime_folder_gives_no_wayland() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        for runtime in [Some("run/user/1000"), None] {
+            let env = |n: &str| match n {
+                "WAYLAND_DISPLAY" => Some("wayland-0".into()),
+                "XDG_RUNTIME_DIR" => runtime.map(String::from),
+                _ => None,
+            };
+            let host = host_with(&env, &|_| true, &Vec::new, &|_, _| Ok(()));
+            let error = of_host("alpha", &host).unwrap_err();
+            assert!(
+                error.contains("neither a Wayland socket"),
+                "{runtime:?}: {error}"
+            );
+        }
     }
 }

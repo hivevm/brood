@@ -1295,7 +1295,7 @@ pub async fn plan_url_with<B: Backend>(
         request,
         filled,
         display_reader: crate::display::Reader::default(),
-        host_folder: env("HOME").map(PathBuf::from),
+        host_folder: crate::xdg::home(env),
         host_ids: None,
     })
 }
@@ -2659,19 +2659,22 @@ pub fn current_file() -> Result<PathBuf, CoreError> {
     current_file_in(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))
 }
 
-/// The file that names the current Workspace, for the given `XDG_STATE_HOME` and `HOME`.
+/// The file that names the current Workspace, for the given `XDG_STATE_HOME` and `HOME`; none
+/// where neither names an absolute folder (SEC-host-paths-as-kernel-resolves §2).
 pub fn current_file_in(
     state_home: Option<std::ffi::OsString>,
     home: Option<std::ffi::OsString>,
 ) -> Result<PathBuf, CoreError> {
-    let base = match state_home.filter(|v| !v.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => {
-            let home =
-                home.ok_or_else(|| refuse("neither XDG_STATE_HOME nor HOME is set".into()))?;
-            PathBuf::from(home).join(".local").join("state")
-        }
+    let text =
+        |v: &Option<std::ffi::OsString>| v.as_ref().and_then(|v| v.to_str()).map(String::from);
+    let (state_home, home) = (text(&state_home), text(&home));
+    let env = |name: &str| match name {
+        "XDG_STATE_HOME" => state_home.clone(),
+        "HOME" => home.clone(),
+        _ => None,
     };
+    let base =
+        crate::xdg::state(&env).ok_or_else(|| refuse(crate::xdg::missing("XDG_STATE_HOME")))?;
     Ok(base.join("brood").join("current"))
 }
 
@@ -3710,7 +3713,7 @@ pub(crate) mod tests {
             ]
             .contains(p)
                 || p.parent() == Some(&home.join(".claude"))
-                || p.starts_with(crate::display::state_dir(&no_env))
+                || crate::display::state_dir(&no_env).is_some_and(|s| p.starts_with(s))
         };
         assert!(from_home.iter().all(own), "{from_home:?}");
     }
@@ -4581,6 +4584,28 @@ pub(crate) mod tests {
             PathBuf::from("/home/u/.local/state/brood/current")
         );
         assert!(current_file_in(None, None).is_err());
+    }
+
+    #[test]
+    fn a_relative_home_or_state_home_names_no_current_file() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        let some = |v: &str| Some(std::ffi::OsString::from(v));
+        for (state, home) in [
+            (None, some("relative")),
+            (some("state"), None),
+            (some("state"), some("relative")),
+            (some(""), some("")),
+        ] {
+            let error = current_file_in(state.clone(), home.clone()).unwrap_err();
+            assert!(
+                error.to_string().contains("HOME"),
+                "{state:?} {home:?}: {error}"
+            );
+        }
+        assert_eq!(
+            current_file_in(some("state"), some("/home/u")).unwrap(),
+            PathBuf::from("/home/u/.local/state/brood/current")
+        );
     }
 
     #[test]

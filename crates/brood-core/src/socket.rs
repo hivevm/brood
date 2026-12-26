@@ -26,17 +26,17 @@ fn sockets(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     {
         places.push(PathBuf::from(path));
     }
-    if let Some(runtime) = set("XDG_RUNTIME_DIR") {
-        places.push(Path::new(&runtime).join("docker.sock"));
-        places.push(Path::new(&runtime).join("podman/podman.sock"));
+    if let Some(runtime) = crate::xdg::runtime(env) {
+        places.push(runtime.join("docker.sock"));
+        places.push(runtime.join("podman/podman.sock"));
     }
     if let Some(ids) = crate::ids::HostIds::of_this_user() {
         let runtime = PathBuf::from(format!("/run/user/{}", ids.uid));
         places.push(runtime.join("docker.sock"));
         places.push(runtime.join("podman/podman.sock"));
     }
-    if let Some(home) = set("HOME") {
-        places.push(Path::new(&home).join(".docker/run/docker.sock"));
+    if let Some(home) = crate::xdg::home(env) {
+        places.push(home.join(".docker/run/docker.sock"));
     }
     let mut found: Vec<PathBuf> = places
         .iter()

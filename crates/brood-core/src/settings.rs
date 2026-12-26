@@ -359,10 +359,7 @@ pub fn file(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
 
 /// The folder of Brood in the user's configuration.
 pub(crate) fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let config = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))?;
-    Some(config.join("brood"))
+    crate::xdg::config(env).map(|config| config.join("brood"))
 }
 
 impl Kept {

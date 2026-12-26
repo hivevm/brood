@@ -105,10 +105,7 @@ fn is_known(name: &str) -> bool {
 /// The data folder where `claude.dataFolder` is unset: `brood/claude` under `$XDG_DATA_HOME`, else
 /// under `~/.local/share` (§1). `None` where the host names neither.
 pub fn default_folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let data = absolute("XDG_DATA_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".local/share")))?;
-    Some(data.join("brood").join("claude"))
+    crate::xdg::data(env).map(|data| data.join("brood").join("claude"))
 }
 
 /// Why `folder` may not be the data folder, or `None` where it may (§1): it is no absolute path,
@@ -120,10 +117,10 @@ pub fn refused_folder(folder: &Path, env: &dyn Fn(&str) -> Option<String>) -> Op
     }
     let folder = resolved(folder);
     let overlap = |other: &Path| crate::home::overlap(&folder, &resolved(other));
-    if let Some(home) = env("HOME").filter(|h| !h.is_empty())
-        && resolved(Path::new(&home)).starts_with(&folder)
+    if let Some(home) = crate::xdg::home(env)
+        && resolved(&home).starts_with(&folder)
     {
-        return Some(format!("it is the home ({home}) or holds it"));
+        return Some(format!("it is the home ({}) or holds it", home.display()));
     }
     for login in Login::ALL {
         if let Some(host) = candidate_folders(login, env).iter().find(|f| overlap(f)) {

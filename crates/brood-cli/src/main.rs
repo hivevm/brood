@@ -838,11 +838,21 @@ async fn ls() -> Done {
 /// that a browser finds the page's storage again, which it keeps per port. Where that port is
 /// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
 /// file that cannot be written is only named.
+/// The file `brood serve` keeps its port in for the next start, in Brood's state folder; `None`
+/// where the host names no state folder (SEC-host-paths-as-kernel-resolves §2).
+fn port_file(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    brood_core::display::state_dir(env).map(|state| state.join("serve-port"))
+}
+
+/// Listens on `port`; without one, on the port that `file` keeps from the last `brood serve`, so
+/// that a browser finds the page's storage again, which it keeps per port. Where that port is
+/// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
+/// file that cannot be written is only named.
 async fn listen(
     port: Option<u16>,
-    file: &std::path::Path,
+    file: Option<&std::path::Path>,
 ) -> std::io::Result<tokio::net::TcpListener> {
-    let last = || std::fs::read_to_string(file).ok()?.trim().parse().ok();
+    let last = || std::fs::read_to_string(file?).ok()?.trim().parse().ok();
     let listener = match (port, last()) {
         (Some(port), _) => brood_api::bind(port).await?,
         (None, Some(last)) => match brood_api::bind(last).await {
@@ -852,6 +862,13 @@ async fn listen(
         (None, None) => brood_api::bind(0).await?,
     };
     let bound = listener.local_addr()?.port();
+    let Some(file) = file else {
+        eprintln!(
+            "brood serve: keeps no port for the next start, since HOME is no absolute path and \
+             XDG_STATE_HOME names none; it listens on {bound}"
+        );
+        return Ok(listener);
+    };
     let kept = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -883,8 +900,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
         exported.message(severity, &text);
     };
     let backend = DockerBackend::connect()?;
-    let state = brood_core::display::state_dir(&env);
-    let listener = listen(port, &state.join("serve-port")).await?;
+    let listener = listen(port, port_file(&env).as_deref()).await?;
     let token = brood_api::new_token()?;
     // The URL carries the token, which the collector does not get.
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
@@ -1978,7 +1994,7 @@ mod tests {
         }
     }
 
-    use super::{ClaudeData, ago, claude_data_choice, left_lines, listen, yes};
+    use super::{ClaudeData, ago, claude_data_choice, left_lines, listen, port_file, yes};
 
     /// Verifies: OPS-claude-data-kept-per-workspace
     #[test]
@@ -2022,7 +2038,7 @@ mod tests {
 
     /// The port `listen` took; it is free again once this returns.
     async fn port_of(port: Option<u16>, file: &std::path::Path) -> u16 {
-        let listener = listen(port, file).await.unwrap();
+        let listener = listen(port, Some(file)).await.unwrap();
         let address = listener.local_addr().unwrap();
         assert!(address.ip().is_loopback(), "{address}");
         address.port()
@@ -2043,7 +2059,7 @@ mod tests {
         // go may be taken a little longer.
         let mut again = false;
         for _ in 0..100 {
-            if let Ok(listener) = listen(Some(given), &file).await {
+            if let Ok(listener) = listen(Some(given), Some(&file)).await {
                 assert_eq!(listener.local_addr().unwrap().port(), given);
                 drop(listener);
                 again = port_of(None, &file).await == given && port_of(None, &file).await == given;
@@ -2063,7 +2079,7 @@ mod tests {
         //! Verifies: API-ui-through-local-http-api
         let dir = Dir::new("taken");
         let file = dir.file();
-        let held = listen(None, &file).await.unwrap();
+        let held = listen(None, Some(&file)).await.unwrap();
         let taken = held.local_addr().unwrap().port();
         let other = port_of(None, &file).await;
         assert_ne!(other, taken);
@@ -2071,7 +2087,7 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             format!("{other}\n")
         );
-        let refused = listen(Some(taken), &file).await.unwrap_err();
+        let refused = listen(Some(taken), Some(&file)).await.unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::AddrInUse);
     }
 
@@ -2091,6 +2107,23 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert_ne!(port_of(None, &file).await, 0);
+    }
+
+    #[tokio::test]
+    async fn serve_keeps_no_port_where_home_is_no_absolute_path() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        let env_of = |home: &'static str| move |n: &str| (n == "HOME").then(|| home.to_string());
+        assert_eq!(
+            port_file(&env_of("/home/me")),
+            Some(std::path::PathBuf::from(
+                "/home/me/.local/state/brood/serve-port"
+            ))
+        );
+        for home in ["relative", ""] {
+            assert_eq!(port_file(&env_of(home)), None, "{home:?}");
+        }
+        let listener = listen(None, None).await.unwrap();
+        assert_ne!(listener.local_addr().unwrap().port(), 0);
     }
 
     #[test]

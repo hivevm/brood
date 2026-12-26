@@ -151,6 +151,9 @@ The seven crates and the edges allowed between them are
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
+  `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, and
+  counts a relative or empty variable as unset
+  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
