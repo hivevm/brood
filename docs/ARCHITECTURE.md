@@ -101,12 +101,23 @@ The seven crates and the edges allowed between them are
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `phases` holds the phases a start reports, where it reports them, and what it
+  reached, which `workspace`, `build`, `features`, `display`, and `rebuild` take from it alone.
+  Its module `start_steps` settles what a UI asked of a start or a rebuild with the settings,
+  and calls `workspace::start` or `rebuild::rebuild`.
+  Its module `removal` removes a Workspace with its container, git's volume, and its folder of
+  Claude Code's data with that folder's volume, and a kept folder whose Workspace is gone; its
+  module `ending` guards a stop, a rebuild, and a removal while Sessions run. Both UIs call these,
+  and no UI chains their parts
+  ([ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
   Its module `rebuild` replaces a Workspace's container with one of its source and Definition as
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
   ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
-  Its module `kept` reads the choices a container keeps by its labels
-  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `labels` holds the key of every label Brood writes, on containers, volumes, and
+  derived images. It writes a new container's record and reads the choices a container keeps as
+  `Kept`, which the list, a start, a rebuild, and `brood-api` read alone
+  ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
   what its `.dockerignore` names. Its module `features` fetches Features by a helper container and
@@ -132,6 +143,8 @@ The seven crates and the edges allowed between them are
   as git's helper for GitHub where `gh`'s login is given; for a container from before the volume
   it writes the copy under `brood/git` that it binds
   ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)),
+  its module `own_volume` names, labels, creates, and removes both volumes of a Workspace's own,
+  git's and Claude Code's data's, by their kind, and refuses one without the label `brood.source`,
   its module `host_copy` keeps the host's copies of Claude Code and `gh`, its module `gh` places the
   second in a Workspace
   ([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)),
@@ -140,6 +153,16 @@ The seven crates and the edges allowed between them are
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
+  `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, and
+  counts a relative or empty variable as unset, and its module `paths` alone resolves a host path,
+  by the kernel's reading and by the text's: a source an engine binds is judged by both, and a path
+  Brood opens or names itself reads as the kernel resolves it
+  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
+  `mount_rules` alone calls the rules of a mount from the host, in one order for each source of a
+  start: the engine's socket, the home, the seed of Claude Code's plugins, the logins and git's
+  configuration, and a Git URL's host access, then the clones of other repositories it may
+  reach. It runs them within the start's `Budget`, and judges the Features' mounts once they are
+  fetched. Its module
   `trust` matches a Git URL against the trusted sources among them, and its module `clones` records
   each clone Brood makes, so that no other passes for one
   ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
@@ -184,7 +207,9 @@ The seven crates and the edges allowed between them are
   ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)); its endpoints are in
   [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
   and for `brood up` alike: it places the server, installs `gh` and Claude Code where the
-  Workspace lacks them, and runs the lifecycle
+  Workspace lacks them, brings an older Claude Code up to the host's copy
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and
+  runs the lifecycle
   commands through a `Connection`
   ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)); its module `lifecycle`
   runs those commands
@@ -196,8 +221,9 @@ The seven crates and the edges allowed between them are
   local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
   answers a login ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
-  Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
-  the page works out none of them
+  Workspace's name and folder, by `start_steps::named` of `brood-core`, which the start names them
+  by too, so that the start form of the page works out none of them; without an answer, the page
+  takes the source from the start's `done`
   ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
   on unread
@@ -428,7 +454,13 @@ The files and processes services ride the same tunnel (G-7):
 
 `brood up <folder>`:
 
-1. `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
+1. The CLI parses its options, and the API its JSON, into `start_steps::Options`. The module
+   `start_steps` of `brood-core` settles them once for both UIs: the shared logins are the host's
+   and are refused beside another choice, the collector and the pin of a host command come from
+   the caller, and the settings fill in the rest. It then calls `workspace::start`, or
+   `rebuild::rebuild` for a rebuild; each UI calls `after_start` next
+   ([ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
+   `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
    alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
    default logins, the trusted sources, the default choice of git and the git profiles, the folder
    to clone into, the folder of Claude Code's data, and the telemetry with its collector's port.
@@ -463,8 +495,9 @@ The files and processes services ride the same tunnel (G-7):
    such ends it
    ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). The ports of
    `customizations.brood.hostPorts` hold for a local folder, and for a Git URL only with
-   `--allow-host-ports`
-   ([SEC-host-ports-refuse-the-engine](adr/SEC-host-ports-refuse-the-engine.md)). An `appPort` that
+   `--allow-host-ports` or `allowHostPorts`; without it, `decide_step` refuses a new container of a
+   Git URL that names them, and the refusal `CoreError::HostPorts` carries the ports
+   ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). An `appPort` that
    names a host address is exposed there for a local folder, and for a Git URL only with
    `--allow-exposure`; without it, a new container of a Git URL serves the port on `127.0.0.1` and
    the phase `not-applied` says so, and a start of an existing one that exposes is refused
@@ -479,15 +512,19 @@ The files and processes services ride the same tunnel (G-7):
    container without that label counts as such where `clones.json` names the folder. Brood looks
    such a folder up before step 1, and one with a link on the way to its Definition too
    ([SEC-host-access-asked-each-start §10](adr/SEC-host-access-asked-each-start.md)). The steps of
-   step 1 that check the Definition stand once, in `workspace::Checking`, for each source. The
+   step 1 that check the Definition stand once, in `mount_rules::Checking`, for each source. The
    choices a container keeps by its labels, its logins, display, git configuration, folder of
-   Claude Code's data, exposed addresses, and ports of the host, are read once, by `Kept::read` of
-   the module `kept`; a start of an existing container names each that it asks otherwise. A start
-   of an existing container and a rebuild each refuse a label of the logins or of git it cannot
-   read, such as one that names a profile of an older Brood, and name it; a rebuild that names a
-   choice makes it anew. A start of an existing container refuses, before anything runs in it, each
-   bind its inspection shows that the module `home` lets pass by no rule but as Brood's own mount:
-   for a container labelled `brood.claudeData` and the login, Claude Code's folder and each entry at
+   Claude Code's data, exposed addresses, ports of the host, pairs of `appPort`, and collector's
+   port, are read once, by `Kept::read` of the module `labels`; a start of an existing container
+   names each that it asks otherwise. One function, `workspace::reconcile`, reconciles an existing
+   container with the plan, and returns what it keeps: its logins, its git configuration, the bind
+   of git's old copy, what the binds of Claude Code's data need at the start of a stopped
+   container, and its display. A start of an existing container and a rebuild each refuse a
+   label of the logins or of git it cannot read, such as one that names a profile of an older
+   Brood, and name it; a rebuild that names a choice makes it anew. A start of an existing
+   container refuses, before anything runs in it, each bind its inspection shows that the module
+   `home` lets pass by no rule but as Brood's own mount: for a container labelled
+   `brood.claudeData` and the login, Claude Code's folder and each entry at
    its top and the places of that Workspace's own folder of Claude Code's data, so that one of an
    older Brood, which mounted Claude Code's whole folder, is refused until its rebuild; `gh`'s
    `hosts.yml`, the copy of git's configuration of a container from before its volume, and the
@@ -499,17 +536,21 @@ The files and processes services ride the same tunnel (G-7):
    makes the host's folder and that folder's places again once nothing refuses the start, and
    refuses the start by name where an entry of the host's folder it binds is gone or became a
    symbolic link.
-3. For a new Workspace, `workspace` first withholds Claude Code's login under a rootful engine
-   where the Definition's remote user is root or named by neither user key, and names it in the
-   phase `claude-login-withheld`. The module `claude_data` then refuses a folder
-   `<data folder>/<name>` whose record `<name>.brood-source` names another source. It creates the
-   Workspace's folder and its record. Without Claude Code's login, it mounts the volume
-   `brood-claude-<name>` alone at Claude Code's place, which Brood creates before the container and
-   gives to the remote user after its start, and binds no host path for it. With it, it reads the
-   names at the top of the host's Claude Code folder, refuses a symbolic link among them, creates
-   what the host lacks of the places and the settings, and gives the binds over the base, the seed
-   of plugins at `/brood/claude-plugins`. It names the phases `claude-data`, `claude-data-kept`,
-   and `claude-data-shared`
+3. Between the decision and the steps that bring the plan up, `workspace::final_plan` makes the plan
+   final, at a start and a rebuild alike, so that `workspace::bring_up` takes it unchanged. It first
+   names what the Definition asks that a start does not act on, `host-network`, and a Git URL's
+   `appPort` addresses it does not apply, so that they come before a refusal of Claude Code's data.
+   For a new Workspace, it first withholds Claude Code's login under a rootful engine where the
+   Definition's remote user is root or named by neither user key, and makes the phase
+   `claude-login-withheld`. The module `claude_data` then refuses a folder `<data folder>/<name>`
+   whose record `<name>.brood-source` names another source. It creates the Workspace's folder and
+   its record. Without Claude Code's login, it mounts the volume `brood-claude-<name>` alone at
+   Claude Code's place, which Brood creates before the container and gives to the remote user after
+   its start, and binds no host path for it. With it, it reads the names at the top of the host's
+   Claude Code folder, refuses a symbolic link among them, creates what the host lacks of the places
+   and the settings, and gives the binds over the base, the seed of plugins at
+   `/brood/claude-plugins`. `bring_up` names the phases `claude-login-withheld`, `claude-data`,
+   `claude-data-kept`, and `claude-data-shared` after those of the logins
    ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). Then it
    pulls the image where the engine lacks it. For a Definition with
    `build`, the module `build` sends the context as a tar archive, less what its `.dockerignore`
@@ -634,7 +675,7 @@ through a symbolic link, and a build reads nothing outside it.
    the shell the page opened there before, or a new one; the page keeps the id of that shell.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
-5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
+5. The start stream calls `start_steps::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs `gh` and Claude Code, and runs the lifecycle commands. The chat
    starts Claude Code as a process Session by `run_session` and follows it by `watch_process`
@@ -657,9 +698,10 @@ through a symbolic link, and a build reads nothing outside it.
    log stream, resumed after a stop, and after a pause of the logs from the line not sent, and each
    process Session found running, looked for every 2 seconds, and after a failed connection at a
    wait that doubles up to a minute, through a watcher on a tunnel of its own. A Session the API
-   starts detached, such as the chat's Claude Code, is read from its start. Every watcher of the
-   export leaves the Session's exit to its clients, so that the export never decides when the
-   Brood Server lets a Session go
+   starts, detached as the chat's Claude Code or with a prompt, is read from its start. One function
+   of `telemetry`, `export_session`, claims and watches a Session for the export, by
+   `observe_process` of `brood-client`, a watcher that leaves the Session's exit to its clients
+   from its start, so that the export never decides when the Brood Server lets a Session go
    ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md),
    [API-chat-on-one-open-claude §4](adr/API-chat-on-one-open-claude.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
@@ -673,46 +715,54 @@ in the label `brood.collector-port`, which the brood daemon holds as a host port
 variables into a new container beside those of the Definition, which win
 ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
-`brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, it lists
-the Sessions of a running one through a tunnel, and asks on a terminal, or refuses elsewhere,
-where any runs. It refuses too where they cannot be listed: in a paused Workspace, or where the
-Brood Server is not reached or does not answer within 10 seconds. Then, where the Workspace has a
-folder of Claude Code's data, it asks on a terminal whether to remove that folder too, and keeps it
-on an empty answer or where no terminal asks; `--claude-data keep|remove` answers ahead.
-`workspace::remove` of `brood-core` then removes the container through the Backend, which keeps
-the volume `dc-projects` and the derived images, and clears the file of the current Workspace
-where it names this one. The module `git_config` then removes the volume `brood-git-<name>`
+`brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, the
+guard `ending` of `brood-core` has the Sessions of a running one listed through a tunnel, and the
+CLI asks on a terminal, or refuses elsewhere, where any runs. `ending` refuses too where they
+cannot be listed: in a paused Workspace, or where the Brood Server is not reached or does not
+answer within 10 seconds; each UI adds its own option to the reason, `--force` or `force=true`.
+Then, where the Workspace has a folder of Claude Code's data, the CLI asks on a terminal whether
+to remove that folder too, and keeps it on an empty answer or where no terminal asks;
+`--claude-data keep|remove` answers ahead. The module `removal` of `brood-core` then chains the
+steps once for both UIs. It removes the container through the Backend, which keeps the volume
+`dc-projects` and the derived images, and clears the file of the current Workspace, which the
+caller's env closure names, where it names this one. It then removes the volume `brood-git-<name>`
 where it bears the label `brood.source`, without a question; a fault is said, and stops nothing
-else. Once the container is gone, on `remove`, the module `claude_data` removes that folder, and
-the volume `brood-claude-<name>` where Brood's label marks it. The API's `DELETE` does the same
-with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the module `claude_data` of
-`brood-api`, list the kept folders with their Workspace or none, and remove one whose Workspace
-is gone
-([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)).
+else. Once the container is gone, on `remove`, it removes that folder, and the volume
+`brood-claude-<name>` where Brood's label marks it. A folder that cannot be removed is an error
+that names what went: `brood rm` exits non-zero with it, and the API answers `500`. The API's
+`DELETE` does the same with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the
+module `claude_data` of `brood-api`, list the kept folders with their Workspace or none, and
+remove one whose Workspace is gone through `removal` too
+([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md),
+[ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
 
 `brood stop <name> [--force]` asks and refuses in the same way. `workspace::stop` of `brood-core`
 then stops the container through the Backend, and keeps it and the file of the current Workspace.
 The API's `POST` on `stop` does the same with `force`
 ([API-workspace-stop-keeps-container](adr/API-workspace-stop-keeps-container.md)).
 
-`brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module
-`rebuild` of `brood-core` then reads the old container's choices by `Kept::read`, and carries
-over what `Kept::again` names of them, the logins, git configuration, and display; the list of
-Workspaces reports the same as `again` for the web UI's start where the container is gone. It
-plans its source by the steps of a start, and brings it up by `workspace::bring_up`, the steps
-after the refusals of a start, as a new Workspace whatever state the old container is in. The
+`brood rebuild <name> [--no-cache] [--force]` asks and refuses in the same way. The module `rebuild`
+of `brood-core` then reads the old container's choices by `Kept::read`, and carries over what
+`Kept::again` names of them, the logins, git configuration, and display; the list of Workspaces
+reports the same as `again` for the web UI's start where the container is gone. It plans its source
+by the steps of a start, and brings it up by `workspace::final_plan` and `workspace::bring_up`, the
+steps after the refusals of a start, as a new Workspace whatever state the old container is in. The
 request of a rebuild holds no mark of one: what differs reaches those steps as
 `workspace::Replacing`, the old container, the images set aside, and its display. The label
-`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which
-needs no permission for the host. Once the image is there, it creates the volumes
-`brood-git-<name>` and `brood-claude-<name>` where the new container mounts them, each with the
-label `brood.source`, so that the engine makes neither without it. Then it creates a container like
-the new one on trial and without the Workspace's labels, removes both it and the old one, writes
-git's configuration into its volume, and creates the new one. With `--no-cache`, the module
-`aside` moves the tags of its images to names under `brood-replaced` meanwhile, and back where
-the rebuild fails. The API's `POST` on `rebuild` does the same with `force`, and answers with
-the messages of a start, one a line. The new container takes up the Workspace's folder of Claude
-Code's data, or its volume, as the old one had it
+`brood.from-url` tells a Git URL's clone in a host folder from a folder the user named, which needs
+no permission for the host. A new container is made by four steps of `workspace`, in order.
+`prepare_image` makes the image, the security option of the host binds, and holds an old container
+that writes its clone on the host still. `prepare_volumes` judges the container's mounts once more
+by the rules of a mount from the host, then creates the volumes `brood-git-<name>` and
+`brood-claude-<name>` where the new container mounts them, each with the label `brood.source`, so
+that the engine makes neither without it. `replace_old` creates a container like the new one on
+trial and without the Workspace's labels, and removes both it and the old one; where it or the
+volumes fail, the old container held still runs on. `create_new` writes git's configuration into its
+volume, or removes the volume where the new one has none, forgets the old display, and creates the
+new one. With `--no-cache`, the module `aside` moves the tags of its images to names under
+`brood-replaced` meanwhile, and back where the rebuild fails. The API's `POST` on `rebuild` does the
+same with `force`, and answers with the messages of a start, one a line. The new container takes up
+the Workspace's folder of Claude Code's data, or its volume, as the old one had it
 ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
 
 Every command that acts in a Workspace's container finds it through `workspace::resolve` of

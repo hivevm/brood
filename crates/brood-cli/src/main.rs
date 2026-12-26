@@ -7,7 +7,10 @@ use brood_api::after_start::Wanted;
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::logins::Logins;
-use brood_core::workspace::{self, Outcome};
+use brood_core::phases::{self, Outcome};
+use brood_core::removal;
+use brood_core::start_steps;
+use brood_core::workspace;
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
 
@@ -329,8 +332,8 @@ struct StartOptions {
     /// what a trusted source gives, else none; read its definition first.
     #[arg(long, value_name = "CHOICE")]
     logins: Option<String>,
-    /// The same as --logins host.
-    #[arg(long, conflicts_with = "logins")]
+    /// The same as --logins host; refused beside another choice of --logins.
+    #[arg(long)]
     share_logins: bool,
     /// The git configuration a new Workspace gets: host for a read-only copy of this host's,
     /// read at git's system level, none, or the name of a git profile of the settings. Without
@@ -338,7 +341,8 @@ struct StartOptions {
     #[arg(long, value_name = "CHOICE")]
     git: Option<String>,
     /// Let a Git URL's Workspace reach the ports of this host's loopback that its
-    /// definition's customizations.brood.hostPorts names; read its definition first.
+    /// definition's customizations.brood.hostPorts names; read its definition first. Without
+    /// the option, a Git URL's start that reaches such a port is refused, and names it.
     #[arg(long)]
     allow_host_ports: bool,
     /// Let a Git URL's definition expose an appPort on the host address it names, such as
@@ -361,30 +365,30 @@ struct StartOptions {
 }
 
 impl StartOptions {
-    /// What the options ask for, a clone into `into`.
-    fn asked(self, into: Option<std::ffi::OsString>) -> Result<settings::Asked, String> {
+    /// What the options ask for, a clone into `into`, as `start_steps` takes it. The CLI passes
+    /// no collector and no pin of a host command (ARC-start-removal-steps-in-core §6.3, §6.4).
+    fn asked(self, into: Option<std::ffi::OsString>) -> Result<start_steps::Options, String> {
         let logins = self.logins.map(|text| Logins::parse(&text)).transpose();
         let logins = logins.map_err(|e| e.to_string())?;
         let git = self.git.as_deref().map(brood_core::git_config::Git::parse);
         let git = git.transpose().map_err(|e| e.to_string())?;
-        Ok(settings::Asked {
+        Ok(start_steps::Options {
             into,
             claude: (self.claude || self.no_claude).then_some(self.claude),
             gh: (self.gh || self.no_gh).then_some(self.gh),
             otlp: None,
-            request: workspace::Request {
-                allow_host_command: self.allow_host_command,
-                logins: logins.or(self.share_logins.then_some(Logins::HOST)),
-                git,
-                allow_host_ports: self.allow_host_ports,
-                allow_exposure: self.allow_exposure,
-                allowed: brood_core::host_access::Allowed {
-                    paths: self.allow_host_path,
-                    env: self.allow_host_env,
-                },
-                display: self.display,
-                ..workspace::Request::default()
+            logins,
+            share_logins: self.share_logins,
+            git,
+            allow_host_command: self.allow_host_command,
+            host_command: None,
+            allow_host_ports: self.allow_host_ports,
+            allow_exposure: self.allow_exposure,
+            allowed: brood_core::host_access::Allowed {
+                paths: self.allow_host_path,
+                env: self.allow_host_env,
             },
+            display: self.display,
         })
     }
 }
@@ -652,11 +656,9 @@ async fn change_settings(
     Ok(())
 }
 
-async fn up(source: &str, asked: settings::Asked) -> Done {
+async fn up(source: &str, options: start_steps::Options) -> Done {
     let env = |name: &str| std::env::var(name).ok();
-    let start = read_settings()?.start(source, asked, &env);
-    let wanted = Wanted::of(&start.request);
-    let into = start.into.clone();
+    let kept = read_settings()?;
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-definition-subset-grown-by-adrs §9,
     // SEC-logins-host-or-none §3, SEC-engine-socket-kept-out §3).
@@ -668,57 +670,45 @@ async fn up(source: &str, asked: settings::Asked) -> Done {
         Ok(&*slot.insert(DockerBackend::connect()?))
     };
     let host_user = brood_core::git::host_user();
-    let up = workspace::start(
-        connect,
-        source,
-        into.as_deref(),
-        &host_user,
-        &env,
-        start.settled(),
-        &show_phase,
-    )
-    .await?;
+    let of = start_steps::Of::Source(source);
+    let started =
+        start_steps::start(connect, &kept, of, options, &host_user, &env, &show_phase).await?;
     let backend = connected.expect("a started Workspace has connected to the engine");
-    ready(&backend, &up, wanted).await
+    ready(&backend, &started).await
 }
 
 /// Replaces the container of the Workspace `name`, after asking where Sessions run in it
 /// (API-workspace-rebuilt-from-its-definition).
-async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked) -> Done {
+async fn rebuild(name: &str, no_cache: bool, force: bool, options: start_steps::Options) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "rebuild", "rebuilds", "Rebuild").await?;
-    }
-    let start = read_settings()?.start(&found.source, asked, &env);
-    let wanted = Wanted::of(&start.request);
+    agreed(&found, force, "rebuild", "rebuilds", "Rebuild").await?;
+    let kept = read_settings()?;
     let host_user = brood_core::git::host_user();
-    let up = brood_core::rebuild::rebuild(
-        &backend,
-        name,
-        &host_user,
-        &env,
-        start.settled(),
+    let of = start_steps::Of::Rebuild {
+        found: &found,
         no_cache,
-        &show_phase,
-    )
-    .await?;
-    ready(&backend, &up, wanted).await
+    };
+    let connect = || Ok(&backend);
+    let started =
+        start_steps::start(connect, &kept, of, options, &host_user, &env, &show_phase).await?;
+    ready(&backend, &started).await
 }
 
 /// Prints a phase of a start as it begins.
-fn show_phase(phase: workspace::Phase) {
+fn show_phase(phase: phases::Phase) {
     match (&phase, phase.detail()) {
         // A command's output goes out as it came.
-        (workspace::Phase::Output(text), _) => eprint!("{text}"),
+        (phases::Phase::Output(text), _) => eprint!("{text}"),
         (_, Some(detail)) => eprintln!("brood: {} {detail}", phase.key()),
         (_, None) => eprintln!("brood: {}", phase.key()),
     }
 }
 
-/// Makes the Workspace that `up` started ready, and prints what it is.
-async fn ready(backend: &DockerBackend, up: &workspace::Up, wanted: Wanted) -> Done {
+/// Makes the Workspace that `started` holds ready, and prints what it is.
+async fn ready(backend: &DockerBackend, started: &start_steps::Started) -> Done {
+    let (up, wanted) = (&started.up, Wanted::of(started));
     let env = |name: &str| std::env::var(name).ok();
     let notice = |key: &'static str, detail: Option<&str>| match detail {
         Some(detail) => eprintln!("brood: {key} {detail}"),
@@ -849,11 +839,21 @@ async fn ls() -> Done {
 /// that a browser finds the page's storage again, which it keeps per port. Where that port is
 /// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
 /// file that cannot be written is only named.
+/// The file `brood serve` keeps its port in for the next start, in Brood's state folder; `None`
+/// where the host names no state folder (SEC-host-paths-as-kernel-resolves §2).
+fn port_file(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
+    brood_core::display::state_dir(env).map(|state| state.join("serve-port"))
+}
+
+/// Listens on `port`; without one, on the port that `file` keeps from the last `brood serve`, so
+/// that a browser finds the page's storage again, which it keeps per port. Where that port is
+/// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
+/// file that cannot be written is only named.
 async fn listen(
     port: Option<u16>,
-    file: &std::path::Path,
+    file: Option<&std::path::Path>,
 ) -> std::io::Result<tokio::net::TcpListener> {
-    let last = || std::fs::read_to_string(file).ok()?.trim().parse().ok();
+    let last = || std::fs::read_to_string(file?).ok()?.trim().parse().ok();
     let listener = match (port, last()) {
         (Some(port), _) => brood_api::bind(port).await?,
         (None, Some(last)) => match brood_api::bind(last).await {
@@ -863,6 +863,13 @@ async fn listen(
         (None, None) => brood_api::bind(0).await?,
     };
     let bound = listener.local_addr()?.port();
+    let Some(file) = file else {
+        eprintln!(
+            "brood serve: keeps no port for the next start, since HOME is no absolute path and \
+             XDG_STATE_HOME names none; it listens on {bound}"
+        );
+        return Ok(listener);
+    };
     let kept = file
         .parent()
         .map_or(Ok(()), std::fs::create_dir_all)
@@ -894,8 +901,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
         exported.message(severity, &text);
     };
     let backend = DockerBackend::connect()?;
-    let state = brood_core::display::state_dir(&env);
-    let listener = listen(port, &state.join("serve-port")).await?;
+    let listener = listen(port, port_file(&env).as_deref()).await?;
     let token = brood_api::new_token()?;
     // The URL carries the token, which the collector does not get.
     println!("brood serve: open {}", brood_api::url(&listener, &token)?);
@@ -1147,9 +1153,7 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
 async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "rm", "removes", "Remove").await?;
-    }
+    agreed(&found, force, "rm", "removes", "Remove").await?;
     let folder = found.claude_data.clone().filter(|f| !f.is_empty());
     let terminal = rustix::termios::isatty(std::io::stdin());
     let choice = match claude_data_choice(folder.is_some(), claude_data, terminal) {
@@ -1158,9 +1162,9 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
             let folder = folder.as_deref().unwrap_or_default();
             // Without Claude Code's login, they lie in the Workspace's volume (§8).
             let volumes = backend.volumes().await?;
-            let at = match brood_core::claude_data::has_own_volume(&volumes, name) {
+            let at = match brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, name) {
                 true => {
-                    let volume = brood_core::claude_data::volume_of(name);
+                    let volume = brood_core::own_volume::Kind::ClaudeData.volume(name);
                     format!("{folder} and the volume {volume}")
                 }
                 false => folder.to_string(),
@@ -1175,45 +1179,54 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
             }
         }
     };
-    let removed = workspace::remove(&backend, name, &workspace::current_file()?).await?;
-    println!(
-        "removed workspace {name} (container {}); {} stays",
-        workspace::short(&removed.container),
-        removed.source
-    );
-    // Its volume of git's configuration goes without a question; a fault is said, and the data of
-    // Claude Code is handled all the same (SEC-git-config-in-a-volume §14).
-    if let Some(line) = brood_core::git_config::remove_after_workspace(&backend, name)
-        .await
-        .said()
-    {
-        println!("{line}");
-    }
-    let Some(folder) = folder else {
-        return Ok(());
+    let env = |name: &str| std::env::var(name).ok();
+    let remove_data = matches!(choice, ClaudeData::Remove);
+    let removed = match removal::workspace(&backend, name, remove_data, &env).await {
+        Ok(removed) => removed,
+        // What went is said before the error, which names it too (ARC-start-removal-steps-in-core
+        // §6.6).
+        Err(removal::Failed::Data(left)) => {
+            said_removed(&left.workspace, &left.git_volume);
+            return Err(removal::Failed::Data(left).into());
+        }
+        Err(e) => return Err(e.into()),
     };
-    match choice {
-        ClaudeData::Keep => println!(
+    said_removed(&removed.workspace, &removed.git_volume);
+    match removed.claude_data {
+        None => {}
+        Some(removal::DataGone::Kept(folder)) => println!(
             "its data of Claude Code stays in {folder}; `brood claude-data rm {name}` removes it"
         ),
-        ClaudeData::Remove => {
-            let gone = brood_core::claude_data::remove_of(&folder, name)?;
-            // Its volume goes with the folder, whether or not the folder still has its record.
-            if brood_core::claude_data::remove_own_volume(&backend, name).await? {
-                let volume = brood_core::claude_data::volume_of(name);
+        Some(removal::DataGone::Removed { folder, volume }) => {
+            if let Some(volume) = volume {
                 println!("removed its data of Claude Code in the volume {volume}");
             }
-            match gone {
+            match folder {
                 Some(gone) => {
                     println!("removed its data of Claude Code in {}", gone.display())
                 }
                 None => println!(
-                    "{folder} has no record of brood's beside it, or is gone; anything there stays"
+                    "{} has no record of brood's beside it, or is gone; anything there stays",
+                    removed.workspace.claude_data.unwrap_or_default()
                 ),
             }
         }
     }
     Ok(())
+}
+
+/// The lines of a removal of the Workspace `removed`: its container, and its volume of git's
+/// configuration, whose fault is said and stops nothing (SEC-git-config-in-a-volume §14).
+fn said_removed(removed: &workspace::Workspace, git_volume: &brood_core::git_config::VolumeGone) {
+    println!(
+        "removed workspace {} (container {}); {} stays",
+        removed.name,
+        workspace::short(&removed.container),
+        removed.source
+    );
+    if let Some(line) = git_volume.said() {
+        println!("{line}");
+    }
 }
 
 /// `brood claude-data`: lists the folders of Claude Code's data, or removes one whose Workspace is
@@ -1222,9 +1235,9 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let data = settings::Kept::read(&env)?.claude_data_folder(&env)?;
     let backend = DockerBackend::connect()?;
-    let workspaces = workspace::list(&backend).await?;
     match action {
         ClaudeDataAction::Ls => {
+            let workspaces = workspace::list(&backend).await?;
             let volumes = backend.volumes().await?;
             let sizes = backend.volume_sizes().await?;
             let kept = brood_core::claude_data::list(&data, &workspaces, &volumes, Some(&sizes))?;
@@ -1243,19 +1256,15 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
                 );
             }
         }
-        ClaudeDataAction::Rm { name } => {
-            let volume = brood_core::claude_data::volume_of(&name);
-            let volumes = backend.volumes().await?;
-            let has_volume = brood_core::claude_data::has_own_volume(&volumes, &name);
-            let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces, has_volume)?;
-            if has_volume {
-                backend.remove_volume(&volume).await?;
+        ClaudeDataAction::Rm { name } => match removal::kept(&backend, &data, &name).await? {
+            removal::KeptGone {
+                folder: Some(folder),
+                ..
+            } => println!("removed {}", folder.display()),
+            removal::KeptGone { volume, .. } => {
+                println!("removed the volume {}", volume.unwrap_or_default())
             }
-            match gone {
-                Some(folder) => println!("removed {}", folder.display()),
-                None => println!("removed the volume {volume}"),
-            }
-        }
+        },
     }
     Ok(())
 }
@@ -1265,9 +1274,7 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
 async fn stop(name: &str, force: bool) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "stop", "stops", "Stop").await?;
-    }
+    agreed(&found, force, "stop", "stops", "Stop").await?;
     if workspace::stop(&backend, &found).await? {
         println!(
             "stopped workspace {name} (container {}); `brood up {}` starts it again",
@@ -1280,25 +1287,25 @@ async fn stop(name: &str, force: bool) -> Done {
     Ok(())
 }
 
-/// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs, after a
-/// question on a terminal, and never elsewhere. `does` and `ask` say in words what it does.
-async fn agreed(found: &workspace::Workspace, command: &str, does: &str, ask: &str) -> Done {
+/// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs or `force`
+/// says so, after a question on a terminal, and never elsewhere. `does` and `ask` say in words what
+/// it does (ARC-start-removal-steps-in-core §4).
+async fn agreed(
+    found: &workspace::Workspace,
+    force: bool,
+    command: &str,
+    does: &str,
+    ask: &str,
+) -> Done {
     let name = &found.name;
-    let unlisted = |why: String| {
-        format!("cannot list the Sessions of '{name}': {why}; `--force` {does} it anyway")
-    };
-    match found.state.as_str() {
-        "running" => {}
-        "paused" => return Err(unlisted("it is paused".into()).into()),
-        _ => return Ok(()),
-    }
     let open = async {
         let opened = session::connect(Some(&found.container)).await;
         opened.map(|(_, connection)| connection)
     };
-    let running = brood_client::running_sessions(open)
+    let list = || brood_client::running_sessions(open);
+    let running = brood_core::ending::sessions(found, force, list)
         .await
-        .map_err(unlisted)?;
+        .map_err(|why| format!("{why}; `--force` {does} it anyway"))?;
     if running.is_empty() {
         return Ok(());
     }
@@ -1912,7 +1919,83 @@ impl Drop for RawMode {
 
 #[cfg(test)]
 mod tests {
-    use super::{ClaudeData, ago, claude_data_choice, left_lines, listen, yes};
+    /// The options that `brood up /src/alpha <args>` hands to `start_steps`.
+    fn cli_options(args: &[&str]) -> brood_core::start_steps::Options {
+        use clap::Parser;
+        let args = [&["brood", "up", "/src/alpha"][..], args].concat();
+        let super::Command::Up { into, options, .. } = super::Cli::parse_from(args).command else {
+            panic!("brood up");
+        };
+        options.asked(into).unwrap()
+    }
+
+    /// Verifies: ARC-start-removal-steps-in-core
+    #[test]
+    fn each_option_of_a_start_reaches_start_steps_alike_from_the_cli_and_the_api() {
+        use serde_json::json;
+        let cases: &[(&[&str], serde_json::Value)] = &[
+            (&[], json!({})),
+            (&["--into", "/clones"], json!({ "into": "/clones" })),
+            (&["--into", ""], json!({ "into": "" })),
+            (&["--claude"], json!({ "claude": true })),
+            (&["--no-claude"], json!({ "claude": false })),
+            (&["--gh"], json!({ "gh": true })),
+            (&["--no-gh"], json!({ "gh": false })),
+            (
+                &["--allow-host-command"],
+                json!({ "allowHostCommand": true }),
+            ),
+            (&["--logins", "host:gh"], json!({ "logins": "host:gh" })),
+            (&["--logins", "none"], json!({ "logins": "none" })),
+            (&["--share-logins"], json!({ "shareLogins": true })),
+            (
+                &["--logins", "host", "--share-logins"],
+                json!({ "logins": "host", "shareLogins": true }),
+            ),
+            (&["--git", "none"], json!({ "git": "none" })),
+            (&["--git", "work"], json!({ "git": "work" })),
+            (&["--allow-host-ports"], json!({ "allowHostPorts": true })),
+            (&["--allow-exposure"], json!({ "allowExposure": true })),
+            (
+                &["--allow-host-path", "/a", "--allow-host-path", "/b"],
+                json!({ "allowHostPaths": ["/a", "/b"] }),
+            ),
+            (
+                &["--allow-host-env", "TOKEN"],
+                json!({ "allowHostEnv": ["TOKEN"] }),
+            ),
+            (&["--display"], json!({ "display": true })),
+        ];
+        for (args, body) in cases {
+            let mut request = json!({ "source": "/src/alpha" });
+            for (key, value) in body.as_object().unwrap() {
+                request[key] = value.clone();
+            }
+            let api = brood_api::start_options(&request.to_string()).unwrap();
+            assert_eq!(cli_options(args), api, "{args:?}");
+        }
+        // The pin of a host command is the API's answer to a refusal; the CLI has none (§6.4).
+        let pinned = json!({ "source": "/src/alpha", "hostCommand": "make" }).to_string();
+        let pinned = brood_api::start_options(&pinned).unwrap();
+        assert_eq!(pinned.host_command.as_deref(), Some("make"));
+    }
+
+    /// Verifies: ARC-start-removal-steps-in-core
+    #[test]
+    fn the_shared_logins_are_taken_beside_the_choice_host_as_the_api_takes_them() {
+        use clap::Parser;
+        for options in [
+            &["--share-logins"][..],
+            &["--logins", "host", "--share-logins"],
+            &["--logins", "none", "--share-logins"],
+        ] {
+            let args = [&["brood", "up", "/src/alpha"][..], options].concat();
+            let parsed = super::Cli::try_parse_from(args);
+            assert!(parsed.is_ok(), "{options:?}: {:?}", parsed.err());
+        }
+    }
+
+    use super::{ClaudeData, ago, claude_data_choice, left_lines, listen, port_file, yes};
 
     /// Verifies: OPS-claude-data-kept-per-workspace
     #[test]
@@ -1956,7 +2039,7 @@ mod tests {
 
     /// The port `listen` took; it is free again once this returns.
     async fn port_of(port: Option<u16>, file: &std::path::Path) -> u16 {
-        let listener = listen(port, file).await.unwrap();
+        let listener = listen(port, Some(file)).await.unwrap();
         let address = listener.local_addr().unwrap();
         assert!(address.ip().is_loopback(), "{address}");
         address.port()
@@ -1977,7 +2060,7 @@ mod tests {
         // go may be taken a little longer.
         let mut again = false;
         for _ in 0..100 {
-            if let Ok(listener) = listen(Some(given), &file).await {
+            if let Ok(listener) = listen(Some(given), Some(&file)).await {
                 assert_eq!(listener.local_addr().unwrap().port(), given);
                 drop(listener);
                 again = port_of(None, &file).await == given && port_of(None, &file).await == given;
@@ -1997,7 +2080,7 @@ mod tests {
         //! Verifies: API-ui-through-local-http-api
         let dir = Dir::new("taken");
         let file = dir.file();
-        let held = listen(None, &file).await.unwrap();
+        let held = listen(None, Some(&file)).await.unwrap();
         let taken = held.local_addr().unwrap().port();
         let other = port_of(None, &file).await;
         assert_ne!(other, taken);
@@ -2005,7 +2088,7 @@ mod tests {
             std::fs::read_to_string(&file).unwrap(),
             format!("{other}\n")
         );
-        let refused = listen(Some(taken), &file).await.unwrap_err();
+        let refused = listen(Some(taken), Some(&file)).await.unwrap_err();
         assert_eq!(refused.kind(), std::io::ErrorKind::AddrInUse);
     }
 
@@ -2025,6 +2108,23 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         std::fs::create_dir(&file).unwrap();
         assert_ne!(port_of(None, &file).await, 0);
+    }
+
+    #[tokio::test]
+    async fn serve_keeps_no_port_where_home_is_no_absolute_path() {
+        //! Verifies: SEC-host-paths-as-kernel-resolves
+        let env_of = |home: &'static str| move |n: &str| (n == "HOME").then(|| home.to_string());
+        assert_eq!(
+            port_file(&env_of("/home/me")),
+            Some(std::path::PathBuf::from(
+                "/home/me/.local/state/brood/serve-port"
+            ))
+        );
+        for home in ["relative", ""] {
+            assert_eq!(port_file(&env_of(home)), None, "{home:?}");
+        }
+        let listener = listen(None, None).await.unwrap();
+        assert_ne!(listener.local_addr().unwrap().port(), 0);
     }
 
     #[test]

@@ -6,37 +6,9 @@ use std::fmt;
 use crate::CoreError;
 use crate::claude::Login;
 
-/// The label with the choice a container was created with (§5).
-pub const LOGINS_LABEL: &str = "brood.logins";
-
 /// What every refusal of a profile says (§2, §5).
 const NO_PROFILES: &str = "brood keeps no profiles of logins; a choice is host or none, or \
                            host:claude or host:gh for one program";
-
-/// The choice of logins that the label of a container names, none where a brood before the label
-/// made it. A label that Brood cannot read, such as one that names a profile of an older Brood, is
-/// refused by name, with `workspace` named as the container's: nothing else tells which logins the
-/// container has. A rebuild whose call names a choice (`chosen`) makes the container anew with it
-/// (§5).
-pub(crate) fn logins_of_label(
-    labels: &std::collections::HashMap<String, String>,
-    workspace: &str,
-    chosen: bool,
-) -> Result<Option<Logins>, CoreError> {
-    let Some(text) = labels.get(LOGINS_LABEL) else {
-        return Ok(None);
-    };
-    match Logins::parse(text) {
-        Ok(logins) => Ok(Some(logins)),
-        Err(_) if chosen => Ok(None),
-        Err(error) => Err(CoreError::Workspace(format!(
-            "the label {LOGINS_LABEL} '{text}' of the container of '{workspace}' cannot be read \
-             ({error}), so brood cannot tell which logins it has; `brood rebuild {workspace} \
-             --logins <choice>` makes it anew with a choice, and `brood rm {workspace}` removes \
-             that container"
-        ))),
-    }
-}
 
 /// When a local folder's new Workspace gets `gh`'s login without a choice (§7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -220,7 +192,6 @@ impl fmt::Display for Logins {
 mod tests {
     //! Verifies: SEC-logins-host-or-none
     use super::*;
-    use std::collections::HashMap;
 
     #[test]
     fn a_choice_is_host_or_none_and_a_profile_is_refused() {
@@ -244,35 +215,5 @@ mod tests {
         for text in ["host:claude,host:claude", "none:gh", "host:x", "host,none"] {
             Logins::parse(text).unwrap_err();
         }
-    }
-
-    #[test]
-    fn a_label_that_is_no_choice_is_refused_but_for_a_rebuild_with_a_choice() {
-        let labels = |text: &str| HashMap::from([(LOGINS_LABEL.to_string(), text.to_string())]);
-        // One that names a profile of an older brood, and one that is no choice at all.
-        for text in ["work", "Work!"] {
-            let error = logins_of_label(&labels(text), "alpha", false)
-                .unwrap_err()
-                .to_string();
-            for said in [
-                LOGINS_LABEL,
-                &format!("'{text}'"),
-                "'alpha'",
-                "cannot be read",
-                "`brood rm alpha`",
-                "`brood rebuild alpha --logins <choice>`",
-            ] {
-                assert!(error.contains(said), "{said}: {error}");
-            }
-            assert_eq!(logins_of_label(&labels(text), "alpha", true).unwrap(), None);
-        }
-        assert_eq!(
-            logins_of_label(&labels("host:gh"), "alpha", false).unwrap(),
-            Some(Logins::parse("host:gh").unwrap())
-        );
-        assert_eq!(
-            logins_of_label(&HashMap::new(), "alpha", false).unwrap(),
-            None
-        );
     }
 }

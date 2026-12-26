@@ -2,7 +2,6 @@
 //! volume `dc-projects` or into a host folder the user names (ARC-git-urls-cloned-by-helper,
 //! ARC-workspace-paths-and-clone-targets §5).
 
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +9,7 @@ use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
 use crate::bounded::Budget;
 use crate::clones::{self, Provenance};
+use crate::start_steps::Source;
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
@@ -18,9 +18,6 @@ pub const VOLUME: &str = "dc-projects";
 /// The image of the helper, named with its digest; a change of the digest is a reviewed change
 /// (ARC-git-urls-cloned-by-helper §1).
 pub const HELPER_IMAGE: &str = "cgr.dev/chainguard/git@sha256:e214aaddefe33d09a130d7aef99d8a569bb6bd05571c01b701d892d37b83bf52";
-
-/// The label that marks a helper container, so that one left behind can be found.
-pub const HELPER_LABEL: &str = "brood.helper";
 
 /// Where the helper mounts the volume or the host folder.
 const MOUNTED_AT: &str = "/target";
@@ -89,35 +86,7 @@ pub struct Cloned {
 /// written, a `..` in it taken away with the name before it. Each component is read on the host,
 /// so a caller reads it within the bound of a folder that does not answer.
 pub fn host_parent(parent: &Path) -> PathBuf {
-    use std::path::Component;
-    let parent = std::path::absolute(parent).unwrap_or_else(|_| parent.to_path_buf());
-    // The part that exists, resolved, and the names after it that do not exist yet.
-    let mut real = PathBuf::new();
-    let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
-    for component in parent.components() {
-        match component {
-            Component::Prefix(_) | Component::RootDir => real.push(component),
-            Component::CurDir => {}
-            Component::ParentDir => {
-                if rest.pop().is_none() {
-                    real.pop();
-                }
-            }
-            Component::Normal(name) => {
-                // Below a name that does not exist, no name exists, and none is read.
-                let resolved = if rest.is_empty() {
-                    std::fs::canonicalize(real.join(name)).ok()
-                } else {
-                    None
-                };
-                match resolved {
-                    Some(resolved) => real = resolved,
-                    None => rest.push(name),
-                }
-            }
-        }
-    }
-    rest.iter().fold(real, |path, name| path.join(name))
+    crate::paths::as_the_kernel(parent)
 }
 
 /// Clones `url` into `target`, or finds the clone made before (§3, §4). The helper runs as root
@@ -152,14 +121,21 @@ pub(crate) async fn clone_within<B: Backend>(
         Target::Host(parent) => {
             // Made where the preview names it, also below a link (§5), and given up where the
             // folder does not answer, such as one on a network mount that hangs.
-            let parent = budget
-                .read(parent, |parent| {
-                    let parent = host_parent(parent);
-                    std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
-                    Ok(parent)
-                })
-                .await?;
-            let folder = parent.join(&name);
+            // The one function names the folder, as the preview names it.
+            let named = {
+                let url = url.to_string();
+                budget
+                    .read(parent, move |parent| {
+                        let into = Some(parent);
+                        let named = crate::start_steps::named(Source::Url { url: &url, into });
+                        let parent = named.into.clone().unwrap_or_else(|| parent.to_path_buf());
+                        std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
+                        Ok((parent, named.folder?))
+                    })
+                    .await?
+            };
+            let (parent, folder) = named;
+            let folder = folder.unwrap_or_else(|| parent.join(&name));
             let mount = Mount {
                 kind: MountKind::Bind,
                 source: Some(parent.display().to_string()),
@@ -324,7 +300,7 @@ pub async fn read_file<B: Backend>(
 /// link lies on the way from `root` down to it, by `lstat`
 /// (SEC-url-sources-read-within-clone §2, §3).
 pub(crate) fn refuse_host_links(root: &Path, path: &Path) -> Result<(), CoreError> {
-    let path = brood_devcontainer::normal(path);
+    let path = crate::paths::without_dots(path);
     let below = path.strip_prefix(root).map_err(|_| {
         CoreError::Workspace(format!(
             "{} lies outside the clone {}",
@@ -533,7 +509,7 @@ fn value_of(config: &str, section: &str, wanted: &str) -> Option<String> {
 /// The folder is looked up by its real path, so that neither `..` nor a link leads to the
 /// repository of another folder.
 pub(crate) fn github_remote(folder: &Path) -> Option<(String, String)> {
-    let folder = std::fs::canonicalize(folder).ok()?;
+    let folder = crate::paths::existing(folder).ok()?;
     let config = std::fs::read_to_string(config_of_repository(&folder)?).ok()?;
     remotes_of(&config)
         .into_iter()
@@ -680,7 +656,7 @@ async fn helper<B: Backend>(
 fn spec(mount: Mount, user: Option<String>, command: Vec<String>) -> ContainerSpec {
     ContainerSpec {
         image: HELPER_IMAGE.into(),
-        labels: HashMap::from([(HELPER_LABEL.to_string(), "clone".to_string())]),
+        labels: crate::labels::of_helper("clone"),
         env: Vec::new(),
         user,
         working_dir: MOUNTED_AT.into(),

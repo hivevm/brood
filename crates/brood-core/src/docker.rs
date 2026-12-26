@@ -1074,7 +1074,7 @@ fn remote_settings(
         return Default::default();
     };
     let (user, env) = metadata(label);
-    if labels.contains_key(crate::workspace::NAME_LABEL) {
+    if labels.contains_key(crate::labels::NAME_LABEL) {
         (user, env)
     } else {
         (user, Vec::new())
@@ -1697,7 +1697,7 @@ mod tests {
         let foreign = HashMap::from([("devcontainer.metadata".to_string(), label.to_string())]);
         assert_eq!(remote_settings(&foreign), (Some("dev".into()), Vec::new()));
         let mut ours = foreign.clone();
-        ours.insert("brood.workspace".into(), "alpha".into());
+        ours.insert(crate::labels::NAME_LABEL.into(), "alpha".into());
         assert_eq!(remote_settings(&ours).1.len(), 1);
     }
 

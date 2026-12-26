@@ -27,9 +27,9 @@ pub const LOG: &str = "daemon.log";
 const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// The daemon's directory: `$XDG_RUNTIME_DIR/brood`, or `/tmp/brood-<uid>` where that variable is
-/// unset or empty (§8).
+/// unset, empty, or relative (§8; SEC-host-paths-as-kernel-resolves §2).
 pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
-    match runtime.filter(|r| !r.is_empty()) {
+    match runtime.filter(|r| Path::new(r).is_absolute()) {
         Some(runtime) => Path::new(runtime).join("brood"),
         None => PathBuf::from(format!("/tmp/brood-{uid}")),
     }
@@ -284,6 +284,11 @@ mod tests {
         assert_eq!(dir_of(None, 1000), PathBuf::from("/tmp/brood-1000"));
         assert_eq!(
             dir_of(Some(std::ffi::OsStr::new("")), 7),
+            PathBuf::from("/tmp/brood-7")
+        );
+        // A relative one counts as unset (SEC-host-paths-as-kernel-resolves §2).
+        assert_eq!(
+            dir_of(Some("run".as_ref()), 7),
             PathBuf::from("/tmp/brood-7")
         );
     }

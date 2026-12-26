@@ -203,10 +203,12 @@ beside the Workspace's name asks in each of these cases.
 
 *Start* there brings a stopped one back. It gives no permission: where a Git URL's definition has an
 `initializeCommand`, the Workspace reaches ports of the host, or its start command reads a variable
-of the host, use `brood up` with `--allow-host-command`, `--allow-host-ports`, or
-`--allow-host-env`. The web UI offers the variables with a checkbox, and it shows the
-command with a button that runs it. It shows the addresses a container exposes on with a button
-that allows them, as `--allow-exposure` does. The container stays until then.
+of the host, the start is refused and asks, as `brood up` without `--allow-host-command`,
+`--allow-host-ports`, or `--allow-host-env` does. The web UI offers the variables with a checkbox,
+and it shows the command with a button that runs it. It shows the addresses a container exposes on
+with a button that allows them, as `--allow-exposure` does. It shows the ports of the host the
+Workspace reaches with a button that allows them all, as `--allow-host-ports` does. Each holds for
+that start alone. The container stays until then.
 
 ### Rebuild a Workspace
 
@@ -293,7 +295,11 @@ and source takes a kept folder up.
 
 ### Claude Code in a Workspace
 
-`brood up` installs Claude Code where the Workspace's user lacks it. The host keeps one copy of
+`brood up` installs Claude Code where the Workspace's user lacks it, and over one older than the
+host's copy. Once the copy answers in its place, it says both versions, as
+`brood: claude-brought-up Claude Code 2.1.0 → 2.1.352`. A newer one stays. One whose version Brood
+cannot read, or compare with no copy at hand, stays too, and the phase `claude-kept` says why; so it
+does where another Claude Code stands first on `PATH` after the install. The host keeps one copy of
 Anthropic's release `stable` in `~/.cache/brood/claude`, or under `$XDG_CACHE_HOME`, about 300 MB.
 Each install asks Anthropic first which version is current, and the host's `curl` loads it only
 where the copy is older. Without network, the copy serves as it is, and `brood up` says so. The
@@ -631,7 +637,7 @@ the host's access from it unless you ask
 | Any other mount of a host path outside the clone and the home, such as `source=/srv/data` | allowed | only with `--allow-host-path`, see [below](#paths-and-variables-of-the-host) |
 | `${localEnv:...}` of any other variable | read | only with `--allow-host-env`, see [below](#paths-and-variables-of-the-host) |
 | A mount of a folder `brood` of your configuration, cache, data, or state, or of one around it | refused | refused |
-| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports` |
+| Ports of the host's loopback that `customizations.brood.hostPorts` names | reached | only with `--allow-host-ports`, else refused with the ports named; the web UI asks with a button |
 | An `appPort` that names an address of the host, such as `"0.0.0.0:4320:4320"` | exposed there | only with `--allow-exposure`, else on `127.0.0.1` |
 | The host's display that `customizations.brood.display` asks for | given | only with `--display` |
 | Files read outside the clone, or through a symbolic link | read | refused |
@@ -723,8 +729,9 @@ $ brood up https://github.com/team/hello.git --logins none
 ```
 
 - `--logins host` gives both, `--logins none` neither, and `--logins host:claude` or
-  `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`. Where a
-  start is refused because the definition reaches a login, the web UI leads to the settings.
+  `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`, and is
+  refused beside another choice of `--logins`. Where a start is refused because the definition
+  reaches a login, the web UI leads to the settings.
 - `brood settings logins.claude off` and `brood settings logins.gh off` keep a login from each
   local folder that names no choice, and `on` gives it. The web UI's *Settings* do so with a switch
   for Claude Code and a choice of three for GitHub. A Git URL gets a login only where you name it
@@ -961,18 +968,24 @@ Or for one run: `brood forward --host-port 9222`, held until Ctrl-C. Either way 
 the Workspace reaches `127.0.0.1:9222` of the host, through the tunnel, under every engine. No
 `socat` and no bridge address is needed, and a server that checks its `Host` sees `localhost`.
 Only the ports named are reached, and only on the host's loopback. A Git URL's `hostPorts` hold
-only with `brood up --allow-host-ports`. A port taken in the Workspace is shown with its error.
+only with `brood up --allow-host-ports`, or by the button *Allow them and start* of the web UI.
+Without it, the start of its new container is refused before anything is pulled or created, and
+names the ports
+([SEC-host-ports-allowed-per-start §4](adr/SEC-host-ports-allowed-per-start.md)). A port taken in
+the Workspace is shown with its error.
 A port where the container engine answers, such as a Docker that listens on `127.0.0.1:2375`, is
 refused and shown with its error, even where the engine starts after the Workspace reached the
-port ([SEC-host-ports-refuse-the-engine §6](adr/SEC-host-ports-refuse-the-engine.md)). An engine
+port, whoever allowed it
+([SEC-host-ports-allowed-per-start §6](adr/SEC-host-ports-allowed-per-start.md)). An engine
 that speaks only TLS is not recognised, but it asks for a client certificate the Workspace lacks.
 A container keeps the ports it was created with. Where it reaches a port that the definition and
 the flags no longer allow, a port dropped from `hostPorts` or a Git URL's port without
 `--allow-host-ports`, `brood up` refuses to start it and names the port. `brood rebuild <name>`
-creates it anew, and for a Git URL `brood up --allow-host-ports` starts it as it is.
+creates it anew, for a Git URL whose definition still names host ports only with
+`--allow-host-ports`, and for a Git URL `brood up --allow-host-ports` starts it as it is.
 The order of `hostPorts` and a port named twice make no difference. A port the definition adds is
 named, and the container reaches it once created anew
-([SEC-host-ports-refuse-the-engine §4](adr/SEC-host-ports-refuse-the-engine.md)).
+([SEC-host-ports-allowed-per-start §4](adr/SEC-host-ports-allowed-per-start.md)).
 
 The port of a [collector](#telemetry-of-the-workspaces-own-software) on the host's loopback is held
 the same way, for every Workspace, a Git URL's included, and shown beside the others. It is no
@@ -1133,11 +1146,12 @@ counts toward your usage limit; the section *Claude Code* of *Settings* turns th
 **Model, effort, and mode.** The line under the prompt, as in Claude Code, sets what Claude Code
 runs with. In its menus the arrows move, and a digit chooses. The models are those the Workspace's
 Claude Code names once it started, with its older ones under *More models*, and the effort offers
-the levels the chosen model takes. A model that lacks the chosen effort sets the effort back to
-its default; where Claude Code refuses the model, as while it works, the model and the effort stay
-as they were. Each answer names the model and the tools that were denied. The mode says what
-Claude Code may do, as its
-[documentation](https://code.claude.com/docs/en/permission-modes) tells in full:
+the levels the chosen model takes. A new chat offers those of the chat before, marked *From the last
+chat*, until its own Claude Code names them. A model that lacks the chosen effort sets the effort
+back to its default; where Claude Code refuses the model, as while it works, the model and the
+effort stay as they were. Each answer names the model and the tools that were denied. The mode says
+what Claude Code may do, as its [documentation](https://code.claude.com/docs/en/permission-modes)
+tells in full:
 
 | Mode | What Claude Code does |
 |---|---|

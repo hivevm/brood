@@ -359,10 +359,7 @@ pub fn file(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
 
 /// The folder of Brood in the user's configuration.
 pub(crate) fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    let absolute = |name: &str| env(name).filter(|v| v.starts_with('/')).map(PathBuf::from);
-    let config = absolute("XDG_CONFIG_HOME")
-        .or_else(|| absolute("HOME").map(|home| home.join(".config")))?;
-    Some(config.join("brood"))
+    crate::xdg::config(env).map(|config| config.join("brood"))
 }
 
 impl Kept {
@@ -614,7 +611,12 @@ impl Kept {
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
     /// give what protects the host, which `asked.request` alone holds (§4); the trusted sources are
     /// matched once the clone is known.
-    pub fn start(&self, source: &str, asked: Asked, env: &dyn Fn(&str) -> Option<String>) -> Start {
+    pub(crate) fn start(
+        &self,
+        source: &str,
+        asked: Asked,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Start {
         let Asked {
             into,
             claude,
@@ -937,7 +939,7 @@ fn update(
     change(&mut values)?;
     if values != before {
         // A link to a file elsewhere, such as one of a folder of dotfiles, stays a link.
-        let target = std::fs::canonicalize(&named).unwrap_or_else(|_| named.clone());
+        let target = crate::paths::existing(&named).unwrap_or_else(|_| named.clone());
         write_whole(&target, &values).map_err(failed)?;
     }
     // Checked only now: a file with two wrong values is mended one after the other, and the one

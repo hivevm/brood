@@ -42,10 +42,6 @@ pub fn kept_the_uid(line: &str) -> bool {
         && (line.contains("keeps the UID") || line.contains("keeps its IDs"))
 }
 
-/// The label of a derived image with the lines of `KEPT`, a JSON array, so that a Workspace
-/// started from the image built before names them too (§5).
-pub const KEPT_LABEL: &str = "brood.ids-kept";
-
 /// The script that gives the user `$1`, a name or a UID with an optional `:group`, the UID `$2`
 /// and the GID `$3` (§4, §5). `$4` is the
 /// folder that holds `etc/`, empty in the container; a test passes a copy. It edits

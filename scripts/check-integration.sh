@@ -32,9 +32,11 @@
 # container is removed while it is paused (SEC-host-access-asked-each-start); and a tmpfs whose
 # flags say whether a program runs from it (API-run-args-named-or-refused); and git's configuration,
 # which Brood writes into a volume through the engine and a user of another UID reads
-# (SEC-git-config-in-a-volume). Its output shows the checklist's lines. The jobs podman and kiri
-# of checks.yml run it on rootful and rootless Podman and on Kiri, which DOCKER_HOST names
-# (ARC-host-ids-gated-per-engine §8); it needs no server of another protocol version.
+# (SEC-git-config-in-a-volume); and a mount whose source is `..` after a link into the home, which
+# binds no folder of the home (SEC-home-reached-by-named-folders §2). Its output shows the
+# checklist's lines. The jobs podman and kiri of checks.yml run it on rootful and rootless Podman
+# and on Kiri, which DOCKER_HOST names (ARC-host-ids-gated-per-engine §8); it needs no server of
+# another protocol version.
 #
 # The checklist's last step reads the security options of 'docker info', as brood-core's Backend
 # reads them (SEC-selinux-off-and-no-relabel §1). Docker names them in .SecurityOptions, where one
@@ -103,6 +105,7 @@ if ((checklist)); then
     --no-fail-fast -- --ignored --exact \
     a_derived_image_keeps_the_base_config_and_the_workspace_writes_as_the_host_user \
     the_remote_user_runs_a_program_from_a_tmpfs_as_its_flags_say \
+    a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home \
     a_dockerfile_is_built_once_and_its_workspace_runs_from_it \
     a_rebuild_replaces_the_container_with_the_cache_and_without \
     a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context \
