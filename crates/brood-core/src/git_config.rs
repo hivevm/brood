@@ -577,7 +577,10 @@ impl VolumeGone {
 /// Removes Brood's volume of git's configuration of the Workspace `name` once its container is
 /// gone, without a question. A fault leaves it and says so, and stops nothing else of the
 /// removal (§14).
-pub async fn remove_after_workspace<B: crate::Backend>(backend: &B, name: &str) -> VolumeGone {
+pub(crate) async fn remove_after_workspace<B: crate::Backend>(
+    backend: &B,
+    name: &str,
+) -> VolumeGone {
     match Kind::Git.remove(backend, name).await {
         Ok(false) => VolumeGone::None,
         Ok(true) => VolumeGone::Removed(Kind::Git.volume(name)),

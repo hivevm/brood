@@ -7,7 +7,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use brood_core::settings::Kept;
-use brood_core::{Backend, CoreError, workspace};
+use brood_core::{Backend, workspace};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -102,35 +102,16 @@ pub(crate) async fn remove<B: Backend + 'static>(
         Ok(data) => data,
         Err((status, message)) => return error(status, message),
     };
-    let workspaces = match workspaces(&shared).await {
-        Ok(workspaces) => workspaces,
-        Err((status, message)) => return error(status, message),
-    };
-    let volume = brood_core::own_volume::Kind::ClaudeData.volume(&name);
-    let has_volume = match shared.backend.volumes().await {
-        Ok(volumes) => brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, &name),
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
-    };
-    // Both judge the same list of Workspaces, so a refusal for a held folder is told apart.
-    let held = brood_core::claude_data::held_by(&data, &name, &workspaces).is_some();
-    let asked = name.clone();
-    let removed = tokio::task::spawn_blocking(move || {
-        brood_core::claude_data::remove_kept(&data, &asked, &workspaces, has_volume)
-    })
-    .await;
-    match removed {
-        Ok(Ok(gone)) => {
-            if has_volume && let Err(e) = shared.backend.remove_volume(&volume).await {
-                return error(StatusCode::BAD_GATEWAY, e.to_string());
-            }
-            let folder = gone.map(|g| g.display().to_string());
-            let volume = has_volume.then_some(volume);
+    use brood_core::removal::{KeptFailed, KeptGone, kept};
+    match kept(&shared.backend, &data, &name).await {
+        Ok(KeptGone { folder, volume }) => {
+            let folder = folder.map(|g| g.display().to_string());
             axum::Json(json!({ "removed": name, "folder": folder, "volume": volume }))
                 .into_response()
         }
-        Ok(Err(CoreError::Io(e))) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-        Ok(Err(e)) if held => error(StatusCode::CONFLICT, e.to_string()),
-        Ok(Err(e)) => error(StatusCode::NOT_FOUND, e.to_string()),
-        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e @ KeptFailed::Engine(_)) => error(StatusCode::BAD_GATEWAY, e.to_string()),
+        Err(e @ KeptFailed::Host(_)) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+        Err(e @ KeptFailed::Held(_)) => error(StatusCode::CONFLICT, e.to_string()),
+        Err(e @ KeptFailed::Unknown(_)) => error(StatusCode::NOT_FOUND, e.to_string()),
     }
 }

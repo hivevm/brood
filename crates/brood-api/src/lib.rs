@@ -2371,32 +2371,21 @@ async fn may_end<B: Backend>(
         }
         Err(e) => return Err(Box::new(error(StatusCode::BAD_GATEWAY, e.to_string()))),
     };
-    if ending.force == Some(true) || !matches!(found.state.as_str(), "running" | "paused") {
-        return Ok(found);
-    }
     let refused = |why: String, sessions: Vec<serde_json::Value>| {
         let body = serde_json::json!({ "error": why, "sessions": sessions });
         Err(Box::new(
             (StatusCode::CONFLICT, axum::Json(body)).into_response(),
         ))
     };
-    let listed = if found.state == "paused" {
-        Err("it is paused".to_string())
-    } else {
-        let open = async {
-            let opened = connection(shared, name).await;
-            opened.map(|(connection, _)| connection).map_err(|r| r.1)
-        };
-        brood_client::running_sessions(open).await
+    let open = async {
+        let opened = connection(shared, name).await;
+        opened.map(|(connection, _)| connection).map_err(|r| r.1)
     };
-    let listed = match listed {
+    let list = || brood_client::running_sessions(open);
+    let force = ending.force == Some(true);
+    let listed = match brood_core::ending::sessions(&found, force, list).await {
         Ok(listed) => listed,
-        Err(e) => {
-            return refused(
-                format!("cannot list the Sessions of '{name}': {e}; force=true {does} it anyway"),
-                Vec::new(),
-            );
-        }
+        Err(why) => return refused(format!("{why}; force=true {does} it anyway"), Vec::new()),
     };
     let sessions: Vec<_> = listed
         .into_iter()
@@ -2457,75 +2446,60 @@ async fn remove<B: Backend>(
         return *refused;
     }
     // The host's variables of the settings name the file, as they name every host path.
-    let file = match workspace::current_file_in(
-        (shared.env)("XDG_STATE_HOME").map(Into::into),
-        (shared.env)("HOME").map(Into::into),
-    ) {
-        Ok(file) => file,
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    let removed = match workspace::remove(&shared.backend, &name, &file).await {
-        Ok(removed) => removed,
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
-    };
-    // Its volume of git's configuration goes without a question; a fault is answered, and stops
-    // nothing else of the removal (SEC-git-config-in-a-volume §14).
-    let git_volume =
-        match brood_core::git_config::remove_after_workspace(&shared.backend, &name).await {
-            brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
-            brood_core::git_config::VolumeGone::Removed(volume) => {
-                serde_json::json!({ "removed": volume })
+    let env = |name: &str| (shared.env)(name);
+    let removed =
+        match brood_core::removal::workspace(&shared.backend, &name, remove_data, &env).await {
+            Ok(removed) => removed,
+            Err(brood_core::removal::Failed::Unplaced(e)) => {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
-            brood_core::git_config::VolumeGone::Stays { volume, why } => {
-                serde_json::json!({ "kept": volume, "error": why })
+            Err(brood_core::removal::Failed::Container(e)) => {
+                return error(StatusCode::BAD_GATEWAY, e.to_string());
+            }
+            // The answer says what went beside the error (ARC-start-removal-steps-in-core §6.6).
+            Err(brood_core::removal::Failed::Data(left)) => {
+                let body = serde_json::json!({
+                    "error": left.to_string(),
+                    "removed": left.workspace.name,
+                    "container": left.workspace.container,
+                    "gitVolume": json_git_volume(&left.git_volume),
+                });
+                return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(body)).into_response();
             }
         };
-    // The folder goes only once the container is gone, and only where it was asked for.
-    let label = removed.claude_data.clone().filter(|l| !l.is_empty());
-    let data = match (label, remove_data) {
-        (Some(label), true) => {
-            let (of, asked) = (label.clone(), name.clone());
-            let removed = tokio::task::spawn_blocking(move || {
-                brood_core::claude_data::remove_of(&of, &asked)
-            })
-            .await
-            .unwrap_or_else(|e| Err(brood_core::CoreError::Workspace(e.to_string())));
-            // Its volume goes with the folder, where it bears Brood's label, whether or not the
-            // folder still has its record (OPS-claude-data-kept-per-workspace §8, §10, §11).
-            let removed = match removed {
-                Ok(gone) => brood_core::own_volume::Kind::ClaudeData
-                    .remove(&shared.backend, &name)
-                    .await
-                    .map(|_| gone),
-                Err(e) => Err(e),
-            };
-            match removed {
-                // A label without its record names no folder of Brood's, which stays.
-                Ok(gone) => Some(gone.map_or_else(
-                    || serde_json::json!({ "kept": label }),
-                    |g| json_removed(&g),
-                )),
-                Err(e) => {
-                    return error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!(
-                            "the container of '{name}' is removed, its data of Claude Code not: {e}"
-                        ),
-                    );
-                }
-            }
-        }
-        (Some(label), false) => Some(serde_json::json!({ "kept": label })),
-        (None, _) => None,
-    };
+    // A label without its record names no folder of Brood's, which stays.
+    let data = removed.claude_data.map(|gone| match gone {
+        brood_core::removal::DataGone::Kept(label) => serde_json::json!({ "kept": label }),
+        brood_core::removal::DataGone::Removed {
+            folder: Some(folder),
+            ..
+        } => json_removed(&folder),
+        brood_core::removal::DataGone::Removed { folder: None, .. } => serde_json::json!({
+            "kept": removed.workspace.claude_data.clone().unwrap_or_default()
+        }),
+    });
     axum::Json(serde_json::json!({
         "removed": name,
-        "container": removed.container,
-        "source": removed.source,
+        "container": removed.workspace.container,
+        "source": removed.workspace.source,
         "claudeData": data,
-        "gitVolume": git_volume,
+        "gitVolume": json_git_volume(&removed.git_volume),
     }))
     .into_response()
+}
+
+/// The answer's word on the volume of git's configuration of a removed Workspace: none, the one
+/// that went, or the one that stays and why (SEC-git-config-in-a-volume §14).
+fn json_git_volume(gone: &brood_core::git_config::VolumeGone) -> serde_json::Value {
+    match gone {
+        brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
+        brood_core::git_config::VolumeGone::Removed(volume) => {
+            serde_json::json!({ "removed": volume })
+        }
+        brood_core::git_config::VolumeGone::Stays { volume, why } => {
+            serde_json::json!({ "kept": volume, "error": why })
+        }
+    }
 }
 
 /// The answer's word on a folder of Claude Code's data that went.

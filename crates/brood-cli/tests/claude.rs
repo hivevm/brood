@@ -991,3 +991,89 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
     assert_eq!(status, Some(0), "{stderr}");
     assert!(!data.join(&names[0]).exists());
 }
+
+// Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+#[test]
+#[ignore = "needs a container engine"]
+fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() {
+    let scratch = Scratch::new("claude-data-locked");
+    let name = format!("brood-cl-locked-{}", std::process::id());
+    let data = Path::new(&scratch.home()).join(".local/share/brood/claude");
+    let folder = scratch.definition(&name, false);
+    let up = ["up", folder.to_str().unwrap(), "--logins", "host"];
+    let (status, _, stderr) = scratch.brood(&up);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    // A folder in the data that its owner may not write cannot be emptied.
+    let locked = data.join(&name).join("locked");
+    std::fs::create_dir_all(&locked).unwrap();
+    std::fs::write(locked.join("kept"), "0").unwrap();
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+    // Where the test runs as root, the mode does not hold, and nothing fails.
+    let holds = std::fs::write(locked.join("probe"), "").is_err();
+    let (status, stdout, stderr) = scratch.brood(&["rm", &name, "--claude-data", "remove"]);
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+    if !holds {
+        assert_eq!(status, Some(0), "{stderr}");
+        return;
+    }
+    assert_ne!(status, Some(0), "{stdout}");
+    let said = format!("the container of '{name}' is removed, its data of Claude Code not: ");
+    assert!(stderr.contains(&said), "{stderr}");
+    assert!(
+        stdout.contains(&format!("removed workspace {name}")),
+        "{stdout}"
+    );
+    assert!(data.join(&name).join("locked/kept").exists());
+    let (status, _, stderr) = scratch.brood(&["claude-data", "rm", &name]);
+    assert_eq!(status, Some(0), "{stderr}");
+}
+
+// Verifies: ARC-start-removal-steps-in-core
+#[test]
+#[ignore = "needs a container engine"]
+fn a_paused_workspace_is_neither_stopped_nor_rebuilt_nor_removed_without_force() {
+    let scratch = Scratch::new("paused-guard");
+    let name = format!("brood-cl-paused-guard-{}", std::process::id());
+    let folder = scratch.definition(&name, false);
+    let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap(), "--no-gh"]);
+    assert_eq!(status, Some(0), "brood up failed: {stderr}");
+    let source = std::fs::canonicalize(&folder)
+        .unwrap()
+        .display()
+        .to_string();
+    let paused = |pause: bool| {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let docker = Docker::connect_with_defaults().expect("engine");
+                let (id, _) = workspaces(&docker)
+                    .await
+                    .into_iter()
+                    .find(|(_, of)| *of == source)
+                    .expect("the Workspace's container");
+                if pause {
+                    docker.pause_container(&id).await.expect("pause");
+                } else {
+                    docker.unpause_container(&id).await.expect("unpause");
+                }
+            });
+    };
+    paused(true);
+    for (command, does) in [
+        ("stop", "stops"),
+        ("rebuild", "rebuilds"),
+        ("rm", "removes"),
+    ] {
+        let (status, _, stderr) = scratch.brood(&[command, &name]);
+        assert_ne!(status, Some(0), "brood {command} ended with 0: {stderr}");
+        let said = format!(
+            "cannot list the Sessions of '{name}': it is paused; `--force` {does} it anyway"
+        );
+        assert!(stderr.contains(&said), "brood {command}: {stderr}");
+    }
+    paused(false);
+    let (status, _, stderr) = scratch.brood(&["rm", &name, "--force"]);
+    assert_eq!(status, Some(0), "brood rm --force failed: {stderr}");
+}

@@ -604,7 +604,7 @@ fn measured(folder: &Path) -> u64 {
 /// `workspaces` has it (§3, §11). `has_volume` says the engine has its volume of §8, which the
 /// caller removes; a name without a folder is refused only without one. Gives the folder, where
 /// there was one.
-pub fn remove_kept(
+pub(crate) fn remove_kept(
     data: &Path,
     name: &str,
     workspaces: &[crate::workspace::Workspace],
@@ -652,7 +652,7 @@ pub fn remove_kept(
 /// named by its label `label`, and its record beside it (§10). A label whose folder has no record
 /// of that name beside it names no folder of Brood's, and nothing is removed. Gives the folder; its
 /// volume of §8 is the caller's to remove.
-pub fn remove_of(label: &str, name: &str) -> Result<Option<PathBuf>, CoreError> {
+pub(crate) fn remove_of(label: &str, name: &str) -> Result<Option<PathBuf>, CoreError> {
     let folder = PathBuf::from(label);
     let clean = folder.is_absolute()
         && folder

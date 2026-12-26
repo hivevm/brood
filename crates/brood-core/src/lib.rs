@@ -9,6 +9,7 @@ pub mod claude_data;
 pub mod clones;
 pub mod display;
 mod docker;
+pub mod ending;
 #[cfg(test)]
 mod fake;
 pub mod features;
@@ -25,6 +26,7 @@ pub mod opener;
 pub mod own_volume;
 mod place;
 pub mod rebuild;
+pub mod removal;
 pub mod settings;
 mod socket;
 pub mod trust;

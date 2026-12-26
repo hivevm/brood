@@ -790,10 +790,12 @@ Otherwise it answers what it removed:
 `claudeData` is `{ "removed": "<folder>" }` where it went, and null for a container without a
 folder. A folder without its record beside it is none of Brood's and stays, answered as kept; the
 volume `brood-claude-<name>` that bears Brood's label goes all the same. A folder that could not
-be removed answers `500`, naming the removed container. `404` answers a name no Workspace has, and
-`502` an engine that failed otherwise. The events stream reports the Workspace gone. The web UI
-asks before it removes, with keeping the folder of Claude Code's data checked, and again where
-Sessions run.
+be removed answers `500`, its `error` naming the removed container, beside `removed`, `container`,
+and `gitVolume` of what went
+([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)). `404` answers a
+name no Workspace has, and `502` an engine that failed otherwise. The events stream reports the
+Workspace gone. The web UI asks before it removes, with keeping the folder of Claude Code's data
+checked, and again where Sessions run.
 
 ### `GET /api/v1/claude-data?size=<bool>`
 

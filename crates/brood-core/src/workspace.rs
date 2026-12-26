@@ -2688,7 +2688,7 @@ pub async fn use_workspace<B: Backend>(
 /// Removes the container of the Workspace `name` with all it runs, and keeps what lies outside it:
 /// its clone in `dc-projects` or its host folder, and its derived image (G-14). A Workspace that
 /// was current is no longer. Returns the Workspace removed.
-pub async fn remove<B: Backend>(
+pub(crate) async fn remove<B: Backend>(
     backend: &B,
     name: &str,
     file: &Path,

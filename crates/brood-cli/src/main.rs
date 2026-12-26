@@ -7,6 +7,7 @@ use brood_api::after_start::Wanted;
 use brood_client::claude::{self, ClaudeState};
 use brood_client::{ClientError, Connection, Size};
 use brood_core::logins::Logins;
+use brood_core::removal;
 use brood_core::workspace::{self, Outcome};
 use brood_core::{Backend, DockerBackend, open_tunnel, restart_server, servers, settings};
 use clap::{Parser, Subcommand};
@@ -689,9 +690,7 @@ async fn rebuild(name: &str, no_cache: bool, force: bool, asked: settings::Asked
     let env = |name: &str| std::env::var(name).ok();
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "rebuild", "rebuilds", "Rebuild").await?;
-    }
+    agreed(&found, force, "rebuild", "rebuilds", "Rebuild").await?;
     let start = read_settings()?.start(&found.source, asked, &env);
     let wanted = Wanted::of(&start.request);
     let host_user = brood_core::git::host_user();
@@ -1148,9 +1147,7 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
 async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "rm", "removes", "Remove").await?;
-    }
+    agreed(&found, force, "rm", "removes", "Remove").await?;
     let folder = found.claude_data.clone().filter(|f| !f.is_empty());
     let terminal = rustix::termios::isatty(std::io::stdin());
     let choice = match claude_data_choice(folder.is_some(), claude_data, terminal) {
@@ -1176,48 +1173,54 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
             }
         }
     };
-    let removed = workspace::remove(&backend, name, &workspace::current_file()?).await?;
-    println!(
-        "removed workspace {name} (container {}); {} stays",
-        workspace::short(&removed.container),
-        removed.source
-    );
-    // Its volume of git's configuration goes without a question; a fault is said, and the data of
-    // Claude Code is handled all the same (SEC-git-config-in-a-volume §14).
-    if let Some(line) = brood_core::git_config::remove_after_workspace(&backend, name)
-        .await
-        .said()
-    {
-        println!("{line}");
-    }
-    let Some(folder) = folder else {
-        return Ok(());
+    let env = |name: &str| std::env::var(name).ok();
+    let remove_data = matches!(choice, ClaudeData::Remove);
+    let removed = match removal::workspace(&backend, name, remove_data, &env).await {
+        Ok(removed) => removed,
+        // What went is said before the error, which names it too (ARC-start-removal-steps-in-core
+        // §6.6).
+        Err(removal::Failed::Data(left)) => {
+            said_removed(&left.workspace, &left.git_volume);
+            return Err(removal::Failed::Data(left).into());
+        }
+        Err(e) => return Err(e.into()),
     };
-    match choice {
-        ClaudeData::Keep => println!(
+    said_removed(&removed.workspace, &removed.git_volume);
+    match removed.claude_data {
+        None => {}
+        Some(removal::DataGone::Kept(folder)) => println!(
             "its data of Claude Code stays in {folder}; `brood claude-data rm {name}` removes it"
         ),
-        ClaudeData::Remove => {
-            let gone = brood_core::claude_data::remove_of(&folder, name)?;
-            // Its volume goes with the folder, whether or not the folder still has its record.
-            if brood_core::own_volume::Kind::ClaudeData
-                .remove(&backend, name)
-                .await?
-            {
-                let volume = brood_core::own_volume::Kind::ClaudeData.volume(name);
+        Some(removal::DataGone::Removed { folder, volume }) => {
+            if let Some(volume) = volume {
                 println!("removed its data of Claude Code in the volume {volume}");
             }
-            match gone {
+            match folder {
                 Some(gone) => {
                     println!("removed its data of Claude Code in {}", gone.display())
                 }
                 None => println!(
-                    "{folder} has no record of brood's beside it, or is gone; anything there stays"
+                    "{} has no record of brood's beside it, or is gone; anything there stays",
+                    removed.workspace.claude_data.unwrap_or_default()
                 ),
             }
         }
     }
     Ok(())
+}
+
+/// The lines of a removal of the Workspace `removed`: its container, and its volume of git's
+/// configuration, whose fault is said and stops nothing (SEC-git-config-in-a-volume §14).
+fn said_removed(removed: &workspace::Workspace, git_volume: &brood_core::git_config::VolumeGone) {
+    println!(
+        "removed workspace {} (container {}); {} stays",
+        removed.name,
+        workspace::short(&removed.container),
+        removed.source
+    );
+    if let Some(line) = git_volume.said() {
+        println!("{line}");
+    }
 }
 
 /// `brood claude-data`: lists the folders of Claude Code's data, or removes one whose Workspace is
@@ -1226,9 +1229,9 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     let data = settings::Kept::read(&env)?.claude_data_folder(&env)?;
     let backend = DockerBackend::connect()?;
-    let workspaces = workspace::list(&backend).await?;
     match action {
         ClaudeDataAction::Ls => {
+            let workspaces = workspace::list(&backend).await?;
             let volumes = backend.volumes().await?;
             let sizes = backend.volume_sizes().await?;
             let kept = brood_core::claude_data::list(&data, &workspaces, &volumes, Some(&sizes))?;
@@ -1247,19 +1250,15 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
                 );
             }
         }
-        ClaudeDataAction::Rm { name } => {
-            let volume = brood_core::own_volume::Kind::ClaudeData.volume(&name);
-            let volumes = backend.volumes().await?;
-            let has_volume = brood_core::own_volume::Kind::ClaudeData.has_own(&volumes, &name);
-            let gone = brood_core::claude_data::remove_kept(&data, &name, &workspaces, has_volume)?;
-            if has_volume {
-                backend.remove_volume(&volume).await?;
+        ClaudeDataAction::Rm { name } => match removal::kept(&backend, &data, &name).await? {
+            removal::KeptGone {
+                folder: Some(folder),
+                ..
+            } => println!("removed {}", folder.display()),
+            removal::KeptGone { volume, .. } => {
+                println!("removed the volume {}", volume.unwrap_or_default())
             }
-            match gone {
-                Some(folder) => println!("removed {}", folder.display()),
-                None => println!("removed the volume {volume}"),
-            }
-        }
+        },
     }
     Ok(())
 }
@@ -1269,9 +1268,7 @@ async fn claude_data(action: ClaudeDataAction) -> Done {
 async fn stop(name: &str, force: bool) -> Done {
     let backend = DockerBackend::connect()?;
     let found = workspace::find(&backend, name).await?;
-    if !force {
-        agreed(&found, "stop", "stops", "Stop").await?;
-    }
+    agreed(&found, force, "stop", "stops", "Stop").await?;
     if workspace::stop(&backend, &found).await? {
         println!(
             "stopped workspace {name} (container {}); `brood up {}` starts it again",
@@ -1284,25 +1281,25 @@ async fn stop(name: &str, force: bool) -> Done {
     Ok(())
 }
 
-/// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs, after a
-/// question on a terminal, and never elsewhere. `does` and `ask` say in words what it does.
-async fn agreed(found: &workspace::Workspace, command: &str, does: &str, ask: &str) -> Done {
+/// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs or `force`
+/// says so, after a question on a terminal, and never elsewhere. `does` and `ask` say in words what
+/// it does (ARC-start-removal-steps-in-core §4).
+async fn agreed(
+    found: &workspace::Workspace,
+    force: bool,
+    command: &str,
+    does: &str,
+    ask: &str,
+) -> Done {
     let name = &found.name;
-    let unlisted = |why: String| {
-        format!("cannot list the Sessions of '{name}': {why}; `--force` {does} it anyway")
-    };
-    match found.state.as_str() {
-        "running" => {}
-        "paused" => return Err(unlisted("it is paused".into()).into()),
-        _ => return Ok(()),
-    }
     let open = async {
         let opened = session::connect(Some(&found.container)).await;
         opened.map(|(_, connection)| connection)
     };
-    let running = brood_client::running_sessions(open)
+    let list = || brood_client::running_sessions(open);
+    let running = brood_core::ending::sessions(found, force, list)
         .await
-        .map_err(unlisted)?;
+        .map_err(|why| format!("{why}; `--force` {does} it anyway"))?;
     if running.is_empty() {
         return Ok(());
     }

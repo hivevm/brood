@@ -1,0 +1,64 @@
+//! The structural test of the steps that stand once in brood-core: no source of brood-cli or
+//! brood-api names a part of them, so each UI calls the one module that chains them.
+//! Verifies: ARC-start-removal-steps-in-core
+
+use std::path::{Path, PathBuf};
+
+/// The parts of the steps that only brood-core may call, as a UI's source would name them, with
+/// the whitespace taken out (ARC-start-removal-steps-in-core §5).
+const PARTS: &[&str] = &[
+    // The removal of a Workspace, and of its data of Claude Code.
+    "workspace::remove(",
+    "remove_after_workspace(",
+    "claude_data::remove_of(",
+    "claude_data::remove_kept(",
+    "Kind::ClaudeData.remove(",
+    "Kind::Git.remove(",
+    "remove_volume(",
+];
+
+/// Each `.rs` file under `dir`, its subfolders included.
+fn sources(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            found.extend(sources(&path));
+        } else if path.extension().is_some_and(|e| e == "rs") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// Each part of `PARTS` that `text` names, without its whitespace.
+fn named(text: &str) -> Vec<&'static str> {
+    let plain: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    PARTS
+        .iter()
+        .copied()
+        .filter(|part| plain.contains(part))
+        .collect()
+}
+
+#[test]
+fn a_part_is_found_however_the_call_is_broken_across_lines() {
+    let text = "brood_core::own_volume::Kind::ClaudeData\n    .remove(&backend, name)";
+    assert_eq!(named(text), ["Kind::ClaudeData.remove("]);
+    assert!(named("workspace::removal(&backend)").is_empty());
+}
+
+#[test]
+fn neither_ui_names_a_part_of_the_steps_that_stand_in_core() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let mut found = Vec::new();
+    for ui in ["brood-cli", "brood-api"] {
+        for file in sources(&crates.join(ui).join("src")) {
+            let text = std::fs::read_to_string(&file).unwrap();
+            for part in named(&text) {
+                found.push(format!("{} names {part}", file.display()));
+            }
+        }
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
