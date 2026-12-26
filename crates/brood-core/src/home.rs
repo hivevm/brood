@@ -49,13 +49,11 @@ pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
 }
 
 /// Where the kernel resolves the mount source `source`: each link followed where it stands, so a
-/// `..` after a link leaves the link's target, as far as the path exists, and the rest by
-/// `resolved`. The text alone, as `resolved` reads it, names the folder that holds the link
-/// (SEC-home-reached-by-named-folders §2).
+/// `..` after a link leaves the link's target; a part that does not exist is taken as a folder an
+/// engine may create, and a `..` after it leaves it (SEC-home-reached-by-named-folders §2).
 fn as_the_kernel(source: &Path) -> PathBuf {
     let mut real = PathBuf::new();
-    let mut parts = source.components();
-    while let Some(part) = parts.next() {
+    for part in source.components() {
         match part {
             Component::CurDir => {}
             Component::ParentDir => {
@@ -65,7 +63,7 @@ fn as_the_kernel(source: &Path) -> PathBuf {
                 let next = real.join(part);
                 match std::fs::canonicalize(&next) {
                     Ok(next) => real = next,
-                    Err(_) => return resolved(&next.join(parts.as_path())),
+                    Err(_) => real = next,
                 }
             }
         }
@@ -609,6 +607,33 @@ mod tests {
             )
             .unwrap_err()
             .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // Dots after a link out of the home are refused by their text, which Docker and
+        // Podman bind, though the kernel names a folder outside the home.
+        let away = project.parent().unwrap().join("away/inner");
+        std::fs::create_dir_all(&away).unwrap();
+        std::fs::create_dir_all(home.join("x")).unwrap();
+        std::os::unix::fs::symlink(&away, home.join("x/l")).unwrap();
+        let out = format!("{}/l/..", home.join("x").display());
+        let error = refuse(
+            &definition(&project, vec![bind(&out, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains("lies in the home"), "{error}");
+        // A part that does not exist, and a `..` after it, leave the link after them to the kernel.
+        let missing = format!("{}/missing/../l/..", project.display());
+        let error = refuse(
+            &definition(&project, vec![bind(&missing, "/probe")]),
+            &env,
+            Some(&project),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
         assert!(error.contains("lies in the home"), "{error}");
         // Dots after a link that stay in the project pass, as the kernel resolves them too.
         std::fs::create_dir_all(project.join("sub/deeper")).unwrap();
