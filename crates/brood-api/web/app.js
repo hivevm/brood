@@ -334,8 +334,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
   const earlier = starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
-  // What was allowed to run on the host, or to be exposed, holds for this start alone.
-  const { hostCommand, allowExposure, ...repeated } = request;
+  // What was allowed to run on the host, to be exposed, or to be reached, holds for this start alone.
+  const { hostCommand, allowExposure, allowHostPorts, ...repeated } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
     // runs.
@@ -354,6 +354,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     // The host addresses its container exposes on, which it was refused for
     // (API-daemon-exposes-app-ports §15).
     exposure: null,
+    // The ports of the host's loopback it was refused for (SEC-host-ports-allowed-per-start §5).
+    hostPorts: null,
     // Whether its Workspace opens by itself once it runs, while the user still looks at the start.
     follow: true,
     log: element("ol", { className: "phases" }),
@@ -425,6 +427,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       }
       start.access = message.hostAccess ? accessAsked(message.hostAccess) : null;
       start.exposure = message.exposure ?? null;
+      start.hostPorts = message.hostPorts ?? null;
       end("failed");
     }
     if (start === shownStart && atEnd) view.scrollTop = view.scrollHeight;
@@ -527,6 +530,8 @@ function renderStart() {
   $("start-access").hidden = !start.access;
   $("start-exposure").hidden = !start.exposure;
   $("start-exposure-addresses").textContent = (start.exposure ?? []).join(", ");
+  $("start-host-ports").hidden = !start.hostPorts;
+  $("start-host-ports-list").textContent = (start.hostPorts ?? []).join(", ");
   if (accessShown !== start.access) showAccess(start.access);
 }
 
@@ -587,6 +592,12 @@ $("start-with-command").addEventListener("click", () => {
 $("start-with-exposure").addEventListener("click", () => {
   const { request, source, label } = shownStart;
   begin({ ...request, allowExposure: true }, source, label);
+});
+// A Git URL's Workspace reaches the host's ports only by the user's word for this start, all of
+// them or none (SEC-host-ports-allowed-per-start §5).
+$("start-with-host-ports").addEventListener("click", () => {
+  const { request, source, label } = shownStart;
+  begin({ ...request, allowHostPorts: true }, source, label);
 });
 $("start-with-access").addEventListener("click", () => {
   const { request, source, label, access } = shownStart;
