@@ -614,7 +614,12 @@ impl Kept {
     /// The start of `source`: what the call names, and the settings for the rest (§3). They never
     /// give what protects the host, which `asked.request` alone holds (§4); the trusted sources are
     /// matched once the clone is known.
-    pub fn start(&self, source: &str, asked: Asked, env: &dyn Fn(&str) -> Option<String>) -> Start {
+    pub(crate) fn start(
+        &self,
+        source: &str,
+        asked: Asked,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Start {
         let Asked {
             into,
             claude,

@@ -97,7 +97,11 @@ impl Kind {
 
     /// Removes Brood's volume of this kind of the Workspace `name`, which `has_own` tells; one
     /// without the label stays. Gives whether one went.
-    pub async fn remove<B: Backend>(self, backend: &B, name: &str) -> Result<bool, CoreError> {
+    pub(crate) async fn remove<B: Backend>(
+        self,
+        backend: &B,
+        name: &str,
+    ) -> Result<bool, CoreError> {
         if !self.has_own(&backend.volumes().await?, name) {
             return Ok(false);
         }

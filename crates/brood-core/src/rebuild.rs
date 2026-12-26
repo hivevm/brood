@@ -17,7 +17,7 @@ use crate::{Backend, CoreError, clones, git};
 /// as they are now, as `request` asks, and with the choices the old one kept, by `Kept::again`,
 /// where `request` names no other (API-workspace-rebuilt-from-its-definition §1, §5). Until the
 /// new one can be created, the old one stays as it is (§4).
-pub async fn rebuild<B: Backend>(
+pub(crate) async fn rebuild<B: Backend>(
     backend: &B,
     name: &str,
     host_user: &str,

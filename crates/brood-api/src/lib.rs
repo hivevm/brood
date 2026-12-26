@@ -1496,6 +1496,43 @@ struct StartOptions {
     display: bool,
 }
 
+impl StartOptions {
+    /// What the options ask for, a clone into `into`, as `start_steps` takes it, before the
+    /// server adds its collector (ARC-start-removal-steps-in-core §6.3).
+    fn asked(self, into: Option<String>) -> Result<brood_core::start_steps::Options, String> {
+        let logins = self.logins.as_deref().map(Logins::parse).transpose();
+        let logins = logins.map_err(|e| e.to_string())?;
+        let git = self.git.as_deref().map(brood_core::git_config::Git::parse);
+        let git = git.transpose().map_err(|e| e.to_string())?;
+        Ok(brood_core::start_steps::Options {
+            into: into.map(Into::into),
+            claude: self.claude,
+            gh: self.gh,
+            otlp: None,
+            logins,
+            share_logins: self.share_logins,
+            git,
+            allow_host_command: self.allow_host_command,
+            host_command: self.host_command,
+            allow_host_ports: self.allow_host_ports,
+            allow_exposure: self.allow_exposure,
+            allowed: brood_core::host_access::Allowed {
+                paths: self.allow_host_paths,
+                env: self.allow_host_env,
+            },
+            display: self.display,
+        })
+    }
+}
+
+/// The options that the start request `text`, the first message of `GET /api/v1/start`, asks
+/// for, as the API hands them to `start_steps`. The CLI's test compares its own parser with this
+/// one, option by option (ARC-start-removal-steps-in-core, *Enforcement*).
+pub fn start_options(text: &str) -> Result<brood_core::start_steps::Options, String> {
+    let request: StartRequest = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    request.options.asked(request.into)
+}
+
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
 /// `brood up` does. The client sends `{"source":..,"into":..}` first; the server answers with a
 /// `{"phase":..,"detail":..}` as each step begins, then `{"done":{..}}` or `{"error":..}`, and
@@ -1534,7 +1571,7 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
 
 /// The Workspace a rebuild replaces the container of.
 struct Replaced {
-    name: String,
+    found: workspace::Workspace,
     no_cache: bool,
 }
 
@@ -1603,12 +1640,12 @@ async fn rebuild<B: Backend + 'static>(
     };
     let no_cache = request.no_cache;
     let start = StartRequest {
-        source: found.source,
+        source: found.source.clone(),
         // Its place is known; the settings' folder for clones says nothing of it.
         into: Some(String::new()),
         options: request.options,
     };
-    let forwarded = in_own_task(shared, start, Some(Replaced { name, no_cache }));
+    let forwarded = in_own_task(shared, start, Some(Replaced { found, no_cache }));
     let lines = futures_util::stream::unfold(forwarded, |mut forwarded| async {
         let message = forwarded.recv().await?;
         Some((
@@ -1739,19 +1776,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
-    let options = request.options;
-    let logins = match &options.logins {
-        Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
-        None => options.share_logins.then_some(Logins::HOST),
-    };
-    if options.share_logins && logins != Some(Logins::HOST) {
-        return Err("shareLogins asks for the host's logins, and logins for others".into());
+    let mut options = request.options.asked(request.into)?;
+    options.otlp = shared.otlp.clone();
+    // A program in place of `claude` needs no install: the API's test seam (§6.5).
+    if shared.claude != "claude" {
+        options.claude = Some(false);
     }
-    let git = options
-        .git
-        .as_deref()
-        .map(brood_core::git_config::Git::parse);
-    let git = git.transpose().map_err(|e| e.to_string())?;
     let env = shared.env.clone();
     let read = env.clone();
     let kept =
@@ -1759,61 +1789,25 @@ async fn run_start_steps<B: Backend>(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    let mut start = kept.start(
-        &request.source,
-        brood_core::settings::Asked {
-            into: request.into.map(Into::into),
-            claude: options.claude,
-            gh: options.gh,
-            otlp: shared.otlp.clone(),
-            request: workspace::Request {
-                allow_host_command: options.allow_host_command,
-                host_command: options.host_command,
-                logins,
-                git,
-                allowed: brood_core::host_access::Allowed {
-                    paths: options.allow_host_paths,
-                    env: options.allow_host_env,
-                },
-                display: options.display,
-                allow_exposure: options.allow_exposure,
-                allow_host_ports: options.allow_host_ports,
-                ..workspace::Request::default()
-            },
+    let of = match &replaced {
+        Some(Replaced { found, no_cache }) => brood_core::start_steps::Of::Rebuild {
+            found,
+            no_cache: *no_cache,
         },
-        &|name| env(name),
-    );
-    // A program in place of `claude` needs no install.
-    start.request.with_claude &= shared.claude == "claude";
-    let wanted = after_start::Wanted::of(&start.request);
-    let into = start.into.clone();
-    let settled = start.settled();
-    let up = match replaced {
-        Some(Replaced { name, no_cache }) => {
-            brood_core::rebuild::rebuild(
-                &shared.backend,
-                &name,
-                &shared.host_user,
-                &|name| env(name),
-                settled,
-                no_cache,
-                &progress,
-            )
-            .await?
-        }
-        None => {
-            workspace::start(
-                || Ok(&shared.backend),
-                &request.source,
-                into.as_deref(),
-                &shared.host_user,
-                &|name| env(name),
-                settled,
-                &progress,
-            )
-            .await?
-        }
+        None => brood_core::start_steps::Of::Source(&request.source),
     };
+    let started = brood_core::start_steps::start(
+        || Ok(&shared.backend),
+        &kept,
+        of,
+        options,
+        &shared.host_user,
+        &|name| env(name),
+        &progress,
+    )
+    .await?;
+    let wanted = after_start::Wanted::of(&started);
+    let up = started.up;
     let notices = messages.clone();
     let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {
@@ -2371,32 +2365,21 @@ async fn may_end<B: Backend>(
         }
         Err(e) => return Err(Box::new(error(StatusCode::BAD_GATEWAY, e.to_string()))),
     };
-    if ending.force == Some(true) || !matches!(found.state.as_str(), "running" | "paused") {
-        return Ok(found);
-    }
     let refused = |why: String, sessions: Vec<serde_json::Value>| {
         let body = serde_json::json!({ "error": why, "sessions": sessions });
         Err(Box::new(
             (StatusCode::CONFLICT, axum::Json(body)).into_response(),
         ))
     };
-    let listed = if found.state == "paused" {
-        Err("it is paused".to_string())
-    } else {
-        let open = async {
-            let opened = connection(shared, name).await;
-            opened.map(|(connection, _)| connection).map_err(|r| r.1)
-        };
-        brood_client::running_sessions(open).await
+    let open = async {
+        let opened = connection(shared, name).await;
+        opened.map(|(connection, _)| connection).map_err(|r| r.1)
     };
-    let listed = match listed {
+    let list = || brood_client::running_sessions(open);
+    let force = ending.force == Some(true);
+    let listed = match brood_core::ending::sessions(&found, force, list).await {
         Ok(listed) => listed,
-        Err(e) => {
-            return refused(
-                format!("cannot list the Sessions of '{name}': {e}; force=true {does} it anyway"),
-                Vec::new(),
-            );
-        }
+        Err(why) => return refused(format!("{why}; force=true {does} it anyway"), Vec::new()),
     };
     let sessions: Vec<_> = listed
         .into_iter()
@@ -2457,75 +2440,60 @@ async fn remove<B: Backend>(
         return *refused;
     }
     // The host's variables of the settings name the file, as they name every host path.
-    let file = match workspace::current_file_in(
-        (shared.env)("XDG_STATE_HOME").map(Into::into),
-        (shared.env)("HOME").map(Into::into),
-    ) {
-        Ok(file) => file,
-        Err(e) => return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
-    };
-    let removed = match workspace::remove(&shared.backend, &name, &file).await {
-        Ok(removed) => removed,
-        Err(e) => return error(StatusCode::BAD_GATEWAY, e.to_string()),
-    };
-    // Its volume of git's configuration goes without a question; a fault is answered, and stops
-    // nothing else of the removal (SEC-git-config-in-a-volume §14).
-    let git_volume =
-        match brood_core::git_config::remove_after_workspace(&shared.backend, &name).await {
-            brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
-            brood_core::git_config::VolumeGone::Removed(volume) => {
-                serde_json::json!({ "removed": volume })
+    let env = |name: &str| (shared.env)(name);
+    let removed =
+        match brood_core::removal::workspace(&shared.backend, &name, remove_data, &env).await {
+            Ok(removed) => removed,
+            Err(brood_core::removal::Failed::Unplaced(e)) => {
+                return error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
             }
-            brood_core::git_config::VolumeGone::Stays { volume, why } => {
-                serde_json::json!({ "kept": volume, "error": why })
+            Err(brood_core::removal::Failed::Container(e)) => {
+                return error(StatusCode::BAD_GATEWAY, e.to_string());
+            }
+            // The answer says what went beside the error (ARC-start-removal-steps-in-core §6.6).
+            Err(brood_core::removal::Failed::Data(left)) => {
+                let body = serde_json::json!({
+                    "error": left.to_string(),
+                    "removed": left.workspace.name,
+                    "container": left.workspace.container,
+                    "gitVolume": json_git_volume(&left.git_volume),
+                });
+                return (StatusCode::INTERNAL_SERVER_ERROR, axum::Json(body)).into_response();
             }
         };
-    // The folder goes only once the container is gone, and only where it was asked for.
-    let label = removed.claude_data.clone().filter(|l| !l.is_empty());
-    let data = match (label, remove_data) {
-        (Some(label), true) => {
-            let (of, asked) = (label.clone(), name.clone());
-            let removed = tokio::task::spawn_blocking(move || {
-                brood_core::claude_data::remove_of(&of, &asked)
-            })
-            .await
-            .unwrap_or_else(|e| Err(brood_core::CoreError::Workspace(e.to_string())));
-            // Its volume goes with the folder, where it bears Brood's label, whether or not the
-            // folder still has its record (OPS-claude-data-kept-per-workspace §8, §10, §11).
-            let removed = match removed {
-                Ok(gone) => brood_core::own_volume::Kind::ClaudeData
-                    .remove(&shared.backend, &name)
-                    .await
-                    .map(|_| gone),
-                Err(e) => Err(e),
-            };
-            match removed {
-                // A label without its record names no folder of Brood's, which stays.
-                Ok(gone) => Some(gone.map_or_else(
-                    || serde_json::json!({ "kept": label }),
-                    |g| json_removed(&g),
-                )),
-                Err(e) => {
-                    return error(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        format!(
-                            "the container of '{name}' is removed, its data of Claude Code not: {e}"
-                        ),
-                    );
-                }
-            }
-        }
-        (Some(label), false) => Some(serde_json::json!({ "kept": label })),
-        (None, _) => None,
-    };
+    // A label without its record names no folder of Brood's, which stays.
+    let data = removed.claude_data.map(|gone| match gone {
+        brood_core::removal::DataGone::Kept(label) => serde_json::json!({ "kept": label }),
+        brood_core::removal::DataGone::Removed {
+            folder: Some(folder),
+            ..
+        } => json_removed(&folder),
+        brood_core::removal::DataGone::Removed { folder: None, .. } => serde_json::json!({
+            "kept": removed.workspace.claude_data.clone().unwrap_or_default()
+        }),
+    });
     axum::Json(serde_json::json!({
         "removed": name,
-        "container": removed.container,
-        "source": removed.source,
+        "container": removed.workspace.container,
+        "source": removed.workspace.source,
         "claudeData": data,
-        "gitVolume": git_volume,
+        "gitVolume": json_git_volume(&removed.git_volume),
     }))
     .into_response()
+}
+
+/// The answer's word on the volume of git's configuration of a removed Workspace: none, the one
+/// that went, or the one that stays and why (SEC-git-config-in-a-volume §14).
+fn json_git_volume(gone: &brood_core::git_config::VolumeGone) -> serde_json::Value {
+    match gone {
+        brood_core::git_config::VolumeGone::None => serde_json::Value::Null,
+        brood_core::git_config::VolumeGone::Removed(volume) => {
+            serde_json::json!({ "removed": volume })
+        }
+        brood_core::git_config::VolumeGone::Stays { volume, why } => {
+            serde_json::json!({ "kept": volume, "error": why })
+        }
+    }
 }
 
 /// The answer's word on a folder of Claude Code's data that went.
