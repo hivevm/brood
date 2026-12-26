@@ -207,8 +207,9 @@ The seven crates and the edges allowed between them are
   local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
   answers a login ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
-  Workspace's name and folder, as `brood-core` decides them for a start, so that the start form of
-  the page works out none of them
+  Workspace's name and folder, by `start_steps::named` of `brood-core`, which the start names them
+  by too, so that the start form of the page works out none of them; without an answer, the page
+  takes the source from the start's `done`
   ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts
   on unread

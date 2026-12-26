@@ -66,3 +66,40 @@ fn neither_ui_names_a_part_of_the_steps_that_stand_in_core() {
     }
     assert!(found.is_empty(), "{found:#?}");
 }
+
+/// The path functions of brood-core that a start composes its folder and name of, which only
+/// `start_steps::named` may call for the preview (ARC-workspace-paths-and-clone-targets §2, §5).
+const PATHS: &[&str] = &[
+    "host_parent(",
+    "source_folder(",
+    "name_of_folder(",
+    "repo_name(",
+];
+
+/// Each of `PATHS` that `text` names, without its whitespace.
+fn paths_named(text: &str) -> Vec<&'static str> {
+    let plain: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    PATHS
+        .iter()
+        .copied()
+        .filter(|path| plain.contains(path))
+        .collect()
+}
+
+#[test]
+fn the_start_preview_names_a_folder_by_the_function_the_start_names_it_by() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+    let preview = crates.join("brood-api/src/start_preview.rs");
+    let text = std::fs::read_to_string(&preview).unwrap();
+    assert!(
+        text.contains("start_steps::named("),
+        "{}",
+        preview.display()
+    );
+    assert_eq!(
+        paths_named(&text),
+        Vec::<&str>::new(),
+        "{}",
+        preview.display()
+    );
+}

@@ -433,29 +433,33 @@ async fn plan_folder_within(
 /// why they cannot be read, with the file the refusal names.
 type SourceRead = (
     PathBuf,
+    Result<String, CoreError>,
     Result<brood_devcontainer::Files, (PathBuf, DefinitionError)>,
 );
 
-/// What a plan reads of `folder`, `SourceRead`.
+/// What a plan reads of `folder`, `SourceRead`: the folder and the name as `start_steps::named`
+/// gives them, which the start preview gives too.
 fn read_source(folder: &Path) -> Result<SourceRead, CoreError> {
-    let source = source_folder(folder)?;
+    let named = crate::start_steps::named(crate::start_steps::Source::Folder(folder));
+    let source = named.folder?.unwrap_or_else(|| folder.to_path_buf());
+    let name = named.name;
     let files = brood_devcontainer::read_files(&source).map_err(|e| {
         let file = brood_devcontainer::find(&source).unwrap_or_else(|_| source.clone());
         (file, e)
     });
-    Ok((source, files))
+    Ok((source, name, files))
 }
 
 /// The plan of what `read_source` read.
 fn plan_read(
-    (source, files): SourceRead,
+    (source, name, files): SourceRead,
     env: &dyn Fn(&str) -> Option<String>,
     from_url: bool,
     settled: Settled,
     (choice, trust): (Logins, Trust),
 ) -> Result<Plan, CoreError> {
     let Settled { request, filled } = settled;
-    let name = name_of_folder(&source)?;
+    let name = name?;
     let guard = LoginVariables::new(env, &choice);
     let files = files.map_err(|(file, e)| definition_error(&file, e))?;
     let file = files.file().to_path_buf();
@@ -7671,6 +7675,61 @@ pub(crate) mod tests {
             "{error}"
         );
         assert!(backend.calls.lock().unwrap().is_empty());
+    }
+
+    // Verifies: ARC-workspace-paths-and-clone-targets ARC-start-removal-steps-in-core
+    #[tokio::test]
+    async fn the_folder_and_the_name_a_start_records_are_those_named_gives_per_source() {
+        use crate::start_steps::{Source, named};
+        let real = folder("named-per-source", "real", IMAGE);
+        let root = real.parent().unwrap().to_path_buf();
+        // A local folder through a link.
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let planned = plan(&link, &no_env).unwrap();
+        let preview = named(Source::Folder(&link));
+        assert_eq!(
+            preview.folder.unwrap(),
+            Some(PathBuf::from(&planned.source))
+        );
+        assert_eq!(preview.name.unwrap(), planned.name);
+        // A Git URL into the volume, which records the URL.
+        let backend = volume_with_definition(false);
+        let planned = plan_url(&backend, URL, None, "1000:1000", &no_env)
+            .await
+            .unwrap();
+        let preview = named(Source::Url {
+            url: URL,
+            into: None,
+        });
+        assert_eq!(planned.source, URL);
+        assert_eq!(preview.folder.unwrap(), None);
+        assert_eq!(preview.name.unwrap(), planned.name);
+        // A Git URL into a host folder through a link, whose clone was made before.
+        let into = root.join("into");
+        std::fs::create_dir_all(into.join("hello/.git")).unwrap();
+        std::fs::write(into.join("hello/.devcontainer.json"), IMAGE).unwrap();
+        let config = format!("[remote \"origin\"]\n\turl = {URL}\n");
+        std::fs::write(into.join("hello/.git/config"), config).unwrap();
+        let linked = root.join("into-link");
+        std::os::unix::fs::symlink(&into, &linked).unwrap();
+        let backend = FakeBackend {
+            rootful: true,
+            ..Default::default()
+        };
+        let planned = plan_url(&backend, URL, Some(&linked), "1000:1000", &no_env)
+            .await
+            .unwrap();
+        let preview = named(Source::Url {
+            url: URL,
+            into: Some(&linked),
+        });
+        assert_eq!(preview.into, Some(std::fs::canonicalize(&into).unwrap()));
+        assert_eq!(
+            preview.folder.unwrap(),
+            Some(PathBuf::from(&planned.source))
+        );
+        assert_eq!(preview.name.unwrap(), planned.name);
     }
 
     #[tokio::test]

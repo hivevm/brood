@@ -3,6 +3,7 @@
 //! steps after a start stay with `after_start` of brood-api (ARC-start-steps-in-one-place).
 
 use std::ffi::OsString;
+use std::path::{Path, PathBuf};
 
 use crate::git_config::Git;
 use crate::host_access::Allowed;
@@ -64,6 +65,58 @@ pub struct Started {
     pub up: Up,
     pub with_claude: bool,
     pub with_gh: bool,
+}
+
+/// A source as a start takes it, for `named`: a local folder, or a Git URL cloned into the host
+/// folder `into` or, without one, into the volume.
+pub enum Source<'a> {
+    Folder(&'a Path),
+    Url {
+        url: &'a str,
+        into: Option<&'a Path>,
+    },
+}
+
+/// The folder and the name of a start's Workspace, as the start records them
+/// (ARC-workspace-paths-and-clone-targets §2, §5).
+#[derive(Debug)]
+pub struct Named {
+    /// The host folder a Git URL is cloned into, its links resolved; `None` for the volume and for
+    /// a local folder.
+    pub into: Option<PathBuf>,
+    /// The Workspace's name, or why the start refuses it.
+    pub name: Result<String, CoreError>,
+    /// The folder the Workspace records as its source: a local folder's, its links resolved, or
+    /// the clone's in the host folder; `Ok(None)` for a clone in the volume, which records the URL,
+    /// and for a URL that names no repository.
+    pub folder: Result<Option<PathBuf>, CoreError>,
+}
+
+/// The folder and the name that a start of `source` records, read on the host as the start reads
+/// them: the one function of both the start and its preview. A caller bounds the read.
+pub fn named(source: Source<'_>) -> Named {
+    match source {
+        Source::Folder(folder) => {
+            let source = workspace::source_folder(folder);
+            // The name of the folder a link leads to; of the folder as named where it is not there.
+            let name = workspace::name_of_folder(source.as_deref().unwrap_or(folder));
+            Named {
+                into: None,
+                name,
+                folder: source.map(Some),
+            }
+        }
+        Source::Url { url, into } => {
+            let into = into.map(crate::git::host_parent);
+            let name = crate::git::repo_name(url);
+            // No folder where the URL names no repository, which the start refuses by its name.
+            let folder = Ok(into
+                .as_ref()
+                .zip(name.as_ref().ok())
+                .map(|(i, n)| i.join(n)));
+            Named { into, name, folder }
+        }
+    }
 }
 
 /// The one text that refuses the shared logins with a choice other than the host's.

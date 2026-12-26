@@ -9,6 +9,7 @@ use brood_devcontainer::{LOCATIONS, Mount, MountKind};
 
 use crate::bounded::Budget;
 use crate::clones::{self, Provenance};
+use crate::start_steps::Source;
 use crate::{Backend, ContainerSpec, CoreError};
 
 /// The volume that holds the clones of Git URLs (ARC-workspace-paths-and-clone-targets §5).
@@ -148,14 +149,21 @@ pub(crate) async fn clone_within<B: Backend>(
         Target::Host(parent) => {
             // Made where the preview names it, also below a link (§5), and given up where the
             // folder does not answer, such as one on a network mount that hangs.
-            let parent = budget
-                .read(parent, |parent| {
-                    let parent = host_parent(parent);
-                    std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
-                    Ok(parent)
-                })
-                .await?;
-            let folder = parent.join(&name);
+            // The one function names the folder, as the preview names it.
+            let named = {
+                let url = url.to_string();
+                budget
+                    .read(parent, move |parent| {
+                        let into = Some(parent);
+                        let named = crate::start_steps::named(Source::Url { url: &url, into });
+                        let parent = named.into.clone().unwrap_or_else(|| parent.to_path_buf());
+                        std::fs::create_dir_all(&parent).map_err(CoreError::Io)?;
+                        Ok((parent, named.folder?))
+                    })
+                    .await?
+            };
+            let (parent, folder) = named;
+            let folder = folder.unwrap_or_else(|| parent.join(&name));
             let mount = Mount {
                 kind: MountKind::Bind,
                 source: Some(parent.display().to_string()),

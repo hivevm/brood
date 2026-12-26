@@ -70,7 +70,7 @@ function render() {
         element("div", { className: "name" },
           element("span", { textContent: s.label }),
           element("span", { className: `state ${s.state}`, textContent: startStates[s.state] })),
-        element("div", { className: "source", textContent: s.source }));
+        element("div", { className: "source", textContent: s.source ?? s.request?.source ?? "" }));
       button.setAttribute("aria-current", String(s === shownStart));
       button.addEventListener("click", () => showStart(s));
       return element("li", {}, button);
@@ -331,7 +331,7 @@ function forgetStart(start) {
 // `again` holds the fields of a start that keep each choice the container kept. `label` names the
 // start until it tells the Workspace's name.
 function begin({ withRemote = false, rebuild = null, had = null, ...request }, source, label = null) {
-  const earlier = starts.find((s) => s.source === source);
+  const earlier = source === null ? null : starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
   // What was allowed to run on the host, to be exposed, or to be reached, holds for this start alone.
@@ -386,6 +386,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       note(message.detail ? `${text} · ${message.detail}` : text, warnings.has(message.phase) ? "warning" : "");
     } else if (message.done) {
       start.name = message.done.name;
+      // The source as the Workspace records it, where the form had no answer before the start.
+      start.source = message.done.source ?? start.source;
       if (rebuild) {
         forgetRuns(start.name);
         // Its conversations stay in its folder of Claude Code's data, and so does its chat. Those of
@@ -519,7 +521,8 @@ function renderStart() {
   $("start-title").textContent = start.name ?? start.label;
   $("start-state").textContent = startStates[start.state];
   $("start-state").className = `state ${start.state}`;
-  $("start-source").textContent = start.source;
+  // Until Brood names the source, the source as asked.
+  $("start-source").textContent = start.source ?? start.request.source ?? "";
   $("start-open").hidden = start.state === "starting"
     || !workspaces.some((w) => startOf(w) === start);
   $("start-again").hidden = $("start-dismiss").hidden = start.state !== "failed";
@@ -951,9 +954,9 @@ $("start").addEventListener("submit", async (event) => {
   if (logins) request.logins = logins;
   if (gitChosen) request.git = gitChoice.value;
   // As the Workspace will name its source, which Brood tells: a clone in a host folder names its
-  // folder there, and a local folder the folder its links lead to. Without an answer, the text as
-  // typed stands, without a trailing slash.
-  const source = told?.clonesTo ?? told?.folder ?? (url || folder.replace(/(.)\/+$/, "$1"));
+  // folder there, a clone in the volume its URL, and a local folder the folder its links lead to.
+  // Without an answer, the start's end names it; the page works out no path of its own.
+  const source = told?.clonesTo ?? told?.folder ?? (told?.gitUrl ? url : null);
   $("clone-from").value = "";
   $("folder").value = "";
   installsChosen = {};
@@ -964,7 +967,7 @@ $("start").addEventListener("submit", async (event) => {
   showGitChoice();
   $("start-remote").checked = false;
   fillIn();
-  begin(request, source, told?.name ?? null);
+  begin(request, source, told?.name ?? (url || folder));
 });
 
 // The selected Workspace and its tabs.
