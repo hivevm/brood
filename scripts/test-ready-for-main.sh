@@ -8,8 +8,8 @@
 # commit, and an origin main that gains a third meanwhile. The script runs on the branch, and the
 # case asserts that it rebased the branch onto origin/main, left the identifiers as they were, and
 # named the push the branch needs.
-# The refusals, the rebase under a clone's rebase.backend=apply, and the rebase that stops on a
-# conflict have a case each.
+# The refusals, the forms of the Measures line, the rebase under a clone's rebase.backend=apply,
+# and the rebase that stops on a conflict have a case each.
 #
 # Identifiers inside fixtures are assembled, never written literally, so that
 # scripts/check-docs.sh does not read this script's fixtures as references into this repository.
@@ -92,6 +92,8 @@ repo() {
   echo "$dir"
 }
 
+n=0  # numbers the fixtures of the Measures cases
+
 # --- cases: ready -------------------------------------------------------------------------
 
 d="$(repo ready)"
@@ -158,7 +160,59 @@ check "it keeps the empty hand-off commit at the head" \
 check "the hand-off commit sits on the branch's commit, on origin/main" \
   test "$(g "$d" rev-parse HEAD~2)" = "$(g "$d" rev-parse origin/main)"
 
+# The forms of the Measures line the sensor reads: tokens no transcript holds, and no round.
+for line in '- Measures: checks 12 s | review rounds 2 | repeats 0 | tokens -' \
+            '- Measures: checks 3 s | review rounds 0 | repeats 0 | tokens 10 + 0 cached'; do
+  n=$((n + 1)); d="$(repo "measures-$n")"
+  g "$d" reset -q --hard HEAD~1
+  handoff "$d" "$line"
+  bash "$SCRIPT" --root "$d" > /dev/null 2>&1; rc=$?
+  check "a hand-off with '$line' succeeds" test "$rc" -eq 0
+done
+
 # --- cases: stops and refusals ------------------------------------------------------------
+
+# A head that is no hand-off commit: a commit after the hand-off, or a hand-off with a diff.
+d="$(repo nohandoff)"
+echo "more" >> "$d/note.md"
+g "$d" commit -q -a -m "more"
+start="$(g "$d" rev-parse HEAD)"
+out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
+check "a commit after the hand-off refuses" test "$rc" -eq 1
+check "the refusal names the hand-off" grep -qF "the head of the branch is no hand-off commit" <<< "$out"
+check "a refused head moves nothing" test "$(g "$d" rev-parse HEAD)" = "$start"
+d="$(repo handoffdiff)"
+g "$d" reset -q --soft HEAD~1
+echo "more" >> "$d/note.md"
+g "$d" add -A
+handoff "$d"
+out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
+check "a hand-off with a diff refuses" test "$rc" -eq 1
+check "its refusal names the hand-off" grep -qF "the head of the branch is no hand-off commit" <<< "$out"
+
+# Measures lines the sensor cannot read, each refused before the rebase moves anything.
+cases=(
+  '- Measures: checks 12 s | review rounds 2 | repeats 1 | tokens tokens 1200 + 34000 cached|breaks the form'
+  '- Measures: checks 12 s | review rounds 2 | repeats 2 | tokens -|2 repeats of 2 rounds'
+  '- Measures: checks 12 s | review rounds 2 | tokens -|breaks the form'
+  '- Measures: checks 12 s | review rounds - | repeats 0 | tokens -|breaks the form'
+  '- Measures: review rounds 2 | repeats 1 | tokens -|breaks the form'
+  '- Measures: checks 12 s | review rounds 2 | repeats 1 | tokens - | spare|breaks the form'
+  '* Measures: checks 12 s | review rounds 2 | repeats 1 | tokens -|breaks the form'
+  '- Checks: passed|carries 0 Measures: lines'
+  "- Measures: checks 1 s | review rounds 1 | repeats 0 | tokens -
+- Measures: checks 1 s | review rounds 1 | repeats 0 | tokens -|carries 2 Measures: lines"
+)
+for c in "${cases[@]}"; do
+  n=$((n + 1)); d="$(repo "measures-$n")"
+  g "$d" reset -q --hard HEAD~1
+  handoff "$d" "${c%|*}"
+  start="$(g "$d" rev-parse HEAD)"
+  out="$(bash "$SCRIPT" --root "$d" 2>&1)"; rc=$?
+  check "a hand-off with '${c%|*}' refuses" test "$rc" -eq 1
+  check "its refusal says it ${c##*|}" grep -qF "${c##*|}" <<< "$out"
+  check "and the branch stays where it was" test "$(g "$d" rev-parse HEAD)" = "$start"
+done
 
 d="$(repo fixup)"
 echo "fixed" >> "$d/docs/adr/$(id work).md"
