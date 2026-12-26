@@ -33,7 +33,7 @@
 # flags say whether a program runs from it (API-run-args-named-or-refused); and git's configuration,
 # which Brood writes into a volume through the engine and a user of another UID reads
 # (SEC-git-config-in-a-volume); and a mount whose source is `..` after a link into the home, which
-# binds no folder of the home (SEC-home-reached-by-named-folders §2). Its output shows the
+# binds no folder of the home (SEC-host-paths-as-kernel-resolves §2). Its output shows the
 # checklist's lines. The jobs podman and kiri of checks.yml run it on rootful and rootless Podman
 # and on Kiri, which DOCKER_HOST names (ARC-host-ids-gated-per-engine §8); it needs no server of
 # another protocol version.

@@ -681,7 +681,7 @@ function showStartHint() {
 }
 
 // The programs the start installs. Until the user changes one, its switch stands as its setting,
-// and the start names none, so that Brood decides (OPS-programs-installed-from-host-copies §2).
+// and the start names none, so that Brood decides (OPS-programs-current-from-host-copies §2).
 const installs = { gh: $("install-gh"), claude: $("install-claude") };
 let installsChosen = {};
 
@@ -3427,7 +3427,7 @@ function forwardUrl(f) {
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
 // the error that keeps it closed (API-daemon-exposes-app-ports §11).
 function forwardText(f) {
-  // A port of the host the Workspace reaches (SEC-host-ports-refuse-the-engine §5).
+  // A port of the host the Workspace reaches (SEC-host-ports-allowed-per-start §7).
   if (f.toHost) {
     return f.error
       ? `host port ${f.port}: ${f.error}`

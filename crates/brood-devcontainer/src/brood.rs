@@ -1,6 +1,6 @@
 //! What a Definition asks of Brood beyond the ports it forwards: `appPort`
 //! (API-daemon-exposes-app-ports §13), and `customizations.brood`, with the host's ports a
-//! Workspace reaches (SEC-host-ports-refuse-the-engine §3) and the host's display
+//! Workspace reaches (SEC-host-ports-allowed-per-start §3) and the host's display
 //! (SEC-host-display-for-workspace §1).
 
 use std::net::IpAddr;
@@ -273,7 +273,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-refuse-the-engine G-25 SEC-host-display-for-workspace G-26
+    // Verifies: SEC-host-ports-allowed-per-start G-25 SEC-host-display-for-workspace G-26
     // Verifies: API-definition-subset-grown-by-adrs
     #[test]
     fn customizations_brood_reads_host_ports_and_display_and_refuses_another_key() {

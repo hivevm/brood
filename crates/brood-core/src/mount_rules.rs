@@ -4,7 +4,7 @@
 //! `Checking::check` runs, in this order:
 //!
 //! 1. the engine's socket, left out or refused (SEC-engine-socket-kept-out);
-//! 2. the home's rule (SEC-home-reached-by-named-folders, SEC-host-paths-as-kernel-resolves);
+//! 2. the home's rule (SEC-host-paths-as-kernel-resolves);
 //! 3. the seed of Claude Code's plugins (OPS-claude-data-kept-per-workspace);
 //! 4. the logins, which leave out the Definition's mounts of a login and add Brood's own
 //!    (SEC-logins-host-or-none §3, §4), and git's configuration (SEC-git-config-in-a-volume);
@@ -82,7 +82,7 @@ pub(crate) fn features(mounts: &[Mount], own: Option<&str>) -> Result<(), CoreEr
 }
 
 /// Refuses the start of a container that exists by the home's rule over each of its binds, Brood's
-/// own passing (SEC-home-reached-by-named-folders §4, §5).
+/// own passing (SEC-host-paths-as-kernel-resolves §4, §5).
 pub(crate) fn existing(
     held: &crate::home::Held,
     name: &str,
@@ -264,7 +264,7 @@ impl Checking<'_> {
     /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
     /// asks of the host beyond what the start allows (SEC-logins-host-or-none §3, §4,
     /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4). Refuses a mount of the
-    /// home, whatever the logins and the start allow (SEC-home-reached-by-named-folders). The rules
+    /// home, whatever the logins and the start allow (SEC-host-paths-as-kernel-resolves). The rules
     /// run in the order of this module's head.
     pub(crate) fn check(
         &self,
@@ -324,7 +324,7 @@ impl Checking<'_> {
     /// Refuses `definition` where it read a variable of a login it does not get, before the engine
     /// creates anything for the Workspace, naming each login that such a variable holds. A mount
     /// that reaches a login was refused before, by the home's rule
-    /// (SEC-home-reached-by-named-folders).
+    /// (SEC-host-paths-as-kernel-resolves).
     fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = &self.read;
         let Some(name) = read.first() else {

@@ -2,7 +2,7 @@
 //! scripts/check-integration.sh, which builds the server binaries and sets BROOD_SERVER_DIR. The
 //! tests of refusals need no engine, since Brood refuses before it calls one.
 //! Verifies: G-3 G-5 G-9 G-11 API-definition-subset-grown-by-adrs
-//! Verifies: ARC-workspace-paths-and-clone-targets ARC-workspaces-recorded-as-container-labels ARC-record-labels-in-one-module
+//! Verifies: ARC-workspace-paths-and-clone-targets ARC-record-labels-in-one-module
 //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands G-22 API-daemon-exposes-app-ports
 //! Verifies: ARC-host-ids-gated-per-engine Q-4
@@ -335,7 +335,7 @@ fn a_feature_is_installed_once_into_a_derived_image_and_a_lockfile_pins_its_dige
     const OLD: &str = "sha256:13b301a039ce9e0bb07d45ea0c106c946cfff01c3b9844bbec6b0c7bacba8de3";
     let scratch = Scratch::new("feature");
     // Asked for gh, Brood would bring it itself and leave the Feature out
-    // (OPS-programs-installed-from-host-copies §12).
+    // (OPS-programs-current-from-host-copies §12).
     let up = |folder: &Path| {
         let folder = folder.to_str().unwrap();
         scratch.brood(&["up", "--no-claude", "--no-gh", "--logins", "none", folder])
@@ -573,7 +573,7 @@ fn a_workspace_on_the_hosts_network_starts_and_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
-    // Verifies: SEC-home-reached-by-named-folders
+    // Verifies: SEC-host-paths-as-kernel-resolves
     // The Workspace folder holds a link `l` to a folder in the home. Its text `<folder>/l/..`
     // names the Workspace folder; the kernel follows `l` first and names the folder that holds
     // the link's target, in the home. Each engine's start records which of them it binds. On

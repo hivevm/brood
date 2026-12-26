@@ -286,7 +286,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: SEC-home-reached-by-named-folders API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-host-paths-as-kernel-resolves API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
         let (alpha, env) = source("home-mount", IMAGE);
@@ -624,7 +624,7 @@ mod tests {
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
-    // Verifies: ARC-workspaces-recorded-as-container-labels SEC-git-config-in-a-volume
+    // Verifies: ARC-record-labels-in-one-module SEC-git-config-in-a-volume
     // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
     #[tokio::test]
     async fn a_rebuild_without_options_keeps_each_choice_of_the_old_container() {
@@ -1148,7 +1148,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-home-reached-by-named-folders G-38
+    // Verifies: SEC-host-paths-as-kernel-resolves G-38
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
         let (alpha, env) = source("held", IMAGE);
@@ -1329,7 +1329,7 @@ mod tests {
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
             // The data lies outside the home, which no mount reaches
-            // (SEC-home-reached-by-named-folders §1).
+            // (SEC-host-paths-as-kernel-resolves §1).
             let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
             let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();

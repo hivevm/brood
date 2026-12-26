@@ -1028,7 +1028,7 @@ fn left_lines(workspaces: Option<&[String]>, daemon: Option<u32>) -> Vec<String>
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
 /// holds no forward itself (API-daemon-exposes-app-ports §9, §10, §11); with `host_ports`, it
-/// holds those host ports while it runs (SEC-host-ports-refuse-the-engine §3).
+/// holds those host ports while it runs (SEC-host-ports-allowed-per-start §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
     let container = target(&backend, given).await?;
@@ -1053,8 +1053,8 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
         return show_forwards(&backend, &workspace.name, &info.ports_attributes).await;
     }
     // The host's ports the Workspace reaches are held by this command, until it ends
-    // (SEC-host-ports-refuse-the-engine §3). A port where the container engine answers
-    // ends it with that error (SEC-host-ports-refuse-the-engine §6).
+    // (SEC-host-ports-allowed-per-start §3). A port where the container engine answers
+    // ends it with that error (SEC-host-ports-allowed-per-start §6).
     let (_, connection) = session::connect(Some(&workspace.container)).await?;
     let mut reaching = tokio::task::JoinSet::new();
     for &port in host_ports {

@@ -1,6 +1,6 @@
 # ARC-workspaces-recorded-as-container-labels: The engine's container labels are the only record of the Workspaces, and one file names the current one
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [ARC-record-labels-in-one-module](ARC-record-labels-in-one-module.md)
 - **Date:** 2026-11-29
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, every command that finds or lists a Workspace

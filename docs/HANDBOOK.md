@@ -372,7 +372,7 @@ there.
 ### `gh` in a Workspace
 
 `brood up` installs `gh` too, unless the Workspace's login shell finds one
-([OPS-programs-installed-from-host-copies](adr/OPS-programs-installed-from-host-copies.md)).
+([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)).
 It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips it, and
 `brood settings start.gh false` skips it for each start:
 
@@ -707,7 +707,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - A path allows no login, no engine's socket, and no other clone, which have rules of their own.
 - A path in your home, or one that holds it, is refused for every source and every choice of
   logins, and no option allows it
-  ([SEC-home-reached-by-named-folders](adr/SEC-home-reached-by-named-folders.md)). Only the
+  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Only the
   Workspace folder and what lies in it pass, beside the logins Brood mounts itself. The refusal
   names the definition, the mount, and why: in the home, holds the home, no absolute path, or no
   `HOME`. Drop the mount, or move its folder out of the home. A Workspace folder that is the home

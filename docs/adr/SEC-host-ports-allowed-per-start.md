@@ -1,6 +1,6 @@
 # SEC-host-ports-allowed-per-start: A Workspace reaches a port of the host's loopback that its Definition or the user names, a Git URL's as its start allows by the CLI or the web UI, and never the container engine's
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the commands `brood up` and `brood forward`, the start endpoints of the API, the start form and the button *Start* of the web UI

@@ -43,7 +43,7 @@ pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// separated by commas, an IPv6 address in brackets (API-daemon-exposes-app-ports §15).
 pub const EXPOSED_LABEL: &str = "brood.exposed";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
-/// commas (SEC-host-ports-refuse-the-engine §4).
+/// commas (SEC-host-ports-allowed-per-start §4).
 pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
 /// The label that records the port of the host's loopback where the collector of the telemetry
 /// listens (OPS-one-collector-shown-per-signal §9).
@@ -167,7 +167,7 @@ pub struct Kept {
     /// (API-daemon-exposes-app-ports §15).
     pub exposed: Vec<SocketAddr>,
     /// The ports of the host it reaches, by `brood.host-ports`
-    /// (SEC-host-ports-refuse-the-engine §4).
+    /// (SEC-host-ports-allowed-per-start §4).
     pub host_ports: Vec<u16>,
     /// The pairs of `host:container` of its `appPort`, by `brood.app-ports`
     /// (API-daemon-exposes-app-ports §13).
@@ -454,7 +454,7 @@ mod tests {
 
     /// An old container's labels, read through `Kept`, give every choice it was made with; a new
     /// container of the same plan gets the same keys and values, byte for byte (§9, §11).
-    // Verifies: ARC-record-labels-in-one-module ARC-workspaces-recorded-as-container-labels
+    // Verifies: ARC-record-labels-in-one-module
     #[test]
     fn a_label_set_of_the_last_release_reads_through_kept_and_a_new_container_gets_it_again() {
         use crate::workspace::tests::{folder, no_env};
@@ -501,7 +501,7 @@ mod tests {
         assert_eq!(labels, release);
     }
 
-    // Verifies: ARC-record-labels-in-one-module ARC-workspaces-recorded-as-container-labels
+    // Verifies: ARC-record-labels-in-one-module
     #[test]
     fn one_function_reads_every_choice_and_refuses_an_unread_one_only_where_none_is_named() {
         let labels: HashMap<String, String> = [

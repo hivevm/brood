@@ -1721,7 +1721,7 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
-// Verifies: SEC-home-reached-by-named-folders
+// Verifies: SEC-host-paths-as-kernel-resolves
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
     let url = "https://example.com/team/home-shared.git";
@@ -1791,7 +1791,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         );
     }
     // A refusal of another kind names no logins: a mount of a login is one of the home, which no
-    // choice of logins lifts (SEC-home-reached-by-named-folders §8).
+    // choice of logins lifts (SEC-host-paths-as-kernel-resolves §8).
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
     let request = serde_json::json!({
@@ -1812,7 +1812,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-home-reached-by-named-folders
+// Verifies: SEC-host-paths-as-kernel-resolves
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
     let served = Served::start(Fake::default()).await;
@@ -2710,7 +2710,7 @@ async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     );
 }
 
-// Verifies: SEC-home-reached-by-named-folders
+// Verifies: SEC-host-paths-as-kernel-resolves
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
     let home = scratch().join("home-of-held");
@@ -5116,7 +5116,7 @@ async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
-    //! Verifies: SEC-host-ports-refuse-the-engine G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     fake.labels
@@ -5154,7 +5154,7 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         tokio::time::sleep(Duration::from_millis(200)).await;
     }
     // The server's own listener is no found port served back to the host, after rounds of
-    // `WatchPorts` that would have found it (SEC-host-ports-refuse-the-engine §1).
+    // `WatchPorts` that would have found it (SEC-host-ports-allowed-per-start §1).
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let views = holder
         .forwards_now()
@@ -5169,7 +5169,7 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_collectors_port_as_a_host_port() {
-    //! Verifies: OPS-one-collector-shown-per-signal SEC-host-ports-refuse-the-engine G-30
+    //! Verifies: OPS-one-collector-shown-per-signal SEC-host-ports-allowed-per-start G-30
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // The fake's container shares the test's loopback, so no collector listens there.
     let port = free_port();
@@ -5211,11 +5211,11 @@ async fn the_holder_holds_the_collectors_port_as_a_host_port() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
-    //! Verifies: SEC-host-ports-refuse-the-engine G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // A process of the Workspace listens at the port first, so that the server's `Listen` fails
     // there and `WatchPorts` finds the process's port, which no listener of the server's holds
-    // (SEC-host-ports-refuse-the-engine §1).
+    // (SEC-host-ports-allowed-per-start §1).
     let own = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = own.local_addr().unwrap().port();
     fake.labels

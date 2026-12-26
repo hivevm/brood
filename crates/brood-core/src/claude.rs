@@ -129,7 +129,7 @@ fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<Path
 /// It takes each mount out of `definition` that binds a login folder of the host, or that lies
 /// where a login goes, and names it. Refuses, before any call to the engine, what would leave the
 /// Workspace without a login it is given. What remains that reaches a login, Brood's own folders
-/// included, the home's rule refused before (SEC-home-reached-by-named-folders §1 to §4).
+/// included, the home's rule refused before (SEC-host-paths-as-kernel-resolves §1 to §4).
 pub fn apply(
     definition: &mut Definition,
     env: &dyn Fn(&str) -> Option<String>,

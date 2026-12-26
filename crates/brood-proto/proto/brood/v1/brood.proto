@@ -58,7 +58,7 @@ service Brood {
   // answers with what comes back to it, named by the same source. It listens on no port.
   rpc Datagrams(stream DatagramInput) returns (stream Datagram);
 
-  // A port of the host's loopback the Workspace reaches (SEC-host-ports-refuse-the-engine
+  // A port of the host's loopback the Workspace reaches (SEC-host-ports-allowed-per-start
   // §1). The server listens on the port of the container's 127.0.0.1, and of its ::1 where it
   // has one, and announces each connection it accepts by an id. It listens until the call ends,
   // and then closes the connections nobody took. A port taken in the container fails the call.

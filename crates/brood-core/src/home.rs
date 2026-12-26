@@ -1,5 +1,5 @@
 //! A Definition reaches the host user's home only through the Workspace folder and the logins
-//! (SEC-home-reached-by-named-folders).
+//! (SEC-host-paths-as-kernel-resolves).
 
 use std::path::{Path, PathBuf};
 
@@ -11,7 +11,7 @@ use crate::paths::{as_the_kernel, by_its_text};
 
 /// The folders `brood` of the host user's configuration, cache, data, and state, each where the
 /// host names one, by the same rules as the modules that keep them
-/// (SEC-home-reached-by-named-folders §3, §4).
+/// (SEC-host-paths-as-kernel-resolves §3, §4).
 fn brood_folders(env: &dyn Fn(&str) -> Option<String>) -> Vec<PathBuf> {
     // The default of `claude.dataFolder` lies in it (OPS-claude-data-kept-per-workspace §1).
     let data = crate::xdg::data(env).map(|data| data.join("brood"));
@@ -48,7 +48,7 @@ pub(crate) fn overlap(a: &Path, b: &Path) -> bool {
 /// the home, or meets one of Brood's own folders or the host's folder of a login; and each mount
 /// of `definition` from the host that lies in the home or holds it, but for one in the Workspace
 /// folder, or that meets one of Brood's own folders or the host's folder of a login
-/// (SEC-home-reached-by-named-folders §1 to §4, §8). The mounts of a login that the logins left
+/// (SEC-host-paths-as-kernel-resolves §1 to §4, §8). The mounts of a login that the logins left
 /// leave out and name, those of a host's login folder itself, are not judged here (§4).
 pub(crate) fn refuse(
     definition: &Definition,
@@ -113,7 +113,7 @@ pub(crate) fn refuse(
 }
 
 /// What the home's rule needs of the host to judge a container that exists, read where the start
-/// is planned: the start itself reads no variable of the host (SEC-home-reached-by-named-folders
+/// is planned: the start itself reads no variable of the host (SEC-host-paths-as-kernel-resolves
 /// §5).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Held {
@@ -375,7 +375,7 @@ fn refused(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-home-reached-by-named-folders
+    //! Verifies: SEC-host-paths-as-kernel-resolves
     use super::*;
     use brood_devcontainer::MountKind;
 
@@ -746,13 +746,13 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-programs-installed-from-host-copies SEC-logins-host-or-none
+    // Verifies: OPS-programs-current-from-host-copies SEC-logins-host-or-none
     #[test]
     fn broods_own_folders_outside_the_home_are_refused_as_mounts() {
         // Out of the home, this rule alone keeps a Definition from Brood's settings and the
         // profiles of an older Brood, the copies of Claude Code and `gh` other Workspaces are
-        // installed from (OPS-programs-installed-from-host-copies §6), and each login's folder
-        // (SEC-home-reached-by-named-folders §4), whatever the logins.
+        // installed from (OPS-programs-current-from-host-copies §6), and each login's folder
+        // (SEC-host-paths-as-kernel-resolves §4), whatever the logins.
         let (home, project, _root) = scratch("own-outside");
         let root = home.parent().unwrap().parent().unwrap().to_path_buf();
         let (config, state) = (root.join("xdg-config"), root.join("xdg-state"));

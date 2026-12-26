@@ -622,7 +622,7 @@ pub struct ForwardView {
     pub found: bool,
     pub error: Option<String>,
     /// A port of the host's loopback the Workspace reaches as `localhost:<port>`, rather than a
-    /// port of the Workspace the host reaches (SEC-host-ports-refuse-the-engine §5).
+    /// port of the Workspace the host reaches (SEC-host-ports-allowed-per-start §7).
     #[serde(default, rename = "toHost", skip_serializing_if = "std::ops::Not::not")]
     pub to_host: bool,
 }
@@ -816,7 +816,7 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
             named.push(pair.container);
         }
     }
-    // The host's ports the Workspace reaches (SEC-host-ports-refuse-the-engine §3), and the
+    // The host's ports the Workspace reaches (SEC-host-ports-allowed-per-start §3), and the
     // collector's port of the telemetry, held alike (OPS-one-collector-shown-per-signal §9).
     let mut reached = kept.host_ports;
     if let Some(port) = kept.collector_port
@@ -895,13 +895,13 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     let host_network = info.host_network;
     // The server's own listeners of `Listen` are passed by in `WatchPorts`, so that a port found
     // here at a host port's number is a process of the Workspace's, whose `Listen` failed
-    // (SEC-host-ports-refuse-the-engine §1).
+    // (SEC-host-ports-allowed-per-start §1).
     let rule = move |port| {
         let rule = found_rule(&attributes, host_network, port);
         app_port_rule(rule, &app_ports, &exposed, port)
     };
     // The host's ports the Workspace reaches, held beside its forwards until the tunnel ends
-    // (SEC-host-ports-refuse-the-engine §3). On the host's network they are the host's
+    // (SEC-host-ports-allowed-per-start §3). On the host's network they are the host's
     // already.
     let mut reaching = tokio::task::JoinSet::new();
     for port in reached {
@@ -920,8 +920,8 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
 
 /// Holds the host's `port` that the Workspace `name` reaches, and shows it beside the forwards,
 /// with the error that keeps it closed; one that fails or ends is tried again a few seconds later
-/// (SEC-host-ports-refuse-the-engine §2, §5). A port where the container engine answers
-/// is refused and shown so, and refused again on each try (SEC-host-ports-refuse-the-engine §6).
+/// (SEC-host-ports-allowed-per-start §2, §7). A port where the container engine answers
+/// is refused and shown so, and refused again on each try (SEC-host-ports-allowed-per-start §6).
 async fn reach_host<B: Backend + 'static>(
     shared: Arc<Holder<B>>,
     connection: Connection,
