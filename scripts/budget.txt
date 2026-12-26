@@ -8,7 +8,7 @@
 1874 .agents/skills/design-revision/
 1769 .agents/skills/normalize/
 1360 .agents/skills/plan-feature/
-8020 .agents/skills/propose-adr/
+8048 .agents/skills/propose-adr/
 2085 .agents/skills/review/
 1008 .agents/skills/setup-project/
 1305 .agents/skills/work-tickets/
