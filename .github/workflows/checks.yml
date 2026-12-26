@@ -2,13 +2,13 @@ name: Checks
 
 # Enforces the repository's rules as CI. Each job runs the checks by 'nuc gate --ci', as the git
 # hooks run them locally by 'nuc gate', and runs no check beside it (NUC-host-is-an-adapter §4,
-# NUC-checks-are-bash §5). nuc gate runs the list nuc carries for the template release, the rules
-# nuc.toml turns on, and the checks its [[check]] tables declare. The rule github/check-lists holds
-# that each job of a workflow runs the gate and runs no check itself, and that the required checks
-# named in CONTRIBUTING.md name these jobs. On main, every self-test runs; on a pull request, a
-# self-test may run by its inputs (NUC-checks-are-bash §6). With --verbose, nuc gate shows all each
-# check and sensor printed, for the reviewer. Each check's header or rule says what it checks and
-# which ADR it holds.
+# NUC-checks-run-by-nuc §3). nuc gate runs the list nuc carries for the template release, the
+# rules nuc.toml turns on, and the checks its [[check]] tables declare. The rule github/check-lists
+# holds that each job of a workflow runs the gate and runs no check itself, and that the required
+# checks named in CONTRIBUTING.md name these jobs; the rule checks/declared holds that a job runs
+# each declared check. nuc gate runs every declared check, the self-tests among them, on every run
+# (NUC-checks-run-by-nuc §2). With --verbose, nuc gate shows all each check and sensor printed, for
+# the reviewer. Each rule's 'nuc explain' text, or each script's header, says what it checks.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
 # accepted ADRs give them (OPS-engines-tested-by-ci):
@@ -42,7 +42,7 @@ name: Checks
 # sensor reads the hand-off commit at the head (AGENTS.md, section 5) and reports for the reviewer.
 # A push to main, the weekly run, and a run started by hand name no pull request, and nuc gate
 # reads as it does locally. The scripts that run on a human's instruction run here only as their
-# self-tests (NUC-checks-are-bash §7).
+# self-tests (NUC-checks-run-by-nuc §5).
 #
 # podman serves Podman's Docker-compatible API, rootful and rootless, each on a socket of its own.
 # The rootful socket is opened to the runner's user with 'chmod a+rw', which a runner that lives
@@ -79,8 +79,8 @@ permissions:
   contents: read
 
 env:
-  NUC_VERSION: 0.12.0
-  NUC_SHA256: d085f1bbd35925cd32ee422b370558b0a1f653cbf7c781591d539c48a9814505
+  NUC_VERSION: 0.13.0
+  NUC_SHA256: bae90fb7504ba361147c871d394c41a6172a0a9a8098ba3110e79f2c5e020c37
 
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
