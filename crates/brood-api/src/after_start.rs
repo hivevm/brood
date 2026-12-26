@@ -25,10 +25,11 @@ pub struct Wanted {
 }
 
 impl Wanted {
-    pub fn of(request: &workspace::Request) -> Self {
+    /// What the steps before the start `started` chose to install.
+    pub fn of(started: &brood_core::start_steps::Started) -> Self {
         Self {
-            claude: request.with_claude,
-            gh: request.with_gh,
+            claude: started.with_claude,
+            gh: started.with_gh,
         }
     }
 }

@@ -1496,6 +1496,43 @@ struct StartOptions {
     display: bool,
 }
 
+impl StartOptions {
+    /// What the options ask for, a clone into `into`, as `start_steps` takes it, before the
+    /// server adds its collector (ARC-start-removal-steps-in-core §6.3).
+    fn asked(self, into: Option<String>) -> Result<brood_core::start_steps::Options, String> {
+        let logins = self.logins.as_deref().map(Logins::parse).transpose();
+        let logins = logins.map_err(|e| e.to_string())?;
+        let git = self.git.as_deref().map(brood_core::git_config::Git::parse);
+        let git = git.transpose().map_err(|e| e.to_string())?;
+        Ok(brood_core::start_steps::Options {
+            into: into.map(Into::into),
+            claude: self.claude,
+            gh: self.gh,
+            otlp: None,
+            logins,
+            share_logins: self.share_logins,
+            git,
+            allow_host_command: self.allow_host_command,
+            host_command: self.host_command,
+            allow_host_ports: self.allow_host_ports,
+            allow_exposure: self.allow_exposure,
+            allowed: brood_core::host_access::Allowed {
+                paths: self.allow_host_paths,
+                env: self.allow_host_env,
+            },
+            display: self.display,
+        })
+    }
+}
+
+/// The options that the start request `text`, the first message of `GET /api/v1/start`, asks
+/// for, as the API hands them to `start_steps`. The CLI's test compares its own parser with this
+/// one, option by option (ARC-start-removal-steps-in-core, *Enforcement*).
+pub fn start_options(text: &str) -> Result<brood_core::start_steps::Options, String> {
+    let request: StartRequest = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    request.options.asked(request.into)
+}
+
 /// `GET /api/v1/start`: a WebSocket that starts a local folder or a Git URL as a Workspace, as
 /// `brood up` does. The client sends `{"source":..,"into":..}` first; the server answers with a
 /// `{"phase":..,"detail":..}` as each step begins, then `{"done":{..}}` or `{"error":..}`, and
@@ -1534,7 +1571,7 @@ async fn run_start<B: Backend + 'static>(mut socket: WebSocket, shared: Arc<Shar
 
 /// The Workspace a rebuild replaces the container of.
 struct Replaced {
-    name: String,
+    found: workspace::Workspace,
     no_cache: bool,
 }
 
@@ -1603,12 +1640,12 @@ async fn rebuild<B: Backend + 'static>(
     };
     let no_cache = request.no_cache;
     let start = StartRequest {
-        source: found.source,
+        source: found.source.clone(),
         // Its place is known; the settings' folder for clones says nothing of it.
         into: Some(String::new()),
         options: request.options,
     };
-    let forwarded = in_own_task(shared, start, Some(Replaced { name, no_cache }));
+    let forwarded = in_own_task(shared, start, Some(Replaced { found, no_cache }));
     let lines = futures_util::stream::unfold(forwarded, |mut forwarded| async {
         let message = forwarded.recv().await?;
         Some((
@@ -1739,19 +1776,12 @@ async fn run_start_steps<B: Backend>(
         }
         let _ = phases.send(serde_json::json!({ "phase": phase.key(), "detail": phase.detail() }));
     };
-    let options = request.options;
-    let logins = match &options.logins {
-        Some(text) => Some(Logins::parse(text).map_err(|e| e.to_string())?),
-        None => options.share_logins.then_some(Logins::HOST),
-    };
-    if options.share_logins && logins != Some(Logins::HOST) {
-        return Err("shareLogins asks for the host's logins, and logins for others".into());
+    let mut options = request.options.asked(request.into)?;
+    options.otlp = shared.otlp.clone();
+    // A program in place of `claude` needs no install: the API's test seam (§6.5).
+    if shared.claude != "claude" {
+        options.claude = Some(false);
     }
-    let git = options
-        .git
-        .as_deref()
-        .map(brood_core::git_config::Git::parse);
-    let git = git.transpose().map_err(|e| e.to_string())?;
     let env = shared.env.clone();
     let read = env.clone();
     let kept =
@@ -1759,61 +1789,25 @@ async fn run_start_steps<B: Backend>(
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| e.to_string())?;
-    let mut start = kept.start(
-        &request.source,
-        brood_core::settings::Asked {
-            into: request.into.map(Into::into),
-            claude: options.claude,
-            gh: options.gh,
-            otlp: shared.otlp.clone(),
-            request: workspace::Request {
-                allow_host_command: options.allow_host_command,
-                host_command: options.host_command,
-                logins,
-                git,
-                allowed: brood_core::host_access::Allowed {
-                    paths: options.allow_host_paths,
-                    env: options.allow_host_env,
-                },
-                display: options.display,
-                allow_exposure: options.allow_exposure,
-                allow_host_ports: options.allow_host_ports,
-                ..workspace::Request::default()
-            },
+    let of = match &replaced {
+        Some(Replaced { found, no_cache }) => brood_core::start_steps::Of::Rebuild {
+            found,
+            no_cache: *no_cache,
         },
-        &|name| env(name),
-    );
-    // A program in place of `claude` needs no install.
-    start.request.with_claude &= shared.claude == "claude";
-    let wanted = after_start::Wanted::of(&start.request);
-    let into = start.into.clone();
-    let settled = start.settled();
-    let up = match replaced {
-        Some(Replaced { name, no_cache }) => {
-            brood_core::rebuild::rebuild(
-                &shared.backend,
-                &name,
-                &shared.host_user,
-                &|name| env(name),
-                settled,
-                no_cache,
-                &progress,
-            )
-            .await?
-        }
-        None => {
-            workspace::start(
-                || Ok(&shared.backend),
-                &request.source,
-                into.as_deref(),
-                &shared.host_user,
-                &|name| env(name),
-                settled,
-                &progress,
-            )
-            .await?
-        }
+        None => brood_core::start_steps::Of::Source(&request.source),
     };
+    let started = brood_core::start_steps::start(
+        || Ok(&shared.backend),
+        &kept,
+        of,
+        options,
+        &shared.host_user,
+        &|name| env(name),
+        &progress,
+    )
+    .await?;
+    let wanted = after_start::Wanted::of(&started);
+    let up = started.up;
     let notices = messages.clone();
     let notice = move |key: &'static str, detail: Option<&str>| {
         if let Some(trace) = trace {

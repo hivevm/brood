@@ -945,7 +945,7 @@ pub type Progress<'a> = &'a (dyn Fn(Phase) + Send + Sync);
 /// may be a Git URL's clone, by Brood's record or by a link to its Definition, does it list the
 /// containers first (API-definition-subset-grown-by-adrs §9, SEC-logins-host-or-none §3,
 /// SEC-engine-socket-kept-out §3).
-pub async fn start<'b, B: Backend + 'b>(
+pub(crate) async fn start<'b, B: Backend + 'b>(
     connect: impl FnOnce() -> Result<&'b B, CoreError>,
     source: &str,
     into: Option<&Path>,

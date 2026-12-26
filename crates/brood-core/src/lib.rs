@@ -29,6 +29,7 @@ pub mod rebuild;
 pub mod removal;
 pub mod settings;
 mod socket;
+pub mod start_steps;
 pub mod trust;
 pub mod workspace;
 

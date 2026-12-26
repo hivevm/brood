@@ -15,6 +15,10 @@ const PARTS: &[&str] = &[
     "Kind::ClaudeData.remove(",
     "Kind::Git.remove(",
     "remove_volume(",
+    // The steps before a start.
+    "workspace::start(",
+    "rebuild::rebuild(",
+    ".settled()",
 ];
 
 /// Each `.rs` file under `dir`, its subfolders included.

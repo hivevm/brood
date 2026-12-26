@@ -6601,3 +6601,35 @@ async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_
     let expected = if holds { 500 } else { 200 };
     assert_eq!(status, expected, "{}", String::from_utf8_lossy(&body));
 }
+
+#[tokio::test]
+async fn a_start_asks_for_no_install_of_claude_code_where_the_api_runs_another_program() {
+    //! Verifies: ARC-start-removal-steps-in-core
+    // A home of its own, whose settings leave `start.claude` at its built-in `true`.
+    let home = scratch().join("home-other-program");
+    std::fs::create_dir_all(&home).unwrap();
+    let served = Served::start_at(
+        Fake::default(),
+        &stub().display().to_string(),
+        false,
+        None,
+        &home,
+    )
+    .await;
+    let source = scratch().join("src").join("other-program");
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        source.join(".devcontainer.json"),
+        r#"{ "image": "debian" }"#,
+    )
+    .unwrap();
+    let request = serde_json::json!({ "source": source.display().to_string() });
+    let (phases, done) = start_over(&served, request).await;
+    assert_eq!(done["done"]["claude"]["state"], "skipped", "{done}");
+    assert!(
+        !phases
+            .iter()
+            .any(|p| p == "loading-claude" || p == "installing-claude"),
+        "{phases:?}"
+    );
+}

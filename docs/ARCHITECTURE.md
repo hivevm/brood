@@ -101,6 +101,8 @@ The seven crates and the edges allowed between them are
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `start_steps` settles what a UI asked of a start or a rebuild with the settings,
+  and calls `workspace::start` or `rebuild::rebuild`.
   Its module `removal` removes a Workspace with its container, git's volume, and its folder of
   Claude Code's data with that folder's volume, and a kept folder whose Workspace is gone; its
   module `ending` guards a stop, a rebuild, and a removal while Sessions run. Both UIs call these,
@@ -437,7 +439,13 @@ The files and processes services ride the same tunnel (G-7):
 
 `brood up <folder>`:
 
-1. `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
+1. The CLI parses its options, and the API its JSON, into `start_steps::Options`. The module
+   `start_steps` of `brood-core` settles them once for both UIs: the shared logins are the host's
+   and are refused beside another choice, the collector and the pin of a host command come from
+   the caller, and the settings fill in the rest. It then calls `workspace::start`, or
+   `rebuild::rebuild` for a rebuild; each UI calls `after_start` next
+   ([ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
+   `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
    alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
    default logins, the trusted sources, the default choice of git and the git profiles, the folder
    to clone into, the folder of Claude Code's data, and the telemetry with its collector's port.
@@ -645,7 +653,7 @@ through a symbolic link, and a build reads nothing outside it.
    the shell the page opened there before, or a new one; the page keeps the id of that shell.
    The column of Sessions lists them through `ListSessions`, and opens a terminal there or a
    process Session on a WebSocket of its own, shown in the tab Run. Closing the page detaches.
-5. The start stream calls `workspace::start` of `brood-core`, which `brood up` calls too, and
+5. The start stream calls `start_steps::start` of `brood-core`, which `brood up` calls too, and
    forwards each `Phase` it reports as it begins. It then calls `after_start`, as `brood up` does,
    which places the server, installs `gh` and Claude Code, and runs the lifecycle commands. The chat
    starts Claude Code as a process Session by `run_session` and follows it by `watch_process`

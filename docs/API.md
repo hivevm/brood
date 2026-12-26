@@ -657,7 +657,9 @@ that program gets the host's login. Brood keeps no profiles: a choice that names
 and the refusal says so ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
-`"shareLogins": true` is the same as `"logins": "host"`.
+`"shareLogins": true` is the same as `"logins": "host"`, and is refused beside another choice of
+`logins`, as `brood up` refuses it
+([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)).
 `git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
 of a git profile of `git.profiles`, in the Workspace's volume `brood-git-<name>`
 ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). A volume of that name without

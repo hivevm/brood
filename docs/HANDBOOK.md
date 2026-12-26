@@ -725,8 +725,9 @@ $ brood up https://github.com/team/hello.git --logins none
 ```
 
 - `--logins host` gives both, `--logins none` neither, and `--logins host:claude` or
-  `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`. Where a
-  start is refused because the definition reaches a login, the web UI leads to the settings.
+  `--logins host:gh` that program's alone. `--share-logins` is the same as `--logins host`, and is
+  refused beside another choice of `--logins`. Where a start is refused because the definition
+  reaches a login, the web UI leads to the settings.
 - `brood settings logins.claude off` and `brood settings logins.gh off` keep a login from each
   local folder that names no choice, and `on` gives it. The web UI's *Settings* do so with a switch
   for Claude Code and a choice of three for GitHub. A Git URL gets a login only where you name it
