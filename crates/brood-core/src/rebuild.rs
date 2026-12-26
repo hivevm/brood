@@ -7,6 +7,7 @@ use std::path::Path;
 
 use crate::aside::Aside;
 use crate::bounded::Budget;
+use crate::display::Reader;
 use crate::labels::{Chosen, Kept};
 use crate::phases::{Phase, Progress};
 use crate::workspace::{self, Plan, Replacing, Settled, Step, Trust, Up, find, plan_url_with};
@@ -23,6 +24,25 @@ pub(crate) async fn rebuild<B: Backend>(
     env: &(dyn Fn(&str) -> Option<String> + Sync),
     request: impl Into<Settled>,
     no_cache: bool,
+    progress: Progress<'_>,
+) -> Result<Up, CoreError> {
+    let reader = Reader::default();
+    rebuild_reading(
+        backend, name, host_user, env, request, no_cache, reader, progress,
+    )
+    .await
+}
+
+/// `rebuild`, with the host's display read by `reader`.
+#[allow(clippy::too_many_arguments)]
+async fn rebuild_reading<B: Backend>(
+    backend: &B,
+    name: &str,
+    host_user: &str,
+    env: &(dyn Fn(&str) -> Option<String> + Sync),
+    request: impl Into<Settled>,
+    no_cache: bool,
+    reader: Reader,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
     let mut settled: Settled = request.into();
@@ -73,7 +93,7 @@ pub(crate) async fn rebuild<B: Backend>(
                 .into(),
         ));
     }
-    let plan = plan(
+    let mut plan = plan(
         backend,
         (&found.source, from_url),
         &budget,
@@ -83,6 +103,7 @@ pub(crate) async fn rebuild<B: Backend>(
         progress,
     )
     .await?;
+    plan.display_reader = reader;
     let up = replace(
         backend,
         workspace::with_programs(plan, env),
@@ -209,14 +230,22 @@ mod tests {
         request: Request,
         no_cache: bool,
     ) -> Result<Up, CoreError> {
-        rebuild(
-            backend,
-            "alpha",
-            "1000:1000",
-            env,
-            request,
-            no_cache,
-            &|_| {},
+        headless(backend, "1000:1000", env, request, no_cache, &|_| {}).await
+    }
+
+    /// The rebuild of `alpha` on a host that gives no display, whatever the environment of the
+    /// session that runs the test holds.
+    async fn headless(
+        backend: &FakeBackend,
+        host_user: &str,
+        env: Env<'_>,
+        request: Request,
+        no_cache: bool,
+        progress: Progress<'_>,
+    ) -> Result<Up, CoreError> {
+        let reader = Reader::Given(Err("the host has no display to give".into()));
+        rebuild_reading(
+            backend, "alpha", host_user, env, request, no_cache, reader, progress,
         )
         .await
     }
@@ -667,17 +696,9 @@ mod tests {
         let old = Kept::read(&backend.info.labels, "alpha", Chosen::default()).unwrap();
         let notes = Mutex::new(Vec::new());
         let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
-        rebuild(
-            &backend,
-            "alpha",
-            "1:1",
-            &env,
-            Request::default(),
-            false,
-            &progress,
-        )
-        .await
-        .unwrap();
+        headless(&backend, "1:1", &env, Request::default(), false, &progress)
+            .await
+            .unwrap();
         let created = backend
             .created
             .lock()
@@ -1213,17 +1234,9 @@ mod tests {
         let notes = Mutex::new(Vec::new());
         let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
         let request = Request::default();
-        rebuild(
-            &backend,
-            "alpha",
-            "1000:1000",
-            &env,
-            request,
-            false,
-            &progress,
-        )
-        .await
-        .unwrap();
+        headless(&backend, "1000:1000", &env, request, false, &progress)
+            .await
+            .unwrap();
         let notes = notes.lock().unwrap();
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
@@ -1247,7 +1260,7 @@ mod tests {
             let notes = Mutex::new(Vec::new());
             let progress = |p| notes.lock().unwrap().push(format!("{p:?}"));
             let request = Request::default();
-            rebuild(&backend, "alpha", "1:1", &env, request, false, &progress)
+            headless(&backend, "1:1", &env, request, false, &progress)
                 .await
                 .unwrap();
             // No display can be given here, so the rebuild names it where it was asked for.
