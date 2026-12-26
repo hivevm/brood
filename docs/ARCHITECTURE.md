@@ -105,8 +105,10 @@ The seven crates and the edges allowed between them are
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
   ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)).
-  Its module `kept` reads the choices a container keeps by its labels
-  ([ARC-workspaces-recorded-as-container-labels](adr/ARC-workspaces-recorded-as-container-labels.md)).
+  Its module `labels` holds the key of every label Brood writes, on containers, volumes, and
+  derived images, writes a new container's record, and reads the choices a container keeps by its
+  labels as `Kept`, which the list, a start, a rebuild, and `brood-api` read alone
+  ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
   Its module `build` builds a Definition's Dockerfile
   ([ARC-images-built-from-dockerfile](adr/ARC-images-built-from-dockerfile.md)), and leaves out
   what its `.dockerignore` names. Its module `features` fetches Features by a helper container and

@@ -7,7 +7,7 @@ use std::path::Path;
 
 use crate::aside::Aside;
 use crate::bounded::Budget;
-use crate::kept::{Chosen, Kept};
+use crate::labels::{Chosen, Kept};
 use crate::workspace::{
     self, Phase, Plan, Progress, Replacing, Settled, Step, Trust, Up, find, plan_url_with,
 };
@@ -64,9 +64,10 @@ pub async fn rebuild<B: Backend>(
     let asker = clones::Asker::Rebuild(signs);
     let origin = clones::origin_of_container(&labels, folder, env, asker)?;
     let from_url = origin.from_url;
-    // Before the label of the source, an image could name the display in Brood's place.
-    let trusted = !from_url || origin.labelled;
-    if had.display && !trusted && !settled.request.display {
+    // Before the label of the source, an image could name the display in Brood's place; the one
+    // rule tells by the origin the folder shows (ARC-record-labels-in-one-module §10).
+    let had_display = crate::labels::display_again(&labels, Some(from_url));
+    if had.display && !had_display && !settled.request.display {
         progress(Phase::NotApplied(
             "the display, since this container does not say whether the user or its image asked \
              for it; `brood rebuild --display` gives it"
@@ -83,7 +84,6 @@ pub async fn rebuild<B: Backend>(
         progress,
     )
     .await?;
-    let had_display = had.display && trusted;
     let up = replace(
         backend,
         workspace::with_programs(plan, env),
@@ -154,11 +154,11 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::display::DISPLAY_LABEL;
     use crate::fake::FakeBackend;
     use crate::git;
-    use crate::logins::{LOGINS_LABEL, Logins};
-    use crate::workspace::{FROM_URL_LABEL, NAME_LABEL, Outcome, Request, SOURCE_LABEL, start};
+    use crate::labels::{DISPLAY_LABEL, FROM_URL_LABEL, LOGINS_LABEL, NAME_LABEL, SOURCE_LABEL};
+    use crate::logins::Logins;
+    use crate::workspace::{Outcome, Request, start};
 
     const IMAGE: &str = r#"{ "image": "debian" }"#;
     const BUILD: &str = r#"{ "build": { "dockerfile": "Dockerfile" } }"#;
@@ -263,7 +263,7 @@ mod tests {
         assert_eq!(held[0].id, "new2");
         // The trial is no Workspace at any time.
         let created = backend.created.lock().unwrap();
-        assert!(!created[1].labels.contains_key(crate::workspace::NAME_LABEL));
+        assert!(!created[1].labels.contains_key(NAME_LABEL));
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-38
@@ -677,6 +677,8 @@ mod tests {
             claude_data,
             exposed,
             host_ports,
+            app_ports,
+            collector_port,
         } = old;
         assert_eq!(logins, Some(Logins::parse("host:claude").unwrap()));
         assert_eq!(new.logins, logins);
@@ -690,6 +692,9 @@ mod tests {
         assert_eq!(new.exposed, exposed);
         assert_eq!(host_ports, [9222]);
         assert_eq!(new.host_ports, host_ports);
+        assert!(!app_ports.is_empty());
+        assert_eq!(new.app_ports, app_ports);
+        assert_eq!(new.collector_port, collector_port);
     }
 
     // Verifies: OPS-claude-data-kept-per-workspace G-34 G-38
@@ -815,7 +820,8 @@ mod tests {
     // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn the_git_configuration_carries_over_and_an_option_wins() {
-        use crate::git_config::{GIT_LABEL, Git};
+        use crate::git_config::Git;
+        use crate::labels::GIT_LABEL;
         let (alpha, env) = source("git", IMAGE);
         let mut backend = started(&alpha, &env).await;
         let label = |backend: &FakeBackend| {
@@ -930,7 +936,8 @@ mod tests {
     // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn a_container_from_before_the_volume_starts_with_its_copy_and_a_rebuild_moves_it() {
-        use crate::git_config::{GIT_LABEL, HOST_TARGET, PROFILE_TARGET};
+        use crate::git_config::{HOST_TARGET, PROFILE_TARGET};
+        use crate::labels::GIT_LABEL;
         use std::os::unix::fs::PermissionsExt;
         let (alpha, env) = source("git-before", IMAGE);
         let home = alpha.parent().unwrap().to_path_buf();
@@ -1019,7 +1026,8 @@ mod tests {
     // Verifies: SEC-git-config-in-a-volume G-38
     #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
-        use crate::git_config::{GIT_LABEL, Git};
+        use crate::git_config::Git;
+        use crate::labels::GIT_LABEL;
         use crate::settings::Filled;
         let (alpha, env) = source("git-profile", IMAGE);
         let mut backend = started(&alpha, &env).await;

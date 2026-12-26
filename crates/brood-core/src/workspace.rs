@@ -15,82 +15,20 @@ use crate::git::{self, Target};
 use crate::host_access::{self, Allowed, HostAccess};
 use crate::host_copy::{Copies, Program};
 use crate::ids::HostIds;
-use crate::logins::{LOGINS_LABEL, Logins, Source};
+use crate::labels::{NAME_LABEL, SOURCE_LABEL, exposed_text};
+use crate::logins::{Logins, Source};
 use crate::own_volume::Kind;
 use crate::settings::Filled;
 use crate::trust;
 use crate::{Backend, ContainerSpec, CoreError};
 use crate::{build, features};
 
-/// The label that marks a container as a Workspace and holds its name.
-pub const NAME_LABEL: &str = "brood.workspace";
-/// The label that holds a Workspace's source.
-pub const SOURCE_LABEL: &str = "brood.source";
 /// The label that holds the resolved remote user and environment
 /// (API-definition-subset-grown-by-adrs §7).
 pub const METADATA_LABEL: &str = "devcontainer.metadata";
-/// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-daemon-exposes-app-ports §13).
-pub const APP_PORTS_LABEL: &str = "brood.app-ports";
-/// The label that records each `appPort` exposed on a host address, as `<address>:<host port>`
-/// separated by commas, an IPv6 address in brackets (API-daemon-exposes-app-ports §15).
-pub const EXPOSED_LABEL: &str = "brood.exposed";
-/// The label that records the ports of the host's loopback the Workspace reaches, separated by
-/// commas (SEC-host-ports-refuse-the-engine §4).
-pub const HOST_PORTS_LABEL: &str = "brood.host-ports";
-/// The label that records the port of the host's loopback where the collector of the telemetry
-/// listens (OPS-one-collector-shown-per-signal §9).
-pub const COLLECTOR_PORT_LABEL: &str = "brood.collector-port";
 /// The variable that names the collector in a container.
 const COLLECTOR_VARIABLE: &str = "OTEL_EXPORTER_OTLP_ENDPOINT";
 
-/// The port of `COLLECTOR_PORT_LABEL`, where it holds one.
-pub fn collector_port_of(labels: &HashMap<String, String>) -> Option<u16> {
-    labels.get(COLLECTOR_PORT_LABEL)?.trim().parse().ok()
-}
-
-/// The ports of `HOST_PORTS_LABEL`; an entry it cannot read is passed by.
-pub fn host_ports_of(labels: &HashMap<String, String>) -> Vec<u16> {
-    labels
-        .get(HOST_PORTS_LABEL)
-        .map(|text| {
-            text.split(',')
-                .filter_map(|p| p.trim().parse().ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The host addresses and ports of `EXPOSED_LABEL`; an entry it cannot read is passed by.
-pub fn exposed_of(labels: &HashMap<String, String>) -> Vec<std::net::SocketAddr> {
-    labels
-        .get(EXPOSED_LABEL)
-        .map(|text| {
-            text.split(',')
-                .filter_map(|entry| entry.trim().parse().ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The pairs of `host:container` of `APP_PORTS_LABEL`; an entry it cannot read is passed by.
-pub fn app_ports_of(labels: &HashMap<String, String>) -> Vec<brood_devcontainer::AppPort> {
-    labels
-        .get(APP_PORTS_LABEL)
-        .map(|text| {
-            text.split(',')
-                .filter_map(|pair| {
-                    let (host, container) = pair.split_once(':')?;
-                    Some(brood_devcontainer::AppPort {
-                        host: host.trim().parse().ok()?,
-                        container: container.trim().parse().ok()?,
-                        address: None,
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
 /// The longest name a Workspace may have (ARC-workspace-paths-and-clone-targets §6).
 const MAX_NAME: usize = 63;
 
@@ -985,10 +923,6 @@ impl Settled {
     }
 }
 
-/// The label that tells a Workspace made from a Git URL, `true`, from one of a folder the user
-/// named, `false`; a clone in a host folder has that folder as its source either way.
-pub const FROM_URL_LABEL: &str = "brood.from-url";
-
 /// How a rebuild replaces the container of a Workspace, where a start makes none
 /// (API-workspace-rebuilt-from-its-definition).
 #[derive(Default)]
@@ -1217,7 +1151,7 @@ async fn plan_again<B: Backend>(
     };
     git::check_host_config(&folder, &config, env).map_err(advised)?;
     let name = container.labels.get(NAME_LABEL).unwrap_or(&container.id);
-    let kept = crate::kept::Kept::read(&container.labels, name, Default::default())?;
+    let kept = crate::labels::Kept::read(&container.labels, name, Default::default())?;
     settled.request.logins = settled.request.logins.or(kept.logins);
     let chosen = (settled.logins_of_url(), Trust::Unasked);
     plan_clone(backend, budget, &folder, env, settled, chosen).await
@@ -1442,12 +1376,6 @@ fn named_exposures(definition: &Definition) -> Vec<std::net::SocketAddr> {
         .collect()
 }
 
-/// The entries of `EXPOSED_LABEL` for `exposed`.
-fn exposed_text(exposed: &[std::net::SocketAddr]) -> String {
-    let entries: Vec<String> = exposed.iter().map(ToString::to_string).collect();
-    entries.join(",")
-}
-
 /// The container a planned Workspace is created from: its Definition's image, mounts, user, and
 /// environment, with the labels that record it.
 pub fn spec(plan: &Plan) -> ContainerSpec {
@@ -1474,49 +1402,30 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
             .collect();
         metadata.insert("remoteEnv".into(), serde_json::Value::Object(env));
     }
-    let mut labels = HashMap::from([
-        (NAME_LABEL.to_string(), plan.name.clone()),
-        (SOURCE_LABEL.to_string(), plan.source.clone()),
-        (
-            METADATA_LABEL.to_string(),
-            serde_json::Value::Array(vec![metadata.into()]).to_string(),
-        ),
-        (LOGINS_LABEL.to_string(), plan.choice.to_string()),
-        (
-            crate::git_config::GIT_LABEL.to_string(),
-            plan.git().to_string(),
-        ),
-        (FROM_URL_LABEL.to_string(), plan.from_url.to_string()),
-    ]);
-    if let Some(data) = &plan.logins.claude_data {
-        let folder = data.of(&plan.name).display().to_string();
-        labels.insert(crate::claude_data::DATA_LABEL.to_string(), folder);
-    }
-    let reached = host_ports(plan);
-    if !reached.is_empty() {
-        let ports: Vec<String> = reached.iter().map(u16::to_string).collect();
-        labels.insert(HOST_PORTS_LABEL.to_string(), ports.join(","));
-    }
-    if !d.app_ports.is_empty() {
-        let pairs: Vec<String> = d
-            .app_ports
-            .iter()
-            .map(|p| format!("{}:{}", p.host, p.container))
-            .collect();
-        labels.insert(APP_PORTS_LABEL.to_string(), pairs.join(","));
-    }
-    let exposed = exposed(plan);
-    if !exposed.is_empty() {
-        labels.insert(EXPOSED_LABEL.to_string(), exposed_text(&exposed));
-    }
     // The collector's port is held where the container reaches the collector by Brood's address,
     // and is not on the host's network already (OPS-one-collector-shown-per-signal §9).
-    if let Some(port) = plan.filled.collector_port
-        && !d.run_args.host_network
-        && !d.container_env.contains_key(COLLECTOR_VARIABLE)
-    {
-        labels.insert(COLLECTOR_PORT_LABEL.to_string(), port.to_string());
-    }
+    let collector_port = plan
+        .filled
+        .collector_port
+        .filter(|_| !d.run_args.host_network && !d.container_env.contains_key(COLLECTOR_VARIABLE));
+    let written = crate::labels::Written {
+        name: &plan.name,
+        source: &plan.source,
+        logins: &plan.choice,
+        git: &plan.git(),
+        from_url: plan.from_url,
+        claude_data: (plan.logins.claude_data.as_ref())
+            .map(|data| data.of(&plan.name).display().to_string()),
+        host_ports: &host_ports(plan),
+        app_ports: &d.app_ports,
+        exposed: &exposed(plan),
+        collector_port,
+    };
+    let mut labels = written.labels();
+    labels.insert(
+        METADATA_LABEL.to_string(),
+        serde_json::Value::Array(vec![metadata.into()]).to_string(),
+    );
     let mut mounts = vec![d.workspace_mount.clone()];
     mounts.extend(d.mounts.iter().cloned());
     mounts.extend(plan.logins.mounts.iter().cloned());
@@ -1652,7 +1561,7 @@ pub(crate) async fn bring_up<B: Backend>(
         let info = backend.inspect(container).await?;
         // What the container keeps, read from its labels in one place; each choice this start
         // asks otherwise is named below.
-        let kept = crate::kept::Kept::read(&info.labels, &plan.name, Default::default())?;
+        let kept = crate::labels::Kept::read(&info.labels, &plan.name, Default::default())?;
         // A mount the home's rule refuses keeps the container from any start, before anything
         // runs in it (SEC-home-reached-by-named-folders §5).
         let folder = crate::host_path(&plan.definition.workspace_mount).map(Path::to_path_buf);
@@ -2113,7 +2022,9 @@ async fn create<B: Backend>(
         !of_brood || !in_image(name)
     });
     if in_image(COLLECTOR_VARIABLE) && !definition.container_env.contains_key(COLLECTOR_VARIABLE) {
-        container_spec.labels.remove(COLLECTOR_PORT_LABEL);
+        container_spec
+            .labels
+            .remove(crate::labels::COLLECTOR_PORT_LABEL);
     }
     // The host user is the remote user's UID in the container, where it took the IDs
     // (ARC-host-ids-gated-per-engine §2).
@@ -2123,9 +2034,10 @@ async fn create<B: Backend>(
     // A container has its image's labels too, and a repository writes its Dockerfile. So each of
     // Brood's that this container was not given is emptied, and none speaks for Brood. The two that
     // Brood writes into the image it derives stay: they tell what it holds, and decide nothing here.
-    let of_image = [features::FEATURES_LABEL, crate::ids::KEPT_LABEL];
+    let of_image = [crate::labels::FEATURES_LABEL, crate::labels::IDS_KEPT_LABEL];
     let foreign = held.labels.into_keys();
-    let foreign = foreign.filter(|l| l.starts_with("brood.") && !of_image.contains(&l.as_str()));
+    let of_brood = |l: &String| l.starts_with(crate::labels::PREFIX);
+    let foreign = foreign.filter(|l| of_brood(l) && !of_image.contains(&l.as_str()));
     let foreign: HashMap<String, String> = foreign.map(|l| (l, String::new())).collect();
     for (label, empty) in &foreign {
         let own = &mut container_spec.labels;
@@ -2175,8 +2087,7 @@ async fn create<B: Backend>(
         if let Some(old) = replaced {
             let mut trial = container_spec.clone();
             trial.labels = foreign;
-            let helper = (git::HELPER_LABEL.to_string(), "rebuild".to_string());
-            trial.labels.extend([helper]);
+            trial.labels.extend(crate::labels::of_helper("rebuild"));
             let trial = backend.create(trial).await?;
             backend.remove(&trial).await?;
             if plan.from_url {
@@ -2569,7 +2480,7 @@ async fn made_by_engine<B: Backend>(
     let mut bare = spec.clone();
     bare.mounts.clear();
     bare.devices.clear();
-    bare.labels = HashMap::from([(git::HELPER_LABEL.to_string(), "probe".to_string())]);
+    bare.labels = crate::labels::of_helper("probe");
     let probe = backend.create(bare).await?;
     let mut made: Vec<String> = Vec::new();
     let mut stat = Ok(());
@@ -2690,7 +2601,7 @@ pub struct Workspace {
     pub claude_data: Option<String>,
     /// What a new container is asked for to keep the choices of this one, where it is gone
     /// (API-workspace-rebuilt-from-its-definition §5).
-    pub again: crate::kept::Again,
+    pub again: crate::labels::Again,
 }
 
 /// The Workspaces on the engine, by name (ARC-workspaces-recorded-as-container-labels §2).
@@ -2700,23 +2611,19 @@ pub async fn list<B: Backend>(backend: &B) -> Result<Vec<Workspace>, CoreError> 
         .await?
         .into_iter()
         .filter_map(|c| {
-            let kept = crate::kept::Kept::listed(&c.labels);
-            let mut again = kept.again();
-            // Before the label of the source, an image could name the display in Brood's place,
-            // and a rebuild gives it only where the folder shows the source a local one
-            // (API-workspace-rebuilt-from-its-definition §5). The list reads no folder, so it
-            // names the display of such a container to no start.
-            again.display &= c.labels.contains_key(FROM_URL_LABEL);
+            // The display of a container before the label of the source is named to no start: the
+            // list reads no folder (ARC-record-labels-in-one-module §10).
+            let listed = crate::labels::Listed::of(&c.labels)?;
             Some(Workspace {
-                name: c.labels.get(NAME_LABEL).filter(|n| !n.is_empty())?.clone(),
-                source: c.labels.get(SOURCE_LABEL).cloned().unwrap_or_default(),
+                name: listed.name,
+                source: listed.source,
                 state: c.state,
                 container: c.id,
-                display: kept.display,
-                logins: c.labels.get(LOGINS_LABEL).cloned(),
-                git: c.labels.get(crate::git_config::GIT_LABEL).cloned(),
-                claude_data: c.labels.get(crate::claude_data::DATA_LABEL).cloned(),
-                again,
+                display: listed.kept.display,
+                logins: listed.logins,
+                git: listed.git,
+                claude_data: listed.claude_data,
+                again: listed.again,
             })
         })
         .collect();
@@ -2866,11 +2773,13 @@ pub async fn resolve<B: Backend>(
 pub(crate) mod tests {
     //! Verifies: ARC-workspace-paths-and-clone-targets API-definition-subset-grown-by-adrs G-11
     //! Verifies: ARC-workspaces-recorded-as-container-labels ARC-backends-open-to-new-operations
+    //! Verifies: ARC-record-labels-in-one-module
     //! Verifies: SEC-logins-host-or-none ARC-git-urls-cloned-by-helper G-4
     //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
     //! Verifies: SEC-lifecycle-and-host-commands G-22
     use super::*;
     use crate::fake::FakeBackend;
+    use crate::labels::*;
     use crate::trust::Trusted;
     use crate::{ContainerSummary, MountKind};
     use std::collections::BTreeMap;
@@ -2921,7 +2830,7 @@ pub(crate) mod tests {
     /// No variable but a `HOME` of the tests' own, where the logins' folders are made, and an
     /// `XDG_DATA_HOME` of each test's own, by the name of its thread, so that the folders of
     /// Claude Code's data of two tests' Workspaces of one name do not meet.
-    fn no_env(name: &str) -> Option<String> {
+    pub(crate) fn no_env(name: &str) -> Option<String> {
         let temp = std::env::temp_dir();
         match name {
             "HOME" => Some(temp.join(format!("brood-ws-home-{}", std::process::id()))),
@@ -2939,7 +2848,7 @@ pub(crate) mod tests {
 
     /// A fresh, canonical folder `<tmp>/<case>/<name>` holding `definition` as its
     /// `.devcontainer/devcontainer.json`.
-    fn folder(case: &str, name: &str, definition: &str) -> PathBuf {
+    pub(crate) fn folder(case: &str, name: &str, definition: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("brood-ws-{case}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         // A fresh source leaves no folder of Claude Code's data of its name from an earlier one
@@ -3044,7 +2953,7 @@ pub(crate) mod tests {
         assert!(git.target == "/brood/git" && git.read_only, "{git:?}");
         assert_eq!(git.source.as_deref(), Some("brood-git-alpha"));
         assert_eq!(git.kind, MountKind::Volume);
-        assert_eq!(spec.labels[crate::git_config::GIT_LABEL], "host");
+        assert_eq!(spec.labels[crate::labels::GIT_LABEL], "host");
         assert_eq!(spec.mounts[0].kind, MountKind::Bind);
         assert_eq!(
             spec.mounts[0].source.as_deref(),
@@ -3365,7 +3274,10 @@ pub(crate) mod tests {
         // The container keeps the folder of its label, and a start that asks for nothing names
         // the folder the setting gives now, from each source.
         let elsewhere = std::env::temp_dir().join("brood-ws-elsewhere/alpha");
-        let held = (crate::claude_data::DATA_LABEL, elsewhere.to_str().unwrap());
+        let held = (
+            crate::labels::CLAUDE_DATA_LABEL,
+            elsewhere.to_str().unwrap(),
+        );
         for (source, _, outcome, _, notes) in start_holding("data-moved", IMAGE, held, false).await
         {
             assert_eq!(outcome.unwrap().outcome, Outcome::Started, "{source}");
@@ -3676,7 +3588,7 @@ pub(crate) mod tests {
         };
         let mut given = spec(&planned);
         crate::display::give(&mut given, &display, false);
-        assert_eq!(given.labels[crate::display::DISPLAY_LABEL], "1");
+        assert_eq!(given.labels[crate::labels::DISPLAY_LABEL], "1");
         assert!(given.mounts.contains(&display.mounts[0]));
         assert!(given.env.contains(&display.env[0]));
         assert_eq!(
@@ -3713,7 +3625,7 @@ pub(crate) mod tests {
         let backend = FakeBackend::default();
         up_with(&backend, planned, &|_| {}).await.unwrap();
         let created = backend.created.lock().unwrap()[0].clone();
-        assert_eq!(created.labels[crate::display::DISPLAY_LABEL], "1");
+        assert_eq!(created.labels[crate::labels::DISPLAY_LABEL], "1");
         assert!(created.env.contains(&"DISPLAY=:0".to_string()));
         assert_eq!(created.devices, ["/dev/dri/renderD128"]);
         assert_eq!(created.group_add, ["105"]);
@@ -3807,8 +3719,8 @@ pub(crate) mod tests {
         let labels = [
             (NAME_LABEL, "other"),
             (HOST_PORTS_LABEL, "5432"),
-            (crate::display::DISPLAY_LABEL, "1"),
-            (features::FEATURES_LABEL, "[]"),
+            (crate::labels::DISPLAY_LABEL, "1"),
+            (crate::labels::FEATURES_LABEL, "[]"),
             ("maintainer", "me"),
         ];
         let image = crate::ImageInfo {
@@ -3826,9 +3738,9 @@ pub(crate) mod tests {
         assert_eq!(created.labels[NAME_LABEL], "alpha");
         assert_eq!(created.labels[HOST_PORTS_LABEL], "");
         assert!(host_ports_of(&created.labels).is_empty());
-        assert!(!crate::display::has_display(&created.labels));
+        assert!(!crate::labels::Kept::listed(&created.labels).display);
         // What the image tells of itself stays as the image has it.
-        for kept in [features::FEATURES_LABEL, "maintainer"] {
+        for kept in [crate::labels::FEATURES_LABEL, "maintainer"] {
             assert!(!created.labels.contains_key(kept), "{kept}");
         }
     }
@@ -4148,7 +4060,7 @@ pub(crate) mod tests {
             // The helpers that clone the URL come before its Definition is read.
             let made = created
                 .iter()
-                .filter(|c| !c.labels.contains_key("brood.helper"));
+                .filter(|c| !c.labels.contains_key(HELPER_LABEL));
             assert_eq!(made.count(), 0, "{created:?}");
             let calls = backend.calls.lock().unwrap().clone();
             assert!(
@@ -4535,7 +4447,7 @@ pub(crate) mod tests {
             {
                 let mut containers = backend.containers.lock().unwrap();
                 let labels = &mut containers[0].labels;
-                labels.insert(crate::display::DISPLAY_LABEL.into(), "1".into());
+                labels.insert(crate::labels::DISPLAY_LABEL.into(), "1".into());
                 if let Some(from_url) = from_url {
                     labels.insert(FROM_URL_LABEL.into(), from_url.into());
                 }
@@ -5012,7 +4924,7 @@ pub(crate) mod tests {
     // Verifies: SEC-git-config-in-a-volume G-40
     #[tokio::test]
     async fn each_source_gets_the_git_profile_chosen_by_the_call_else_by_git_default() {
-        use crate::git_config::{GIT_LABEL, Git};
+        use crate::git_config::Git;
         let (home, env) = env_with_home("git-profile");
         let value = serde_json::json!({
             "work": { "name": "Me", "email": "me@work" },
@@ -5169,7 +5081,7 @@ pub(crate) mod tests {
     // Verifies: SEC-git-config-in-a-volume G-40
     #[tokio::test]
     async fn each_source_gets_the_hosts_git_configuration_and_a_container_keeps_its_own() {
-        use crate::git_config::{GIT_LABEL, Git};
+        use crate::git_config::Git;
         let (home, env) = env_with_home("git-start");
         std::fs::create_dir_all(home.join(".config/git")).unwrap();
         std::fs::write(home.join(".config/git/config"), "[user]\n\tname = Host\n").unwrap();
@@ -5754,8 +5666,8 @@ pub(crate) mod tests {
     // Verifies: SEC-host-ports-refuse-the-engine
     #[tokio::test]
     async fn a_start_names_each_kept_choice_it_asks_and_the_container_lacks() {
-        use crate::git_config::{GIT_LABEL, Git};
-        use crate::kept::{Chosen, Kept};
+        use crate::git_config::Git;
+        use crate::labels::{Chosen, Kept};
         let (home, env) = env_with_home("kept-choices");
         let definition =
             r#"{ "image": "debian", "customizations": { "brood": { "hostPorts": [9222] } } }"#;
@@ -5784,6 +5696,8 @@ pub(crate) mod tests {
             claude_data,
             exposed,
             host_ports,
+            app_ports,
+            collector_port,
         } = Kept::read(&made, "alpha", Chosen::default()).unwrap();
         let mut labels = made.clone();
         let mut request = Request::default();
@@ -5800,7 +5714,7 @@ pub(crate) mod tests {
         named.push("the git configuration 'host'");
         assert!(claude_data.is_some());
         let elsewhere = home.join("elsewhere/alpha").display().to_string();
-        labels.insert(crate::claude_data::DATA_LABEL.into(), elsewhere);
+        labels.insert(crate::labels::CLAUDE_DATA_LABEL.into(), elsewhere);
         named.push("of Claude Code's data");
         assert!(exposed.is_empty());
         labels.insert(EXPOSED_LABEL.into(), "0.0.0.0:4320".into());
@@ -5808,6 +5722,10 @@ pub(crate) mod tests {
         assert_eq!(host_ports, [9222]);
         labels.remove(HOST_PORTS_LABEL);
         named.push("customizations.brood.hostPorts");
+        // The pairs of `appPort` and the collector's port are no choice a start asks: they follow
+        // the Definition and the telemetry, and the forwards of the daemon read them.
+        assert!(app_ports.is_empty());
+        assert_eq!(collector_port, None);
         backend.info.labels = labels;
         let phases = phases_of(&backend, source, &env, settled(request)).await;
         assert_eq!(backend.created.lock().unwrap().len(), count);
@@ -6572,7 +6490,7 @@ pub(crate) mod tests {
         let created = backend.created.lock().unwrap().last().unwrap().clone();
         assert_eq!(created.labels[LOGINS_LABEL], "host");
         assert!(
-            !created.labels.contains_key(crate::display::DISPLAY_LABEL),
+            !created.labels.contains_key(crate::labels::DISPLAY_LABEL),
             "{:?}",
             created.labels
         );
@@ -7073,7 +6991,7 @@ pub(crate) mod tests {
                 }
                 let mut labels = made.labels;
                 if unlabelled {
-                    labels.remove(crate::claude_data::DATA_LABEL);
+                    labels.remove(crate::labels::CLAUDE_DATA_LABEL);
                 }
                 backend.info.labels = labels;
                 backend.info.binds = kept;
@@ -7656,7 +7574,9 @@ pub(crate) mod tests {
         assert!(planned.volume_clone);
         let helper = backend.created.lock().unwrap()[1].clone();
         assert_eq!(helper.image, git::HELPER_IMAGE);
-        let mark = helper.entrypoint[3].strip_prefix("brood.clone=").unwrap();
+        let (section, key) = clones::MARK;
+        let config = &helper.entrypoint[3];
+        let mark = config.strip_prefix(&format!("{section}.{key}=")).unwrap();
         assert!(mark.len() == 32 && mark.chars().all(|c| c.is_ascii_hexdigit()));
         assert_eq!(helper.entrypoint[..3], ["git", "clone", "--config"]);
         assert_eq!(helper.entrypoint[4..], ["--", URL, "hello"]);

@@ -5,7 +5,7 @@
 //! read-only bind of a copy under `brood/git`, which Brood writes on the host before each of its
 //! starts (§17).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::io::Write;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
@@ -15,9 +15,6 @@ use brood_devcontainer::{Definition, Mount, MountKind};
 
 use crate::CoreError;
 use crate::own_volume::Kind;
-
-/// The label with the choice of git a container was created with (§12).
-pub const GIT_LABEL: &str = "brood.git";
 
 /// Where the copy of the host's configuration lies in a container (§6, §17).
 pub const HOST_TARGET: &str = "/brood/git/host";
@@ -296,14 +293,14 @@ pub(crate) fn write_bound_profiles(
 pub async fn profiles_named<B: crate::Backend>(
     backend: &B,
 ) -> Result<Vec<(String, String)>, CoreError> {
-    let containers = backend.list(crate::workspace::NAME_LABEL).await?;
+    let containers = backend.list(crate::labels::NAME_LABEL).await?;
     Ok(containers
         .into_iter()
         .filter_map(|c| {
-            let Ok(Git::Profile(profile)) = Git::parse(c.labels.get(GIT_LABEL)?) else {
+            let Some(Git::Profile(profile)) = crate::labels::Kept::listed(&c.labels).git else {
                 return None;
             };
-            let workspace = c.labels.get(crate::workspace::NAME_LABEL)?.clone();
+            let workspace = crate::labels::name_of(&c.labels)?.clone();
             Some((profile, workspace))
         })
         .collect())
@@ -325,29 +322,6 @@ fn no_profile(name: &str, profiles: &BTreeMap<String, Profile>) -> CoreError {
 
 /// Where the git profile's file of the choice lies in a container (§7, §9).
 pub const PROFILE_TARGET: &str = "/brood/git/profile";
-
-/// The choice of git that the label of a container names; `None` where Brood made it before the
-/// label. A label that is no choice is refused by its text, with `brood rm <name>`, unless a
-/// rebuild names a choice (`chosen`) and so makes the container anew (§12).
-pub(crate) fn git_of_label(
-    labels: &HashMap<String, String>,
-    workspace: &str,
-    chosen: bool,
-) -> Result<Option<Git>, CoreError> {
-    let Some(text) = labels.get(GIT_LABEL) else {
-        return Ok(None);
-    };
-    match Git::parse(text) {
-        Ok(git) => Ok(Some(git)),
-        Err(_) if chosen => Ok(None),
-        Err(error) => Err(CoreError::Workspace(format!(
-            "the label {GIT_LABEL} '{text}' of the container of '{workspace}' cannot be read \
-             ({error}), so brood cannot tell which git configuration it has; `brood rebuild \
-             {workspace} --git <choice>` makes it anew with a choice, and `brood rm {workspace}` \
-             removes that container"
-        ))),
-    }
-}
 
 /// The folder `brood/git` under the host user's configuration.
 fn folder(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
@@ -569,7 +543,7 @@ pub(crate) fn unlabelled(name: &str) -> CoreError {
          configuration of '{name}' there; remove or rename that volume, or --git none (git in \
          the API) starts it without",
         Kind::Git.volume(name),
-        crate::workspace::SOURCE_LABEL
+        crate::labels::SOURCE_LABEL
     ))
 }
 
@@ -662,7 +636,7 @@ pub(crate) async fn write_volume<B: crate::Backend>(
     let failed = |e: CoreError| write_failed(name, e);
     let spec = crate::ContainerSpec {
         image: crate::git::HELPER_IMAGE.into(),
-        labels: HashMap::from([(crate::git::HELPER_LABEL.to_string(), WRITER.to_string())]),
+        labels: crate::labels::of_helper(WRITER),
         env: Vec::new(),
         user: None,
         working_dir: "/".into(),
@@ -854,6 +828,7 @@ fn helper_variables() -> Vec<(String, String)> {
 mod tests {
     //! Verifies: SEC-git-config-in-a-volume
     use super::*;
+    use std::collections::HashMap;
 
     struct Home(PathBuf);
 
@@ -888,24 +863,6 @@ mod tests {
             assert!(error.contains(&format!("'{word}'")), "{error}");
         }
         assert_eq!(Git::default().to_string(), "host");
-    }
-
-    #[test]
-    fn an_unreadable_label_is_refused_with_brood_rm_unless_a_rebuild_chooses() {
-        let labels = HashMap::from([(GIT_LABEL.to_string(), "Work!".to_string())]);
-        let error = git_of_label(&labels, "alpha", false)
-            .unwrap_err()
-            .to_string();
-        for said in [GIT_LABEL, "'Work!'", "brood rm alpha", "--git <choice>"] {
-            assert!(error.contains(said), "{said}: {error}");
-        }
-        assert_eq!(git_of_label(&labels, "alpha", true).unwrap(), None);
-        assert_eq!(git_of_label(&HashMap::new(), "alpha", false).unwrap(), None);
-        let host = HashMap::from([(GIT_LABEL.to_string(), "none".to_string())]);
-        assert_eq!(
-            git_of_label(&host, "alpha", false).unwrap(),
-            Some(Git::None)
-        );
     }
 
     #[test]
@@ -1109,7 +1066,7 @@ mod tests {
             .take_up(&[foreign], "alpha", "/src/alpha")
             .unwrap_err()
             .to_string();
-        for said in ["brood-git-alpha", "brood.source", "--git none"] {
+        for said in ["brood-git-alpha", crate::labels::SOURCE_LABEL, "--git none"] {
             assert!(error.contains(said), "{said}: {error}");
         }
     }

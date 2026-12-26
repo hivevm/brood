@@ -29,6 +29,9 @@ use crate::usage::ProcessUsage;
 /// How long `brood serve` waits for the last export at its end (§4).
 const LAST_EXPORT: Duration = Duration::from_secs(2);
 
+/// The attribute of the span of a start with its source, without the user's part of a URL.
+pub(crate) const SOURCE_ATTRIBUTE: &str = "brood.source";
+
 /// Where each signal goes, by which protocol, and how often the metrics are read (§3).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Collector {

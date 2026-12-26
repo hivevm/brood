@@ -24,7 +24,7 @@ const TAIL: usize = 200;
 
 /// Whether Brood did not start the container: it is no Workspace and no helper (§1).
 pub(crate) fn foreign(entry: &ContainerEntry) -> bool {
-    !entry.labels.contains_key("brood.workspace") && !entry.labels.contains_key("brood.helper")
+    !brood_core::labels::of_brood(&entry.labels)
 }
 
 /// What a list is sorted by: the name, its case ignored first, and the id where names are equal.
