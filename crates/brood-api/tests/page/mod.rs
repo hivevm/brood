@@ -1113,6 +1113,10 @@ async fn a_git_urls_host_ports_are_shown_with_one_button_at_a_new_start_and_at_s
     //! Verifies: SEC-host-ports-allowed-per-start G-25
     let (home, _, claude) = conversations("page-host-ports");
     let fake = Fake::with(TWO);
+    // The fake's containers answer with the labels of a Git URL's one made with the permission.
+    let held = [("brood.host-ports", "9222"), ("brood.from-url", "true")];
+    let labels = held.map(|(k, v)| (k.to_string(), v.to_string()));
+    fake.labels.lock().unwrap().extend(labels);
     let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "host-ports").await else {
         return;
