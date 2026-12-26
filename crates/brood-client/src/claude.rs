@@ -59,7 +59,8 @@ echo "brood-says=linux-$arch"
 "#;
 
 /// Makes a folder of the user's own for the host's copy, outside `/tmp`, which an image may mount
-/// without `exec`. One older than an hour is of a start cut off while the copy was still on its way.
+/// without `exec`. One older than an hour is of a start cut off while the copy was still on its
+/// way.
 const FOLDER: &str = r#"
 find "$HOME/.cache" -maxdepth 1 -name 'brood-claude.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
 mkdir -p "$HOME/.cache" && folder=$(mktemp -d "$HOME/.cache/brood-claude.XXXXXX") || exit 3

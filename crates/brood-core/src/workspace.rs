@@ -99,8 +99,8 @@ pub struct Plan {
     /// Why no new container is made of it: a mount that reaches the clones of other repositories
     /// (SEC-logins-host-or-none §17). One made before keeps its mounts.
     pub reaches_clones: Option<String>,
-    /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no new
-    /// container is made of it then (SEC-host-access-asked-each-start §5).
+    /// What its Definition, of a Git URL, reaches of the host beyond what the request allows: no
+    /// new container is made of it then (SEC-host-access-asked-each-start §5).
     pub host_access: Option<HostAccess>,
     /// The kind of its source, and the host folder its host command runs in.
     pub kind: SourceKind,
@@ -934,7 +934,8 @@ async fn plan_again<B: Backend>(
                 .map_err(|e| refuse(format!("cannot open {}: {e}", source.display())))
         })
         .await?;
-    // The advice is for a clone whose `.git/config` Brood refuses, not for one that does not answer.
+    // The advice is for a clone whose `.git/config` Brood refuses, not for one that does not
+    // answer.
     let local = host_access::made_local(&folder);
     let advised = move |e: CoreError| refuse(format!("{e}. {local}"));
     let config = {
@@ -1403,7 +1404,8 @@ pub(crate) async fn final_plan<B: Backend>(
 pub(crate) struct Reconciled {
     /// The logins it has; `None` where a brood before the label made it.
     pub logins: Option<Logins>,
-    /// The git configuration it has, which a start writes anew (SEC-git-config-in-a-volume §6, §12).
+    /// The git configuration it has, which a start writes anew
+    /// (SEC-git-config-in-a-volume §6, §12).
     pub git: Option<crate::git_config::Git>,
     /// Whether it is one from before the volume, which binds a copy under `brood/git` that a start
     /// writes on the host (SEC-git-config-in-a-volume §17).
@@ -1959,7 +1961,8 @@ async fn prepare_image<'a, B: Backend>(
     }
     // A container has its image's labels too, and a repository writes its Dockerfile. So each of
     // Brood's that this container was not given is emptied, and none speaks for Brood. The two that
-    // Brood writes into the image it derives stay: they tell what it holds, and decide nothing here.
+    // Brood writes into the image it derives stay: they tell what it holds, and decide nothing
+    // here.
     let of_image = [crate::labels::FEATURES_LABEL, crate::labels::IDS_KEPT_LABEL];
     let foreign = held.labels.into_keys();
     let is_brood_key = |l: &String| l.starts_with(crate::labels::PREFIX);
@@ -3797,7 +3800,8 @@ pub(crate) mod tests {
         // On the host's network, the container's `localhost` is the host's.
         let host = r#"{ "image": "debian", "runArgs": ["--network=host"] }"#;
         assert_eq!(created("collector-host", host, &[]).await, None);
-        // Where the Definition names a collector itself, Brood holds no port for one it does not use.
+        // Where the Definition names a collector itself, Brood holds no port for one it does not
+        // use.
         let own = r#"{ "image": "debian",
                        "containerEnv": { "OTEL_EXPORTER_OTLP_ENDPOINT": "http://x:4318" } }"#;
         assert_eq!(created("collector-own", own, &[]).await, None);
@@ -4627,8 +4631,8 @@ pub(crate) mod tests {
                     (vec!["cloning"], vec![]),
                 ),
                 _ => (
-                    // Root under a rootful engine gets no login of Claude Code, and its data lies in
-                    // the volume; its starts name the logins it was asked for and lacks.
+                    // Root under a rootful engine gets no login of Claude Code, and its data lies
+                    // in the volume; its starts name the logins it was asked for and lacks.
                     (
                         vec![
                             "claude-login-withheld",
@@ -7733,9 +7737,9 @@ pub(crate) mod tests {
     }
 
     /// A `GH_CONFIG_DIR` of `<outside>/l/..`, `l` a link to `<home>/gh/l`. Its text names
-    /// `<outside>/hosts.yml`, the kernel `<home>/gh/hosts.yml`, so its mount passes as Brood's own by
-    /// neither: only the check before the create refuses it (SEC-host-paths-as-kernel-resolves §2,
-    /// §4).
+    /// `<outside>/hosts.yml`, the kernel `<home>/gh/hosts.yml`, so its mount passes as Brood's own
+    /// by neither: only the check before the create refuses it
+    /// (SEC-host-paths-as-kernel-resolves §2, §4).
     pub(crate) fn gh_config_through_a_link(home: &Path, case: &str) -> String {
         let outside =
             std::env::temp_dir().join(format!("brood-ws-gh-outside-{case}-{}", std::process::id()));
@@ -8173,7 +8177,8 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves OPS-programs-current-from-host-copies SEC-logins-host-or-none
+    // Verifies: SEC-host-paths-as-kernel-resolves OPS-programs-current-from-host-copies
+    // Verifies: SEC-logins-host-or-none
     #[tokio::test]
     async fn a_mount_of_the_home_is_refused_from_every_source_under_every_choice_of_logins() {
         let (home, home_env) = env_with_home("home-mounts");

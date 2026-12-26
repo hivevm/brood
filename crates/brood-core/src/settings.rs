@@ -505,9 +505,9 @@ impl Kept {
 
     /// The telemetry of `brood serve` and of each new Workspace: the collector that `flag`
     /// (`brood serve --otlp`), then `OTEL_EXPORTER_OTLP_ENDPOINT`, then `telemetry.otlp` names,
-    /// with the protocol, the signals, and the interval of the file. `None` where none names one, or
-    /// `OTEL_SDK_DISABLED` is `true`. A URL whose scheme is not `http` is refused by the name of what
-    /// gave it (OPS-one-collector-shown-per-signal §1, §2).
+    /// with the protocol, the signals, and the interval of the file. `None` where none names one,
+    /// or `OTEL_SDK_DISABLED` is `true`. A URL whose scheme is not `http` is refused by the name of
+    /// what gave it (OPS-one-collector-shown-per-signal §1, §2).
     pub fn telemetry(
         &self,
         flag: Option<&str>,

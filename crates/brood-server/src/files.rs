@@ -64,8 +64,8 @@ async fn blocking<T: Send + 'static>(
 const IN_HOME: [&str; 2] = [".claude/.credentials.json", ".config/gh/hosts.yml"];
 
 /// Every place in the container where the file of a login may lie: where the environment of the
-/// Workspace's user names it, where Brood mounts it, and at each mount point, since a Definition may
-/// name a place of its own (SEC-logins-host-or-none §3, §10).
+/// Workspace's user names it, where Brood mounts it, and at each mount point, since a Definition
+/// may name a place of its own (SEC-logins-host-or-none §3, §10).
 fn login_files(env: &dyn Fn(&str) -> Option<String>, mountinfo: &str) -> Vec<PathBuf> {
     let folder = |name: &str| env(name).filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut files = vec![

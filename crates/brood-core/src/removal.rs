@@ -229,7 +229,8 @@ mod tests {
     }
 
     /// A fake with the exited Workspace `alpha` of container `1`, whose label names the folder of
-    /// Claude Code's data `data/alpha`, with its record, and Brood's volumes of git and of that data.
+    /// Claude Code's data `data/alpha`, with its record, and Brood's volumes of git and of that
+    /// data.
     fn alpha(data: &Path) -> FakeBackend {
         std::fs::create_dir_all(data.join("alpha/projects")).unwrap();
         std::fs::write(data.join("alpha/projects/t.jsonl"), "0").unwrap();

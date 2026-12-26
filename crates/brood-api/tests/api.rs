@@ -2081,7 +2081,8 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
 // Verifies: SEC-logins-host-or-none
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
-    // A login's file at a mount point, as a Definition may place it; every Linux host mounts this one.
+    // A login's file at a mount point, as a Definition may place it; every Linux host mounts this
+    // one.
     struct Gone(&'static str);
     impl Drop for Gone {
         fn drop(&mut self) {

@@ -299,8 +299,8 @@ const startStates = { starting: "starting", failed: "start failed", done: "start
 // Each start: its request, the folder or URL its Workspace will name as its source, its state, the
 // Workspace's name once it runs, and the list of its phases, which fills while it is not shown.
 const starts = [];
-// What a start of `source` with `into` would take, as Brood answers it: whether it is a Git URL, the
-// folder it clones into, the Workspace's name, and the folder of its clone or of a local folder
+// What a start of `source` with `into` would take, as Brood answers it: whether it is a Git URL,
+// the folder it clones into, the Workspace's name, and the folder of its clone or of a local folder
 // (API-ui-through-local-http-api §1).
 async function previewOf(source, into = null) {
   const query = `source=${encodeURIComponent(source)}${into === null ? "" : `&into=${encodeURIComponent(into)}`}`;
@@ -336,7 +336,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
   const earlier = source === null ? null : starts.find((s) => s.source === source);
   if (earlier?.state === "starting") return showStart(earlier);
   if (earlier) forgetStart(earlier);
-  // What was allowed to run on the host, to be exposed, or to be reached, holds for this start alone.
+  // What was allowed to run on the host, to be exposed, or to be reached, holds for this start
+  // alone.
   const { hostCommand, allowExposure, allowHostPorts, ...repeated } = request;
   const start = {
     // With Remote Control, which the API knows nothing of: the page opens it once the Workspace
@@ -392,8 +393,8 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
       start.source = message.done.source ?? start.source;
       if (rebuild) {
         forgetRuns(start.name);
-        // Its conversations stay in its folder of Claude Code's data, and so does its chat. Those of
-        // a container from before stay in the host's folder, which the new one does not get
+        // Its conversations stay in its folder of Claude Code's data, and so does its chat. Those
+        // of a container from before stay in the host's folder, which the new one does not get
         // (OPS-claude-data-kept-per-workspace §12).
         if (!had?.claudeData) forgetChat(start.name);
       }
@@ -475,8 +476,8 @@ const asChoice = (label) => (isChoice(label) ? label : undefined);
 const asGit = (label) => (isGitChoice(label) ? label : undefined);
 
 // Asks `brood serve` to rebuild the Workspace `name`, and the user where Sessions run in it. Hands
-// each line of the answer to `told`. It ends with `declined` where the user keeps the container, and
-// with `gone` where there is none.
+// each line of the answer to `told`. It ends with `declined` where the user keeps the container,
+// and with `gone` where there is none.
 async function rebuildOver(name, request, told) {
   const path = `/api/v1/workspaces/${encodeURIComponent(name)}/rebuild`;
   const ask = (query) => fetch(`${path}${query}`, {
@@ -587,7 +588,8 @@ $("start-again").addEventListener("click", () => begin(shownStart.request, shown
 // (SEC-logins-host-or-none §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
-// definition changed meanwhile, the start is refused with the new one (SEC-lifecycle-and-host-commands §4).
+// definition changed meanwhile, the start is refused with the new one
+// (SEC-lifecycle-and-host-commands §4).
 $("start-with-command").addEventListener("click", () => {
   const { request, source, label, hostCommand } = shownStart;
   begin({ ...request, hostCommand }, source, label);
@@ -925,8 +927,8 @@ showStartHint();
 
 // A start waits for what Brood says of its source, and goes ahead by that, so that one submitted at
 // once is no other than one submitted after the form showed the answer. The last submit counts: one
-// submitted again while an earlier one waits drops the earlier, whose fields may since have changed,
-// and the form is busy until the last has its answer.
+// submitted again while an earlier one waits drops the earlier, whose fields may since have
+// changed, and the form is busy until the last has its answer.
 let submitted = 0;
 $("start").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -1341,9 +1343,9 @@ function modelName(id) {
   return `${family[0].toUpperCase()}${family.slice(1)} ${major}${minor ? `.${minor}` : ""}`;
 }
 
-// What the menus offer, each value with its name. `/model` takes any other model as well. The models
-// are those of the Claude Code of the Workspace, once one answered (`modelsOf`); these are offered
-// before.
+// What the menus offer, each value with its name. `/model` takes any other model as well. The
+// models are those of the Claude Code of the Workspace, once one answered (`modelsOf`); these are
+// offered before.
 const offered = {
   model: ["claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"].map((id) => [id, modelName(id)]),
   effort: [["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Extra high"], ["max", "Max"]],
@@ -1659,8 +1661,8 @@ const thoughtNode = (thought, opened) =>
 const reportNode = (report, opened) =>
   foldNode(report.failed ? "report failed" : "report", report.about, report, opened);
 
-// Whether the chat stays at its end while what it shows grows, such as by an image that loads: until
-// the reader scrolls up.
+// Whether the chat stays at its end while what it shows grows, such as by an image that loads:
+// until the reader scrolls up.
 let staysAtEnd = true;
 let chatTop = 0;
 

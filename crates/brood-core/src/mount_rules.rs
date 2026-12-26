@@ -13,8 +13,8 @@
 //! Then, for a Git URL, `reaches_clones` judges the mounts against the clones of other repositories
 //! (SEC-logins-host-or-none §17). The Features' mounts are known only once the Features are
 //! fetched; `features` judges them by the same rules, with Brood's own mounts of the logins
-//! (API-definition-subset-grown-by-adrs §11). A container that exists is judged by `existing`, and a
-//! source that moved since the check by `moved`. Each read of the host runs within the start's
+//! (API-definition-subset-grown-by-adrs §11). A container that exists is judged by `existing`, and
+//! a source that moved since the check by `moved`. Each read of the host runs within the start's
 //! budget (API-host-folder-reads-bounded §2).
 
 use std::collections::{BTreeMap, HashMap};

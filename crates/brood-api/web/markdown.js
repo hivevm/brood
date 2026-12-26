@@ -218,9 +218,9 @@ function tableAt(lines, start) {
 // its length.
 const ADDRESS = /\(\s*<?((?:\([^()\s>]*\)|[^()\s>])+)>?(?:\s+"[^"]*")?\s*\)/.source;
 
-// Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a line break inside a
-// paragraph stays one. One that the text does not ask for, by two spaces before it, is `soft`, and
-// has a space beside it for a page that hides it.
+// Escaped characters first, then code spans, emphasis, struck text, links, and bare addresses; a
+// line break inside a paragraph stays one. One that the text does not ask for, by two spaces before
+// it, is `soft`, and has a space beside it for a page that hides it.
 const INLINE = new RegExp([
   /\\([\\`*_{}[\]()#+\-.!|~>])/.source,
   /(`+)([^`]|[^`][\s\S]*?[^`])\2(?!`)/.source, // \2: the escape is group 1

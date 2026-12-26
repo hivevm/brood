@@ -1,6 +1,6 @@
-// The page's own look of a choice. Each `<select>` stays in the page and holds the value, unseen, so
-// that a script reads and sets it as ever; beside it stands what the user sees: a button with a menu
-// or, with `data-segments` and at most three options, all of them side by side.
+// The page's own look of a choice. Each `<select>` stays in the page and holds the value, unseen,
+// so that a script reads and sets it as ever; beside it stands what the user sees: a button with a
+// menu or, with `data-segments` and at most three options, all of them side by side.
 
 const FEW = 3;
 const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4"/></svg>';

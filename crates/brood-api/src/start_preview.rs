@@ -1,6 +1,6 @@
 //! `GET /api/v1/start/preview`: what a start of a source would take, as `brood-core` decides it, so
-//! that a UI shows it and works out none of it (API-ui-through-local-http-api §1): whether the source
-//! is a Git URL, the folder it clones into, and the name and the folder of the Workspace
+//! that a UI shows it and works out none of it (API-ui-through-local-http-api §1): whether the
+//! source is a Git URL, the folder it clones into, and the name and the folder of the Workspace
 //! (ARC-workspace-paths-and-clone-targets §2, §5).
 
 use std::path::{Path, PathBuf};

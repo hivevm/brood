@@ -125,8 +125,8 @@ impl Page {
         for domain in ["Runtime", "Log", "Network", "Page"] {
             page.call(&format!("{domain}.enable"), json!({})).await;
         }
-        // The page's own clock starts once its server answered and it loaded, however long that took.
-        // A load of the blank tab is not the page's.
+        // The page's own clock starts once its server answered and it loaded, however long that
+        // took. A load of the blank tab is not the page's.
         page.loaded = false;
         let navigated = page.call("Page.navigate", json!({ "url": url })).await;
         let refused = &navigated["errorText"];
@@ -3907,10 +3907,10 @@ fn holds(actual: &Value, expected: &Value) -> bool {
 async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says() {
     //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-35 G-36
     // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
-    // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them together.
-    // A row names what it must show of a message, and need not name all of it. Each line of a row
-    // must be of a kind the chat knows, so that a row that shows nothing is not passed by a line
-    // it skips unread.
+    // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them
+    // together. A row names what it must show of a message, and need not name all of it. Each line
+    // of a row must be of a kind the chat knows, so that a row that shows nothing is not passed by
+    // a line it skips unread.
     let table: Value = serde_json::from_str(include_str!("lines.json")).unwrap();
     let address = fixture(reader()).await;
     let Some(mut page) = Page::open_url(&format!("http://{address}/"), "lines").await else {

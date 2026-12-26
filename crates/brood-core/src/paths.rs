@@ -138,9 +138,9 @@ pub(crate) fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     Ok(())
 }
 
-/// Creates each of `files` that is missing, empty, with the mode `0600`; its folder is made first by
-/// [`create_missing`]. One that exists keeps what it holds and its mode (SEC-logins-host-or-none
-/// §3).
+/// Creates each of `files` that is missing, empty, with the mode `0600`; its folder is made first
+/// by [`create_missing`]. One that exists keeps what it holds and its mode
+/// (SEC-logins-host-or-none §3).
 pub(crate) fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::OpenOptionsExt;
     for file in files {

@@ -1,6 +1,6 @@
-//! Replacing a Workspace's container with a new one of its source and its Definition as they are now
-//! (API-workspace-rebuilt-from-its-definition). A rebuild plans its source and brings it up by the
-//! steps of a start; what differs is decided here: where the source came from, what the old
+//! Replacing a Workspace's container with a new one of its source and its Definition as they are
+//! now (API-workspace-rebuilt-from-its-definition). A rebuild plans its source and brings it up by
+//! the steps of a start; what differs is decided here: where the source came from, what the old
 //! container gives the new one, and that a new one is made whatever state the old one is in.
 
 use std::path::Path;
@@ -246,8 +246,8 @@ mod tests {
         assert_eq!(up.outcome, Outcome::Created);
         assert_eq!(
             calls(&backend),
-            // The volume of git's configuration is made before the trial (SEC-git-config-in-a-volume
-            // §5).
+            // The volume of git's configuration is made before the trial
+            // (SEC-git-config-in-a-volume §5).
             [
                 "pull fedora",
                 "volume brood-git-alpha",
@@ -527,7 +527,8 @@ mod tests {
     // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_link_the_old_container_changes_during_the_rebuild_reaches_nothing() {
-        // While the image is there but nothing is made yet, and once the trial of the new container is.
+        // While the image is there but nothing is made yet, and once the trial of the new container
+        // is.
         for late in [false, true] {
             let (alpha, env) = source(&format!("swapped-{late}"), IMAGE);
             with_origin(&alpha);

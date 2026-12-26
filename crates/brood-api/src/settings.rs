@@ -57,8 +57,8 @@ pub(crate) async fn change<B: Backend + 'static>(
     .await
 }
 
-/// `GET /api/v1/telemetry`: whether `brood serve` exports, what named the collector, and what became
-/// of the last exports of each signal (OPS-one-collector-shown-per-signal §13, §14).
+/// `GET /api/v1/telemetry`: whether `brood serve` exports, what named the collector, and what
+/// became of the last exports of each signal (OPS-one-collector-shown-per-signal §13, §14).
 pub(crate) async fn telemetry<B: Backend + 'static>(
     State(shared): State<Arc<Shared<B>>>,
 ) -> Response {
