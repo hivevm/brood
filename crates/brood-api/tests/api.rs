@@ -95,6 +95,8 @@ struct LogState {
     opened: std::sync::atomic::AtomicUsize,
     /// Whether every reader waits before it gives a line, as an engine that is slow to answer.
     held: std::sync::atomic::AtomicBool,
+    /// Whether every reader ends where it has no line to give, as an engine that ends the stream.
+    ended: std::sync::atomic::AtomicBool,
     written: tokio::sync::Notify,
 }
 
@@ -227,6 +229,14 @@ impl Log {
         self.0.written.notify_waiters();
     }
 
+    /// Ends every reader where it has no line to give, or lets them wait for the next again.
+    fn end(&self, ended: bool) {
+        self.0
+            .ended
+            .store(ended, std::sync::atomic::Ordering::SeqCst);
+        self.0.written.notify_waiters();
+    }
+
     /// How many readers were opened in all.
     fn openings(&self) -> usize {
         self.0.opened.load(std::sync::atomic::Ordering::SeqCst)
@@ -284,6 +294,9 @@ impl Log {
                             brood_core::LogPart::Stdout(bytes)
                         };
                         return Some((Ok(part), reader));
+                    }
+                    if log.ended.load(std::sync::atomic::Ordering::SeqCst) {
+                        return None;
                     }
                     written.await;
                 }
@@ -4364,6 +4377,27 @@ async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_i
         .map(|line| (line, times_logged(&received, line)))
         .to_vec();
     assert_eq!(times, lines.map(|line| (line, 1)).to_vec());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_line_kept_while_a_read_ended_before_its_first_line_arrives() {
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
+    let fake = Fake::with(TWO);
+    // The first read gives nothing, and the engine ends it a second after the line was kept.
+    fake.log.hold(true);
+    let (served, received, _) =
+        exporting_logs(fake.clone(), "a-read-that-ended-before-a-line").await;
+    let since = *fake.followed_since.lock().unwrap().last().unwrap();
+    wait::until("the clock stands", async || seconds_now() > since).await;
+    let (_, kept) = fake.log.write("kept-before-the-read-ended");
+    wait::until("the clock stands", async || seconds_now() > kept).await;
+    fake.log.end(true);
+    fake.log.closed().await;
+    fake.log.end(false);
+    fake.log.hold(false);
+
+    logged(&served, &received, &["kept-before-the-read-ended"]).await;
+    assert_eq!(times_logged(&received, "kept-before-the-read-ended"), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
