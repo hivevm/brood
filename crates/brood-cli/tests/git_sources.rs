@@ -6,6 +6,8 @@
 //! Verifies: G-4 G-14 ARC-git-urls-cloned-by-helper ARC-workspace-paths-and-clone-targets
 //! Verifies: ARC-images-built-from-dockerfile G-21 API-workspace-stop-keeps-container G-33
 
+mod unique;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -345,8 +347,7 @@ fn volume_holds(name: &str) -> bool {
 #[test]
 #[ignore = "needs a container engine"]
 fn a_git_url_is_cloned_into_the_volume_and_started() {
-    let pid = std::process::id();
-    let (demo, other) = (format!("demo-{pid}"), format!("other-{pid}"));
+    let (demo, other) = (unique::name("demo"), unique::name("other"));
     let fixture = Fixture::new(&[&demo, &other]);
     let url = fixture.url(&demo);
 
@@ -450,7 +451,7 @@ fn a_git_url_is_cloned_into_the_volume_and_started() {
 #[ignore = "needs a container engine"]
 fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
     //! Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition Q-4
-    let name = format!("into-{}", std::process::id());
+    let name = unique::name("into");
     let fixture = Fixture::new(&[&name]);
     // The clone belongs to the host's user.
     let into = fixture.root.join("into");
@@ -492,7 +493,7 @@ fn a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild() {
 #[test]
 #[ignore = "needs a container engine"]
 fn a_clone_in_the_volume_builds_its_dockerfile_from_its_own_context() {
-    let name = format!("built-{}", std::process::id());
+    let name = unique::name("built");
     let dockerfile = format!("FROM {IMAGE}\nCOPY . /ctx\nRUN echo built-from-clone > /built\n");
     let fixture = Fixture::with(
         &[&name],

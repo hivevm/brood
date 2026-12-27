@@ -8,6 +8,7 @@
 mod common;
 
 mod page;
+mod wait;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -233,23 +234,15 @@ impl Log {
 
     /// Waits until no reader is open.
     async fn closed(&self) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while self.0.readers.load(std::sync::atomic::Ordering::SeqCst) > 0 {
-            assert!(Instant::now() < deadline, "a reader stays open");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let open = || self.0.readers.load(std::sync::atomic::Ordering::SeqCst);
+        wait::until("a reader stays open", async || open() == 0).await;
     }
 
     /// Waits until `readers` readers were opened in all.
     async fn opened(&self, readers: usize) {
-        let deadline = Instant::now() + Duration::from_secs(20);
-        while self.0.opened.load(std::sync::atomic::Ordering::SeqCst) < readers {
-            assert!(
-                Instant::now() < deadline,
-                "{readers} readers were not opened"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let opened = || self.0.opened.load(std::sync::atomic::Ordering::SeqCst);
+        let what = format!("{readers} readers were not opened");
+        wait::until(&what, async || opened() >= readers).await;
     }
 
     /// A reader of the lines written in `since` or later, once a line was written.
@@ -300,13 +293,11 @@ impl Log {
 
     /// Waits until some reader has handled the first `lines` lines, or none is open to read them.
     async fn handled(&self, lines: usize) {
-        let deadline = Instant::now() + Duration::from_secs(20);
         let state = &self.0;
         let open = || state.readers.load(std::sync::atomic::Ordering::SeqCst) > 0;
-        while open() && state.handled.load(std::sync::atomic::Ordering::SeqCst) < lines {
-            assert!(Instant::now() < deadline, "no reader handled {lines} lines");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        let handled = || state.handled.load(std::sync::atomic::Ordering::SeqCst);
+        let what = format!("no reader handled {lines} lines");
+        wait::until(&what, async || !open() || handled() >= lines).await;
     }
 }
 
@@ -1343,6 +1334,10 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
         .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     socket.close(None).await.unwrap();
     // A closed view detaches; the Session runs on (API-sessions-resume-where-stopped §10).
+    let detached = |s: &serde_json::Value| s["kind"] == "terminal" && s["attached"] == false;
+    let row = listed_once(&served, detached).await;
+    assert!(row["exit"].is_null(), "{row}");
+    // Outlasts: the hang-up a close would send the shell, which ends it at once.
     tokio::time::sleep(Duration::from_millis(500)).await;
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     assert!(
@@ -2892,11 +2887,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
         printed.display()
     );
     let (served, id) = detached(Fake::with(TWO), "claude-long", &script).await;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !printed.exists() {
-        assert!(Instant::now() < deadline, "the script did not end");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    wait::until("the script did not end", async || printed.exists()).await;
     let mut socket = served
         .socket(&format!("/api/v1/workspaces/alpha/process?session={id}"))
         .await
@@ -3272,15 +3263,11 @@ async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_fre
         let list: serde_json::Value = serde_json::from_slice(&body).unwrap();
         list[0]["forwards"].clone()
     };
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while forwards().await != serde_json::json!([served_at(port)]) {
-        assert!(
-            Instant::now() < deadline,
-            "the forward never opened: {}",
-            forwards().await
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    let open = serde_json::json!([served_at(port)]);
+    wait::until("the forward never opened", async || {
+        forwards().await == open
+    })
+    .await;
     assert!(
         std::net::TcpListener::bind(("127.0.0.1", port)).is_err(),
         "the host port is not held"
@@ -3288,20 +3275,32 @@ async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_fre
 
     // The Workspace stops: its forward closes, and the host port is free again.
     fake.set_state("alpha", "exited");
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while std::net::TcpListener::bind(("127.0.0.1", port)).is_err() {
-        assert!(Instant::now() < deadline, "the host port stayed held");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    let free = || std::net::TcpListener::bind(("127.0.0.1", port)).is_ok();
+    wait::until("the host port stayed held", async || free()).await;
     // `serve` lists a copy it takes once per poll, so the list follows the port.
-    while forwards().await != serde_json::json!([]) {
-        assert!(
-            Instant::now() < deadline,
-            "the closed forward stayed listed: {}",
-            forwards().await
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    let none = serde_json::json!([]);
+    wait::until("the closed forward stayed listed", async || {
+        forwards().await == none
+    })
+    .await;
+}
+
+/// The Session of `alpha` that the API lists once `holds` is true of it.
+async fn listed_once(
+    served: &Served,
+    holds: impl Fn(&serde_json::Value) -> bool,
+) -> serde_json::Value {
+    let mut listed = serde_json::Value::Null;
+    let row = wait::within(wait::HANG, async || {
+        let auth = [("Authorization", served.bearer())];
+        let auth: Vec<(&str, &str)> = auth.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (status, _, body) = served.get("/api/v1/workspaces/alpha/sessions", &auth).await;
+        assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
+        listed = serde_json::from_slice(&body).unwrap();
+        listed.as_array()?.iter().find(|s| holds(s)).cloned()
+    })
+    .await;
+    row.unwrap_or_else(|| panic!("no Session as asked in {listed}"))
 }
 
 /// The `forwards` of the first Workspace that `served` lists.
@@ -3333,17 +3332,15 @@ fn only_found(port: u16) -> brood_core::PortsAttributes {
     }
 }
 
-/// Waits until `check` holds for the forwards, at most 20 seconds.
+/// Waits until `check` holds for the forwards.
 async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
-        let forwards = forwards_of(served).await;
-        if check(&forwards) {
-            return;
-        }
-        assert!(Instant::now() < deadline, "{what}: {forwards}");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    let mut forwards = serde_json::Value::Null;
+    let seen = wait::within(wait::HANG, async || {
+        forwards = forwards_of(served).await;
+        check(&forwards).then_some(())
+    })
+    .await;
+    assert!(seen.is_some(), "{what}: {forwards}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3431,24 +3428,9 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
         .next()
         .unwrap_or_else(|| panic!("no pid in {seen:?}"));
     socket.close(None).await.unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
-
-    let (status, _, body) = served
-        .get(
-            "/api/v1/workspaces/alpha/sessions",
-            &[("Authorization", &served.bearer())],
-        )
-        .await;
-    assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    let listed: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let row = listed
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["id"] == id)
-        .unwrap_or_else(|| panic!("no Session {id} in {listed}"));
+    // Listed once the close detached it.
+    let row = listed_once(&served, |s| s["id"] == id && s["attached"] == false).await;
     assert_eq!(row["kind"], "terminal");
-    assert_eq!(row["attached"], false);
     assert!(row["exit"].is_null(), "{row}");
 
     // So does a page of the next `brood serve`, since the Brood Server kept the Session.
@@ -3759,7 +3741,7 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
         .unwrap();
     let gone = ended.id().unwrap();
     ended.detach().await;
-    tokio::time::sleep(Duration::from_millis(500)).await;
+    listed_once(&served, |s| s["id"] == gone && s["exit"]["code"] == 3).await;
 
     // A running command: its kept output, then what the page types reaches it, then its exit.
     let mut socket = served
@@ -3798,12 +3780,13 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
     // `next_text` passes the first message, the Session's id, as for a terminal.
     assert_eq!(next_text(&mut socket).await["stdout"], "bye\n");
     assert_eq!(next_text(&mut socket).await["exit"]["code"], 3);
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let listed = own.sessions().await.unwrap();
-    assert!(
-        !listed.iter().any(|s| s.id == gone || s.id == id),
-        "{listed:?}"
-    );
+    let mut listed = Vec::new();
+    let let_go = wait::within(wait::HANG, async || {
+        listed = own.sessions().await.unwrap();
+        (!listed.iter().any(|s| s.id == gone || s.id == id)).then_some(())
+    })
+    .await;
+    assert!(let_go.is_some(), "{listed:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3830,25 +3813,13 @@ async fn a_session_ends_through_the_api_by_its_id() {
     let running = own.run_session(&argv, &[], "", false).await.unwrap();
     let id = running.id().unwrap();
     running.detach().await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    listed_once(&served, |s| s["id"] == id && s["attached"] == false).await;
 
     let (status, body) = served
         .post(&format!("/api/v1/workspaces/alpha/sessions/{id}/kill"), "")
         .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    let deadline = std::time::Instant::now() + Duration::from_secs(5);
-    while own
-        .sessions()
-        .await
-        .unwrap()
-        .iter()
-        .find(|s| s.id == id)
-        .and_then(|s| s.exit)
-        .is_none()
-    {
-        assert!(std::time::Instant::now() < deadline, "the Session runs on");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    listed_once(&served, |s| s["id"] == id && !s["exit"].is_null()).await;
     let (status, body) = served
         .post(
             &format!("/api/v1/workspaces/alpha/sessions/{id}/kill"),
@@ -3867,6 +3838,7 @@ async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
     *fake.ports.lock().unwrap() = vec![port];
     let served = Served::start_without_daemon(fake.clone()).await;
     // Several rounds of finding Workspaces pass: no forward is shown, and the port stays free.
+    // Outlasts: a look for running Workspaces, which a holder makes every 3 seconds.
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(forwards_of(&served).await, serde_json::json!([]));
     assert!(
@@ -3927,8 +3899,16 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     tokio::spawn(brood_server::serve_shared(server_end, server));
     let mut own = brood_client::Connection::connect(client_end).await.unwrap();
-    let argv = ["sh", "-c", "sleep 3; echo watched-by-serve; sleep 2"].map(String::from);
+    // It runs until the look for Sessions watches it, which reads its kept output from the start.
+    let watched = scratch().join("watched-by-serve");
+    let _ = std::fs::remove_file(&watched);
+    let script = format!(
+        "echo watched-by-serve; until [ -e '{}' ]; do sleep 0.05; done",
+        watched.display()
+    );
+    let argv = ["sh".to_string(), "-c".to_string(), script];
     let running = own.run_session(&argv, &[], "", false).await.unwrap();
+    let watched_id = running.id().expect("the Session's id");
     running.detach().await;
     // A process Session's output through the API: the stub of Claude Code names its arguments.
     let (status, _) = served
@@ -3959,25 +3939,22 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
         ("/v1/logs", detached.as_str()),
         ("/v1/logs", "watched-by-serve"),
     ];
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
+    listed_once(&served, |s| s["id"] == watched_id && s["watchers"] != 0).await;
+    std::fs::write(&watched, "").unwrap();
+    let mut missing = Vec::new();
+    let all = wait::within(wait::HANG, async || {
         let flushed = telemetry.clone();
         tokio::task::spawn_blocking(move || flushed.flush())
             .await
             .unwrap();
-        let missing: Vec<_> = wanted
+        missing = wanted
             .iter()
             .filter(|(path, needle)| !holds(&received, path, needle))
             .collect();
-        if missing.is_empty() {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the collector did not receive {missing:?}"
-        );
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+        missing.is_empty().then_some(())
+    })
+    .await;
+    assert!(all.is_some(), "the collector did not receive {missing:?}");
     // The watcher that sent the detached one left its output and its exit to the client.
     let path = format!(
         "/api/v1/workspaces/alpha/process?session={}",
@@ -4021,27 +3998,15 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
     let running = own.run_session(&argv, &[], "", false).await.unwrap();
     let id = running.id().expect("the Session's id");
     running.detach().await;
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    wait::until("no watcher of the export came", async || {
         let sessions = own.sessions().await.unwrap();
         let session = sessions.iter().find(|s| s.id == id).expect("the Session");
-        if session.watchers > 0 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "no watcher of the export came");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+        session.watchers > 0
+    })
+    .await;
     std::fs::write(&watched, "").unwrap();
     let ended = format!("Session {id} ended with 5");
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while !holds(&received, "/v1/logs", &ended) {
-        assert!(Instant::now() < deadline, "the collector lacks {ended:?}");
-        let flushed = served.telemetry.clone();
-        tokio::task::spawn_blocking(move || flushed.flush())
-            .await
-            .unwrap();
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
+    logged(&served, &received, &[&ended]).await;
     // The client that comes back after the exit still finds the Session, its output, and its exit.
     let path = format!("/api/v1/workspaces/alpha/process?session={id}");
     let mut socket = served.socket(&path).await.unwrap();
@@ -4094,22 +4059,16 @@ async fn a_headless_prompt_whose_client_left_is_sent_on() {
     client.write_all(request.as_bytes()).await.unwrap();
     logged(&served, &received, &["before-the-client-left"]).await;
     drop(client);
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    let what = "no watcher of the export follows the Session its client left";
+    wait::until(what, async || {
         let sessions = own.sessions().await.unwrap();
         let running = sessions
             .iter()
             .find(|s| s.kind == "process" && s.exit.is_none())
             .expect("the Session runs on without its client");
-        if running.watchers > 0 {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no watcher of the export follows the Session its client left"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+        running.watchers > 0
+    })
+    .await;
     std::fs::write(&go, "").unwrap();
     logged(&served, &received, &["after-the-client-left"]).await;
     // Each line reaches the collector once, whether it was written before the client left or
@@ -4146,18 +4105,16 @@ async fn telemetry_within(
     bound: Duration,
     holds: impl Fn(&serde_json::Value) -> bool,
 ) -> serde_json::Value {
-    let deadline = std::time::Instant::now() + bound;
-    loop {
+    let mut answer = serde_json::Value::Null;
+    let held = wait::within(bound, async || {
         // Each request is a span, and a line of the log goes out beside it.
         let (status, body) = served.send("GET", "/api/v1/telemetry").await;
         assert_eq!(status, 200);
-        let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        if holds(&answer) {
-            return answer;
-        }
-        assert!(std::time::Instant::now() < deadline, "{answer}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+        answer = serde_json::from_slice(&body).unwrap();
+        holds(&answer).then(|| answer.clone())
+    })
+    .await;
+    held.unwrap_or_else(|| panic!("{answer}"))
 }
 
 const SIGNALS: [&str; 3] = ["metrics", "logs", "traces"];
@@ -4244,11 +4201,13 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     telemetry_once(&served, arrives("traces")).await;
     assert!(holds(&at_second, "/v1/traces", "/api/v1/telemetry"));
     // The old one gets what was queued, and then nothing more.
+    // Outlasts: the end of the old export, which sends what was queued within 2 seconds.
     tokio::time::sleep(Duration::from_secs(3)).await;
     let before = at_first.lock().unwrap().len();
 
     // A file with a fault leaves the export as it is, for longer than a look at it takes.
     std::fs::write(&file, "{").unwrap();
+    // Outlasts: two looks at the settings file, which `brood serve` takes every 2 seconds.
     tokio::time::sleep(Duration::from_secs(5)).await;
     let answer = telemetry_once(&served, |_| true).await;
     assert_eq!(answer["signals"]["traces"]["url"], moved);
@@ -4261,6 +4220,8 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
         .unwrap()
         .as_secs();
     // Once it is on again, the log goes on from when it went off.
+    // The start of the log then tells when it went off from when it went on again.
+    // Outlasts: the second of slack that the comparison of the two below allows.
     tokio::time::sleep(Duration::from_secs(4)).await;
     let read = fake.followed_since.lock().unwrap().len();
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
@@ -4274,6 +4235,7 @@ async fn a_change_of_the_collector_holds_while_serve_runs() {
     let text = serde_json::json!({ "telemetry.otlp": second }).to_string();
     std::fs::write(&file, text).unwrap();
     let served = Served::start_at(Fake::with(TWO), &program, false, Some(&first), &home).await;
+    // Outlasts: two looks at the settings file, which `brood serve` takes every 2 seconds.
     tokio::time::sleep(Duration::from_secs(5)).await;
     let answer = telemetry_once(&served, |_| true).await;
     assert_eq!(answer["signals"]["logs"]["url"], format!("{first}/v1/logs"));
@@ -4294,22 +4256,20 @@ fn times_logged(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, needle: &st
 
 /// Waits until the collector has received each of `needles` in its logs.
 async fn logged(served: &Served, received: &Received, needles: &[&str]) {
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    let mut missing = Vec::new();
+    let all = wait::within(wait::HANG, async || {
         let flushed = served.telemetry.clone();
         tokio::task::spawn_blocking(move || flushed.flush())
             .await
             .unwrap();
-        let missing: Vec<_> = needles
+        missing = needles
             .iter()
             .filter(|needle| times_logged(received, needle) == 0)
             .collect();
-        if missing.is_empty() {
-            return;
-        }
-        assert!(Instant::now() < deadline, "the collector lacks {missing:?}");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+        missing.is_empty().then_some(())
+    })
+    .await;
+    assert!(all.is_some(), "the collector lacks {missing:?}");
 }
 
 /// A `brood serve` over `fake` that sends to a collector of the test's own, as `--otlp` names it,
@@ -4350,11 +4310,7 @@ async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
     fake.log.handled(first).await;
     served.telemetry.turn(on.clone()).unwrap();
     // The second pause begins in a later second, by which the engine's log is read anew.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while seconds_now() <= second {
-        assert!(Instant::now() < deadline, "the clock stands");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait::until("the clock stands", async || seconds_now() > second).await;
     served.telemetry.turn(None).unwrap();
     let (then, _) = fake.log.write("in-the-second-pause");
     fake.log.handled(then).await;
@@ -4391,11 +4347,7 @@ async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_i
     let openings = fake.log.openings();
     served.telemetry.turn(on.clone()).unwrap();
     fake.log.opened(openings + 1).await;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while seconds_now() <= second {
-        assert!(Instant::now() < deadline, "the clock stands");
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait::until("the clock stands", async || seconds_now() > second).await;
     served.telemetry.turn(None).unwrap();
     fake.log.hold(false);
     fake.log.closed().await;
@@ -4615,19 +4567,14 @@ async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_lo
             Arc::new(|_| Ok(())),
         );
         tokio::spawn(Arc::clone(&holder).hold());
-        let deadline = Instant::now() + Duration::from_secs(15);
-        let view = loop {
+        let view = wait::found("the port was never held", async || {
             let held = holder.forwards_now();
             let views = held.get("alpha").cloned().unwrap_or_default();
-            if let Some(view) = views
-                .iter()
+            views
+                .into_iter()
                 .find(|v| v.port == inside && v.host_port.is_some())
-            {
-                break view.clone();
-            }
-            assert!(Instant::now() < deadline, "held {views:?}");
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        };
+        })
+        .await;
         assert_eq!(view.host_port, Some(host));
         let at: Option<std::net::IpAddr> = exposed.then(|| "127.0.0.2".parse().unwrap());
         assert_eq!(view.address, at);
@@ -4690,25 +4637,18 @@ async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_p
     let holder =
         brood_api::Holder::with_opener(fake.clone(), brood_core::Servers::in_dir(dir), opener);
     tokio::spawn(Arc::clone(&holder).hold());
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
+    let views = wait::found("not each port was held and opened", async || {
         let held = holder.forwards_now();
         let views = held.get("alpha").cloned().unwrap_or_default();
-        if views.len() == 3 && opened.lock().unwrap().len() == 2 {
-            // The pair of appPort serves the port inside at its host port.
-            let pair = views.iter().find(|v| v.port == inside).unwrap();
-            assert_eq!(pair.host_port, Some(host));
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "held {views:?}, opened {:?}",
-            opened.lock().unwrap()
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+        (views.len() == 3 && opened.lock().unwrap().len() == 2).then_some(views)
+    })
+    .await;
+    // The pair of appPort serves the port inside at its host port.
+    let pair = views.iter().find(|v| v.port == inside).unwrap();
+    assert_eq!(pair.host_port, Some(host));
     // Once each, and not for the port that only notifies.
-    tokio::time::sleep(Duration::from_secs(1)).await;
+    // Outlasts: the holder's next look for running Workspaces, every 3 seconds.
+    tokio::time::sleep(Duration::from_secs(4)).await;
     let mut urls = opened.lock().unwrap().clone();
     urls.sort();
     let mut expected = vec![
@@ -4742,15 +4682,12 @@ async fn output_of(fake: &Fake, id: u64) -> String {
 
 /// The process id a command wrote to `file`, once it did.
 async fn pid_in(file: &std::path::Path) -> String {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        match std::fs::read_to_string(file) {
-            Ok(pid) if pid.ends_with('\n') => return pid.trim().to_string(),
-            _ => {}
-        }
-        assert!(Instant::now() < deadline, "{} never came", file.display());
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
+    let what = format!("{} never came", file.display());
+    wait::found(&what, async || {
+        let pid = std::fs::read_to_string(file).ok()?;
+        pid.ends_with('\n').then(|| pid.trim().to_string())
+    })
+    .await
 }
 
 /// Whether the process `pid` runs; one that ended and nobody waited for does not.
@@ -4760,11 +4697,7 @@ fn runs(pid: &str) -> bool {
 
 /// Waits for the end of the process `pid`, which `what` names.
 async fn ends(pid: &str, what: &str) {
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while runs(pid) {
-        assert!(Instant::now() < deadline, "{what} runs on");
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    wait::until(&format!("{what} runs on"), async || !runs(pid)).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4856,6 +4789,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
           "tasks": [
             { "label": "prep", "type": "shell", "command": "echo prepared > prep.txt" },
             { "label": "server", "type": "shell", "isBackground": true,
+        // Outlasts: the look for the begin pattern, so that the end pattern comes in a later read.
               "command": "echo starting; sleep 0.3; echo 'ready in 5 ms'; sleep 30",
               "problemMatcher": { "pattern": { "regexp": "(?!)" },
                 "background": { "beginsPattern": "starting", "endsPattern": "ready in \\d+ ms" } } },
@@ -4931,20 +4865,12 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
         .post("/api/v1/workspaces/alpha/run", r#"{"launch":"Example"}"#)
         .await;
     assert_eq!(status, 200, "{}", String::from_utf8_lossy(&body));
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !fake
-        .opened
-        .lock()
-        .unwrap()
-        .contains(&"http://localhost:4173".to_string())
-    {
-        assert!(
-            Instant::now() < deadline,
-            "opened {:?}",
-            fake.opened.lock().unwrap()
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+    let opened = || fake.opened.lock().unwrap().clone();
+    let url = "http://localhost:4173".to_string();
+    wait::until("the launch opened no browser", async || {
+        opened().contains(&url)
+    })
+    .await;
 
     // A compound: the URL of chrome opens, and Java runs its preLaunchTask alone.
     let (status, body) = served
@@ -5133,20 +5059,13 @@ async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_
     );
     // Each part's watcher opens its address on its own, after the answer.
     std::fs::write(&gate, "").unwrap();
-    let deadline = Instant::now() + Duration::from_secs(20);
-    loop {
+    wait::until("not each address opened", async || {
         let opened = fake.opened.lock().unwrap().clone();
-        if opened.contains(&"http://localhost:4181".to_string())
-            && opened.contains(&"http://localhost:4182".to_string())
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "not each address opened: {opened:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+        ["http://localhost:4181", "http://localhost:4182"]
+            .iter()
+            .all(|url| opened.contains(&url.to_string()))
+    })
+    .await;
     let _ = std::fs::remove_dir_all(&folder);
 }
 
@@ -5174,23 +5093,20 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
         Arc::new(|_| Ok(())),
     );
     tokio::spawn(Arc::clone(&holder).hold());
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let views = holder
+    let to_host = || {
+        holder
             .forwards_now()
-            .get("alpha")
+            .get("alpha")?
+            .iter()
+            .find(|v| v.to_host)
             .cloned()
-            .unwrap_or_default();
-        if let Some(view) = views.iter().find(|v| v.to_host) {
-            assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
-            assert!(brood_api::describe(view).contains("reaches the host's"));
-            break;
-        }
-        assert!(Instant::now() < deadline, "no host port held: {views:?}");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    };
+    let view = wait::found("no host port held", async || to_host()).await;
+    assert_eq!((view.port, view.host_port), (port, Some(port)), "{view:?}");
+    assert!(brood_api::describe(&view).contains("reaches the host's"));
     // The server's own listener is no found port served back to the host, after rounds of
     // `WatchPorts` that would have found it (SEC-host-ports-allowed-per-start §1).
+    // Outlasts: two rounds of `WatchPorts`, which the Brood Server makes every second.
     tokio::time::sleep(Duration::from_millis(2500)).await;
     let views = holder
         .forwards_now()
@@ -5226,23 +5142,16 @@ async fn the_holder_holds_the_collectors_port_as_a_host_port() {
         Arc::new(|_| Ok(())),
     );
     tokio::spawn(Arc::clone(&holder).hold());
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
-        let views = holder
+    let to_host = || {
+        holder
             .forwards_now()
-            .get("alpha")
+            .get("alpha")?
+            .iter()
+            .find(|v| v.to_host)
             .cloned()
-            .unwrap_or_default();
-        if let Some(view) = views.iter().find(|v| v.to_host) {
-            assert_eq!((view.port, view.host_port), (port, Some(port)), "{views:?}");
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "no collector's port held: {views:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+    };
+    let view = wait::found("no collector's port held", async || to_host()).await;
+    assert_eq!((view.port, view.host_port), (port, Some(port)), "{view:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -5272,8 +5181,8 @@ async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_
         Arc::new(|_| Ok(())),
     );
     tokio::spawn(Arc::clone(&holder).hold());
-    let deadline = Instant::now() + Duration::from_secs(15);
-    loop {
+    let what = format!("the Workspace's own port {port} is not forwarded");
+    wait::until(&what, async || {
         let views = holder
             .forwards_now()
             .get("alpha")
@@ -5283,15 +5192,9 @@ async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_
         let forwarded = views
             .iter()
             .any(|v| !v.to_host && v.port == port && v.found && v.host_port.is_some());
-        if failed && forwarded {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the Workspace's own port {port} is not forwarded: {views:?}"
-        );
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
+        failed && forwarded
+    })
+    .await;
     drop(own);
 }
 
@@ -5709,6 +5612,7 @@ async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_
         message = next_text(&mut containers) => panic!("sent again: {message}"),
         message = next_text(&mut volumes) => panic!("sent again: {message}"),
         message = next_text(&mut networks) => panic!("sent again: {message}"),
+        // Outlasts: two looks of each stream at the engine, which it takes every second.
         () = tokio::time::sleep(still) => {}
     }
 }
@@ -5798,6 +5702,7 @@ async fn no_stream_and_no_usage_measures_a_storage() {
         assert_eq!(served.send("GET", path).await.0, 200, "{path}");
     }
     // Each stream asks the engine again while its socket is open.
+    // Outlasts: two looks of each stream at the engine, which it takes every second.
     tokio::time::sleep(Duration::from_millis(2500)).await;
     drop(sockets);
     assert!(fake.measured.lock().unwrap().is_empty());
@@ -6336,15 +6241,14 @@ async fn a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is() {
         assert_eq!(status, refused, "{path}: {answer}");
     }
     // The collector got the calls, and no line of the transcript.
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    while !holds(&received, "/v1/traces", "/conversations/{id}") {
-        assert!(std::time::Instant::now() < deadline, "no span arrived");
+    wait::until("no span arrived", async || {
         let flushed = telemetry.clone();
         tokio::task::spawn_blocking(move || flushed.flush())
             .await
             .unwrap();
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
+        holds(&received, "/v1/traces", "/conversations/{id}")
+    })
+    .await;
     for path in ["/v1/traces", "/v1/logs", "/v1/metrics"] {
         assert!(!holds(&received, path, "never-seen"), "{path}");
     }

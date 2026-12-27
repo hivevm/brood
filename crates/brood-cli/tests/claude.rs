@@ -4,6 +4,8 @@
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
 //! Verifies: G-8 SEC-logins-host-or-none OPS-programs-current-from-host-copies
 
+mod unique;
+
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -28,7 +30,7 @@ struct Scratch {
 
 impl Scratch {
     fn new(case: &str) -> Self {
-        let root = std::env::temp_dir().join(format!("brood-cl-{case}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(unique::name(&format!("brood-cl-{case}")));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("state")).unwrap();
         // The host's logins, each with a file the Workspaces must see.
@@ -275,9 +277,8 @@ fn mounts_of(folder: &Path) -> Vec<(String, String)> {
 #[ignore = "needs a container engine"]
 fn claude_runs_with_the_hosts_logins_in_every_workspace() {
     let scratch = Scratch::new("claude");
-    let pid = std::process::id();
-    let plain_name = format!("brood-cl-plain-{pid}");
-    let nuc_name = format!("brood-cl-nuc-{pid}");
+    let plain_name = unique::name("brood-cl-plain");
+    let nuc_name = unique::name("brood-cl-nuc");
     let home = scratch.home();
 
     // A definition without the mounts: brood adds both logins at its own places.
@@ -383,7 +384,7 @@ fn every_workspace_gets_claude_code_from_the_hosts_one_copy_which_none_can_reach
     std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
     for (case, loads) in [("first", true), ("second", false)] {
-        let name = format!("brood-cl-{case}-{}", std::process::id());
+        let name = unique::name(&format!("brood-cl-{case}"));
         let folder = scratch.root.join("src").join(&name);
         std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
         // The image has neither curl nor wget.
@@ -452,7 +453,7 @@ fn an_older_claude_code_is_brought_up_to_the_hosts_copy_and_a_newer_one_stays() 
             ),
         ),
     ] {
-        let name = format!("brood-cl-up-{case}-{}", std::process::id());
+        let name = unique::name(&format!("brood-cl-up-{case}"));
         let (status, stdout, stderr) = up_with_claude(&scratch, &name, version, at, &path);
         assert_eq!(status, Some(0), "brood up failed: {stderr}");
         assert!(
@@ -479,7 +480,7 @@ fn an_older_claude_code_is_brought_up_to_the_hosts_copy_and_a_newer_one_stays() 
     std::fs::write(bin.join("curl"), NO_NETWORK).unwrap();
     std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap());
-    let name = format!("brood-cl-up-uncompared-{}", std::process::id());
+    let name = unique::name("brood-cl-up-uncompared");
     let (status, stdout, stderr) = up_with_claude(&scratch, &name, "1.0.0", own, &path);
     assert_eq!(status, Some(0), "brood up failed: {stderr}");
     assert!(
@@ -529,7 +530,7 @@ fn ghs_login_is_its_hosts_file_alone_writable_shared_and_its_folder_the_users() 
     let scratch = Scratch::new("gh-file");
     let hosts = scratch.root.join("home/.config/gh/hosts.yml");
     let before = std::fs::metadata(&hosts).unwrap();
-    let name = format!("brood-cl-ghfile-{}", std::process::id());
+    let name = unique::name("brood-cl-ghfile");
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     std::fs::write(
@@ -613,7 +614,7 @@ fn gh_comes_from_the_hosts_copy_without_its_login_and_its_login_without_gh() {
             .unwrap();
         assert!(packed.success());
     }
-    let name = format!("brood-cl-gh-{}", std::process::id());
+    let name = unique::name("brood-cl-gh");
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     // The Feature would need the network; a create command finds gh already.
@@ -671,7 +672,7 @@ fn gh_comes_from_the_hosts_copy_without_its_login_and_its_login_without_gh() {
 #[ignore = "needs a container engine"]
 fn up_names_why_claude_code_cannot_be_installed_and_starts_all_the_same() {
     let scratch = Scratch::new("noclaude");
-    let name = format!("brood-cl-bare-{}", std::process::id());
+    let name = unique::name("brood-cl-bare");
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     // The image has bash, but neither curl nor wget, and the host has no curl either.
@@ -784,7 +785,7 @@ fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_a
     )
     .unwrap();
     std::fs::set_permissions(stub.join("gh"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let name = format!("brood-cl-git-{}", std::process::id());
+    let name = unique::name("brood-cl-git");
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
     std::fs::write(
@@ -858,7 +859,7 @@ fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_the_next
         |name: &str| format!(r#"{{"work": {{"name": "{name}", "email": "me@work.example"}}}}"#);
     let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", &profiles("Work Name")]);
     assert_eq!(status, Some(0), "{stderr}");
-    let name = format!("brood-cl-git-profile-{}", std::process::id());
+    let name = unique::name("brood-cl-git-profile");
     let folder = scratch.root.join("src").join(&name);
     std::fs::create_dir_all(&folder).unwrap();
     std::fs::write(
@@ -917,13 +918,12 @@ fn a_user_of_another_uid_reads_gits_volume_which_none_writes_and_brood_rm_remove
     let profiles = r#"{"work": {"name": "Work Name", "email": "me@work.example"}}"#;
     let (status, _, stderr) = scratch.brood(&["settings", "git.profiles", profiles]);
     assert_eq!(status, Some(0), "{stderr}");
-    let pid = std::process::id();
     // Root as the remote user, so that a command takes the UID 65534, which no host user of a
     // test has, as `setpriv` gives it, and keeps the container's environment. It runs in /, which
     // that user may read, outside any repository.
     let as_other = "cd / && setpriv --reuid=65534 --regid=65534 --clear-groups env HOME=/tmp";
     for (git, expected) in [("host", "Host Name"), ("work", "Work Name")] {
-        let name = format!("brood-cl-git-uid-{git}-{pid}");
+        let name = unique::name(&format!("brood-cl-git-uid-{git}"));
         let folder = scratch.root.join("src").join(&name);
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(
@@ -998,7 +998,7 @@ fn a_user_of_another_uid_reads_gits_volume_which_none_writes_and_brood_rm_remove
 #[ignore = "needs a container engine"]
 fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_stay_read_only() {
     let scratch = Scratch::new("claude-data");
-    let name = format!("brood-cl-data-{}", std::process::id());
+    let name = unique::name("brood-cl-data");
     let home = scratch.home();
     let folder = scratch.definition(&name, false);
     let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap()]);
@@ -1040,13 +1040,9 @@ fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_
 #[ignore = "needs a container engine"]
 fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_removes_it() {
     let scratch = Scratch::new("claude-data-rm");
-    let pid = std::process::id();
     let home = scratch.home();
     let data = Path::new(&home).join(".local/share/brood/claude");
-    let names = [
-        format!("brood-cl-keep-{pid}"),
-        format!("brood-cl-drop-{pid}"),
-    ];
+    let names = [unique::name("brood-cl-keep"), unique::name("brood-cl-drop")];
     // The second gets no login, and keeps its data in a volume of its own (§8).
     for (name, logins) in names.iter().zip(["host", "none"]) {
         let folder = scratch.definition(name, false);
@@ -1102,7 +1098,7 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
 #[ignore = "needs a container engine"]
 fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() {
     let scratch = Scratch::new("claude-data-locked");
-    let name = format!("brood-cl-locked-{}", std::process::id());
+    let name = unique::name("brood-cl-locked");
     let data = Path::new(&scratch.home()).join(".local/share/brood/claude");
     let folder = scratch.definition(&name, false);
     let up = ["up", folder.to_str().unwrap(), "--logins", "host"];
@@ -1138,7 +1134,7 @@ fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() 
 #[ignore = "needs a container engine"]
 fn a_paused_workspace_is_neither_stopped_nor_rebuilt_nor_removed_without_force() {
     let scratch = Scratch::new("paused-guard");
-    let name = format!("brood-cl-paused-guard-{}", std::process::id());
+    let name = unique::name("brood-cl-paused-guard");
     let folder = scratch.definition(&name, false);
     let (status, _, stderr) = scratch.brood(&["up", folder.to_str().unwrap(), "--no-gh"]);
     assert_eq!(status, Some(0), "brood up failed: {stderr}");

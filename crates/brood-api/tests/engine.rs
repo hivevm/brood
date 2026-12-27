@@ -3,6 +3,9 @@
 //! sets BROOD_SERVER_DIR.
 //! Verifies: G-10 API-ui-through-local-http-api
 
+#[path = "../../brood-cli/tests/unique/mod.rs"]
+mod unique;
+
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -74,7 +77,7 @@ impl Drop for Labelled {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs a container engine"]
 async fn the_api_opens_a_terminal_of_a_real_workspace() {
-    let name = format!("brood-api-engine-{}", std::process::id());
+    let name = unique::name("brood-api-engine");
     let _container = Labelled::start(&name).await;
     let listener = brood_api::bind(0).await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -189,11 +192,11 @@ fn clean(root: &std::path::Path) {
 #[ignore = "needs a container engine"]
 async fn the_api_starts_a_workspace_and_runs_claude_code_in_it() {
     use std::os::unix::fs::PermissionsExt;
-    let root = std::env::temp_dir().join(format!("brood-api-start-{}", std::process::id()));
+    let root = std::env::temp_dir().join(unique::name("brood-api-start"));
     let _ = std::fs::remove_dir_all(&root);
     // The Workspace is removed however the test ends.
     let _cleanup = Cleanup(root.clone());
-    let name = format!("brood-api-start-{}", std::process::id());
+    let name = unique::name("brood-api-start");
     let folder = root.join(&name);
     let stub = root.join("stub");
     std::fs::create_dir_all(folder.join(".devcontainer")).unwrap();
