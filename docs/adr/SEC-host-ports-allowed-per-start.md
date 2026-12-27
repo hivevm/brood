@@ -148,15 +148,16 @@ None.
 ## Alternatives considered
 
 - **The CLI's flag alone, and a new container started without its host ports** — an earlier decision
-  held this one's clauses but the web UI's, with a narrower clause 4: it lacked the answer for all
-  or none, that an answer is not stored, the refusal of a new container, the API's list `hostPorts`,
-  and the start without the label. A Git URL's ports held only where `brood up` was given
-  `--allow-host-ports`, and the API's start options had no such field. A new Git URL's container
-  without the flag started without the ports and named it, and the refusal of an existing container
-  named `brood rm` alone. It did not stand. The web UI asks for every other permission of a Git URL,
-  and could not start a Git URL whose Definition names host ports, nor an existing container whose
-  label holds them. A permission given later held only after `brood rm`, and the page had no refusal
-  to answer with its button. A user of the page would have to leave it for one start.
+  held this one's clauses but the web UI's, with a narrower clause 4. That clause lacked the
+  permission for all ports or none, and that the permission is not stored. It also lacked the
+  refusal of a new container, the API's list `hostPorts`, and the start of a container without the
+  label. A Git URL's ports held only where `brood up` was given `--allow-host-ports`, and the API's
+  start options had no such field. A new Git URL's container without the flag started without the
+  ports and named it, and the refusal of an existing container named `brood rm` alone. It did not
+  stand. The web UI asks for every other permission of a Git URL, and could not start a Git URL
+  whose Definition names host ports, nor an existing container whose label holds them. A permission
+  given later held only after `brood rm`, and the page had no refusal to answer with its button. A
+  user of the page would have to leave it for one start.
 - **Refuse only a start through the API** — the CLI and the UI would differ in a step before the
   start, which is how the UI came to lack host ports.
 - **A checkbox per port** — the CLI allows all or none, and two forms of the same permission

@@ -237,7 +237,7 @@ SELinux for a named volume (clause 2).
 
 The engine test `a_workspace_writes_into_its_host_folder_under_selinux` in
 `crates/brood-cli/tests/workspaces.rs` writes into a bound host folder where the engine names
-SELinux, and fails to write there from a container without `label=disable` (clause 1).
+SELinux (clause 1). It fails to write there from a container without `label=disable`.
 `scripts/check-integration.sh` runs it where the engine names SELinux, and its self-test
 `scripts/test-check-integration.sh` checks that it does so for Docker's form and Podman's. The
 engine test and the self-test cite this ADR with a `Verifies:` marker.
