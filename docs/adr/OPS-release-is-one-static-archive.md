@@ -118,10 +118,10 @@ None.
 ## Alternatives considered
 
 - **`brood` finds the servers beside itself** — an earlier decision, with clauses 1 to 4 as here:
-  `brood-core` looked for each binary at
-  `<directory of the brood binary>/brood-server/<target>/brood-server`, or under
-  `$BROOD_SERVER_DIR`, and left embedding to a later decision. It did not stand: `brood` alone,
-  copied or installed by a package, could place no server.
+  `brood-core` looked for each binary under `$BROOD_SERVER_DIR` where it was set, and otherwise at
+  `<directory of the brood binary>/brood-server/<target>/brood-server`, and left embedding to a
+  later decision. It did not stand: `brood` alone, copied or installed by a package, could place no
+  server.
 - **The servers beside `brood` in the archive** — an earlier decision, with every other clause of
   the release as here: the archive's folder held `brood-server/<target>/brood-server` for both
   targets. Once `brood` embeds them, they would be shipped twice.

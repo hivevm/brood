@@ -50,8 +50,9 @@ None.
   template release v0.16.0 made the adapter the host's directory, whose scripts lie under
   `.github/scripts/`, and the sensor `nuc sense action-refs`. A check of the adapter became a
   `[[check]]` table, as clause 4 names it.
-- **Major tags everywhere** — as the template ships them. In the release workflow a moved tag would
-  run in the part that holds the rights to publish.
+- **Major tags everywhere** — as the template ships them, and an earlier decision of this record. It
+  held while no workflow of CI held a secret, and named a release workflow as what would reopen it.
+  In the release workflow a moved tag would run in the part that holds the rights to publish.
 - **Commit SHAs everywhere** — every workflow's update becomes a pull request per release of each
   action. Those workflows hold no rights worth guarding.
 - **Name the check and its sensor by their paths in the Decision** — each move of a script would

@@ -4164,7 +4164,7 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_collector_holds_while_serve_runs() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41 G-40
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41
     let home = scratch().join("home-of-a-changed-collector");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -4478,7 +4478,7 @@ async fn no_line_written_across_a_short_pause_arrives_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-41 G-40
+    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-41
     let home = scratch().join("home-of-switched-signals");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();

@@ -30,7 +30,8 @@ Buildah.
 
 The installing container is also where the remote user takes the host user's IDs, before the
 first `install.sh`
-([ARC-host-ids-for-remote-user](ARC-host-ids-for-remote-user.md)). The helpers that fetch and
+([ARC-host-ids-for-remote-user §4](ARC-host-ids-for-remote-user.md),
+[ARC-host-ids-for-remote-user §7](ARC-host-ids-for-remote-user.md)). The helpers that fetch and
 install bind no host path, so they keep the engine's SELinux separation
 ([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
 

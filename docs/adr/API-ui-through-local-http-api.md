@@ -96,11 +96,11 @@ These tests cite this ADR with a `Verifies:` marker:
 - `crates/brood-api/tests/phases.rs` finds each phase of a start in the table of `docs/API.md`
   and named in the UI.
 - `crates/brood-api/tests/page/mod.rs` drives the web UI in a browser against a fake engine. Its
-  start form shows what the API says of a source and waits for that answer, a start submitted
-  again goes by the last submit, and its menu names the version of `brood serve`.
+  start form shows what the API says of a source and waits for that answer. A start submitted
+  again goes by the last submit. Its menu names the version of `brood serve`.
 - The unit tests of `brood serve` in `crates/brood-cli/src/main.rs` listen on the loopback at the
-  port of the last start, at another where that is taken, and where the kept port cannot be read
-  or written. A port the user gives that is taken is refused (clause 4).
+  port of the last start, and at another where that is taken. They also listen where the kept port
+  cannot be read or written. A port the user gives that is taken is refused (clause 4).
 
 **Not mechanically decidable:** that a UI uses only endpoints `docs/API.md` describes (clauses 1
 and 3). The review of each change to a UI or to the API checks it.

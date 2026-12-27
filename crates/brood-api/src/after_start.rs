@@ -1,7 +1,7 @@
 //! The steps after a start, for `brood up` and the API's start alike: the Brood Server placed
 //! and its tunnel opened, `gh` and Claude Code installed where the Workspace lacks them, an older
 //! Claude Code brought up to the host's copy, and the lifecycle commands run
-//! (ARC-start-removal-steps-shared, OPS-programs-current-from-host-copies §2).
+//! (ARC-start-removal-steps-shared §7, OPS-programs-current-from-host-copies §2).
 
 use brood_client::Connection;
 use brood_client::claude::{self, ClaudeState};

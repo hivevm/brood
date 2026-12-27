@@ -210,11 +210,10 @@ The seven crates and the edges allowed between them are
   [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
   and for `brood up` alike: it places the server, installs `gh` and Claude Code where the
   Workspace lacks them, brings an older Claude Code up to the host's copy
-  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and
-  runs the lifecycle
-  commands through a `Connection`
-  ([ARC-start-removal-steps-shared](adr/ARC-start-removal-steps-shared.md)); its module `lifecycle`
-  runs those commands
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and runs
+  the lifecycle commands through a `Connection`
+  ([ARC-start-removal-steps-shared §7](adr/ARC-start-removal-steps-shared.md)); its module
+  `lifecycle` runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
   `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its

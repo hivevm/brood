@@ -110,13 +110,13 @@ None.
   read a later change of the Definition.
 - **Leave out the mount and start all the same** — as Brood does for a login. The Workspace would
   miss a folder its Definition needs, and fail later by a message that does not say why.
-- **Ask only a new container, and take a clone in a host folder for a local one at its start** —
-  an earlier decision held clauses 1 to 8 as they stand, and let the start of an existing container
-  ask for nothing, since its mounts stay. A clone in a host folder started by its folder counted as
-  a local folder, with no question for a folder the user chose. It did not stand. An agent that
-  changes the start command would read every variable of the host at the next start, and the code
-  asked for these against the decision's words. The user chose the place of the clone, and not
-  what an agent writes into its Definition: a test ran a written `initializeCommand` on the host
+- **Ask only a new container, and take a clone in a host folder for a local one at its start** — an
+  earlier decision held clauses 1 to 6 and 8 as they stand, and let the start of an existing
+  container ask for nothing, since its mounts stay. A clone in a host folder started by its folder
+  counted as a local folder, with no question for a folder the user chose. It did not stand. An
+  agent that changes the start command would read every variable of the host at the next start, and
+  the code asked for these against the decision's words. The user chose the place of the clone, and
+  not what an agent writes into its Definition: a test ran a written `initializeCommand` on the host
   at the next *Start*.
 - **Tell the origin from the clone's `.git/config`** — it works without a container. An agent in the
   Workspace can change the file.

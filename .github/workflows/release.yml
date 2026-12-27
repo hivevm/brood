@@ -9,12 +9,12 @@ name: Release
 # A dispatch on the tag itself, 'gh workflow run release.yml --ref version/X.Y.Z', runs it again
 # where a run failed before it published, with the tag's own workflow file.
 #
-# Two jobs split the rights (OPS-release-is-one-static-archive, clause 7). 'build' holds read rights
+# Two jobs split the rights (OPS-release-is-one-static-archive §14). 'build' holds read rights
 # alone: the build checks, the build scripts of the dependencies, and the release builds run there,
 # and hand the archive on as an artifact. 'publish' runs no build; it attests the archive and
 # publishes it with write rights, in the environment 'release', whose deployment rules the
 # repository limits to the tags version/*; a ruleset limits who creates, moves, or deletes them
-# (clause 8).
+# (OPS-release-is-one-static-archive §15).
 #
 # Its actions are pinned by commit SHA (SEC-actions-pinned-checked-by-adapter); Dependabot moves the
 # pins. The checkout runs with 'persist-credentials: false'; the release goes through gh, with the

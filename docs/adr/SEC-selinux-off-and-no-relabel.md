@@ -232,15 +232,15 @@ A unit test of the Docker Backend in `crates/brood-core/src/docker.rs` finds SEL
 `name=selinux` among the engine's security options, and not in other entries. It cites this ADR with
 a `Verifies:` marker too. The unit test
 `a_volume_named_by_an_absolute_path_counts_as_a_host_path_and_a_named_one_does_not` in
-`crates/brood-core/src/lib.rs` gives a volume named by an absolute path `label=disable` and keeps
+`crates/brood-core/src/lib.rs` gives a volume named by an absolute path `label=disable`. It keeps
 SELinux for a named volume (clause 2).
 
 The engine test `a_workspace_writes_into_its_host_folder_under_selinux` in
 `crates/brood-cli/tests/workspaces.rs` writes into a bound host folder where the engine names
 SELinux, and fails to write there from a container without `label=disable` (clause 1).
 `scripts/check-integration.sh` runs it where the engine names SELinux, and its self-test
-`scripts/test-check-integration.sh` checks that it does so for Docker's form and Podman's. Both
-cite this ADR with a `Verifies:` marker.
+`scripts/test-check-integration.sh` checks that it does so for Docker's form and Podman's. The
+engine test and the self-test cite this ADR with a `Verifies:` marker.
 
 Unit tests of `brood-devcontainer` in `src/mount.rs` read each of the four options of clause 8 and
 refuse each case of clause 11 by name. A test of `brood-core` in `src/workspace.rs` starts a

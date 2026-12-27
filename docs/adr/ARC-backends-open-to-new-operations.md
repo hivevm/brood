@@ -27,7 +27,8 @@ container (G-16). Other decisions add the operations they need:
   ([ARC-features-fetched-and-committed §5](ARC-features-fetched-and-committed.md),
   [ARC-features-fetched-and-committed §7](ARC-features-fetched-and-committed.md));
 - whether the engine runs rootless and maps by `keep-id`
-  ([ARC-host-ids-for-remote-user](ARC-host-ids-for-remote-user.md));
+  ([ARC-host-ids-for-remote-user §1](ARC-host-ids-for-remote-user.md),
+  [ARC-host-ids-for-remote-user §2](ARC-host-ids-for-remote-user.md));
 - whether the engine enforces SELinux
   ([SEC-selinux-off-and-no-relabel §1](SEC-selinux-off-and-no-relabel.md));
 - the engine's capacity

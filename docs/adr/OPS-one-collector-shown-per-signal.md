@@ -224,7 +224,7 @@ variables. They need no ADR.
   the maintainer asked for the variables in the settings, set in the containers only while
   telemetry is on.
 - **Two halves, one for `brood serve` and one for the containers** — an earlier decision, of
-  2026-12-20. `brood serve` sent to `telemetry.otlp` over OTLP/HTTP with protobuf alone. The
+  2026-12-21. `brood serve` sent to `telemetry.otlp` over OTLP/HTTP with protobuf alone. The
   containers got a second address, `telemetry.workspaces.endpoint`, and a protocol, switches for
   each signal, and an interval of 10 seconds of their own. It did not stand: on 2026-12-21 the
   maintainer found the section *Telemetry* doubled, two addresses of what is mostly the same

@@ -223,11 +223,12 @@ None.
 
 ## Alternatives considered
 
-- **Refuse the home with paths compared by their text** — an earlier decision held clauses 1 and
-  3 to 8 as they stand. Its clause 2 compared paths "with `..` removed and every symbolic link
-  resolved", and named no order of the two. Its `curl` counted a relative `HOME` as a folder. The
-  code read the clause in two ways, and the home's rule removed each `..` by its text first. It did
-  not stand: Kiri binds what the kernel resolves, so `<folder>/l/..` reached the home on Kiri.
+- **Refuse the home with paths compared by their text** — an earlier decision held clauses 1, 3, 5,
+  6, and 8 as they stand, and clause 4 without judging Brood's own binds by clauses 1 to 4. Its
+  clause 2 compared paths "with `..` removed and every symbolic link resolved", and named no order
+  of the two. Its `curl` counted a relative `HOME` as a folder. The code read the clause in two
+  ways, and the home's rule removed each `..` by its text first. It did not stand: Kiri binds what
+  the kernel resolves, so `<folder>/l/..` reached the home on Kiri.
 - **Refuse the home, with only an unset or empty `HOME` counted as none** — the first decision on
   the home held the refusal as clauses 1 to 8 do. It took a relative `HOME` for a folder, named
   Brood's own folders out of the home but not the logins', and left a Definition's way to a login
@@ -247,6 +248,8 @@ None.
   Workspace lies, not what of the host it reaches. The maintainer named the home's ADR.
 - **Leave the checks of a start outside the budget** — a folder that hangs holds the start, and the
   bound of a start's folder promises less than it says.
+- **Leave it as it is** — the home's rule holds on every engine. The other checks keep their own
+  readings, and the next copy drifts unseen.
 - **Leave the home open** — nothing breaks. A Workspace under the host's logins with the home
   mounted chooses what every other Workspace installs, `gh` as root included.
 - **Move the cache out of the home** — the cache would lie where no Workspace mounts. No folder of
