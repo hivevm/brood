@@ -97,7 +97,9 @@ pub async fn workspace<B: Backend>(
         env("HOME").map(Into::into),
     )
     .map_err(Failed::Unplaced)?;
-    let removed = workspace::remove(backend, name, &file)
+    // The cookie lies in the state folder of these variables (SEC-host-display-for-workspace §3).
+    let state = crate::display::state_dir(env);
+    let removed = workspace::remove(backend, name, &file, state.as_deref())
         .await
         .map_err(Failed::Container)?;
     let git_volume = git_config::remove_after_workspace(backend, name).await;
@@ -356,6 +358,21 @@ mod tests {
             "{removed:?}"
         );
         assert!(matches!(removed.claude_data, Some(DataGone::Kept(_))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: SEC-host-display-for-workspace G-28
+    #[tokio::test]
+    async fn the_display_cookie_goes_from_the_state_folder_of_the_env_closure() {
+        let root = scratch("cookie");
+        let backend = alpha(&root.join("data"));
+        let env = env_of(&root.join("state"));
+        let state = crate::display::state_dir(&env).unwrap();
+        let cookie = crate::display::cookie_file(&state, "alpha");
+        std::fs::create_dir_all(cookie.parent().unwrap()).unwrap();
+        std::fs::write(&cookie, "cookie").unwrap();
+        workspace(&backend, "alpha", false, &env).await.unwrap();
+        assert!(!cookie.exists(), "{} stays", cookie.display());
         let _ = std::fs::remove_dir_all(&root);
     }
 
