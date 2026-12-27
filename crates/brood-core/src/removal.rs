@@ -81,8 +81,8 @@ impl std::error::Error for Failed {}
 /// Removes the Workspace `name`: its container with all it runs, then its volume of git's
 /// configuration without a question, then, where `remove_data` asks for it, its folder of Claude
 /// Code's data and that folder's volume. Its clone or host folder stays (G-16). `env` gives the
-/// host's variables, which name the file of the current Workspace; a Workspace that was current is
-/// no longer.
+/// host's variables, which name the file of the current Workspace and the state folder of its X11
+/// cookie; a Workspace that was current is no longer, and its cookie goes.
 ///
 /// A fault of git's volume stops nothing and is reported (SEC-git-config-in-a-volume §14). A
 /// failed removal of the data is an error that carries what went.
@@ -97,7 +97,6 @@ pub async fn workspace<B: Backend>(
         env("HOME").map(Into::into),
     )
     .map_err(Failed::Unplaced)?;
-    // The cookie lies in the state folder of these variables (SEC-host-display-for-workspace §3).
     let state = crate::display::state_dir(env);
     let removed = workspace::remove(backend, name, &file, state.as_deref())
         .await
@@ -367,8 +366,7 @@ mod tests {
         let root = scratch("cookie");
         let backend = alpha(&root.join("data"));
         let env = env_of(&root.join("state"));
-        let state = crate::display::state_dir(&env).unwrap();
-        let cookie = crate::display::cookie_file(&state, "alpha");
+        let cookie = root.join("state/brood/display/alpha.xauth");
         std::fs::create_dir_all(cookie.parent().unwrap()).unwrap();
         std::fs::write(&cookie, "cookie").unwrap();
         workspace(&backend, "alpha", false, &env).await.unwrap();
