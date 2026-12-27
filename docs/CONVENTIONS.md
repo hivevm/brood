@@ -33,8 +33,6 @@ none. Few entries that hold beat many that are skimmed; which go is
   as the Features' image of one tag or a container being removed, expects the other start. The
   same race of the Features' image cost CI two red runs and three fixes in one branch, and
   Docker's answer for a container being removed cost one more red run.
-- **A name unique per run comes from `mktemp`, never from `$$`** — a script run in a container is
-  often its first process, whose id is 1 in every container, so two runs collide.
 - **A start option or refusal has a test per source** — a local folder, a clone in the volume,
   and a clone in a host folder take different paths through a start, and an option tested on one
   was dropped on another.
@@ -53,8 +51,6 @@ none. Few entries that hold beat many that are skimmed; which go is
   stand in for "the poll found it" and fail under load. Such waits cost a fix whose cause was
   deduced and not seen (#121), two red runs of CI on `main`, a backlog entry, a ticket and its fix
   (#135 to #137), and a second round of review for a new test's `sleep 3`.
-- **A gRPC error is matched by its code, never its message** — tonic's `Unimplemented` of an older
-  server carries no message, so a hint keyed to its text never showed.
 - **A choice in the web UI has the page's own look** — what is on or off is a switch
   (`role="switch"`), a choice of few short options stands side by side (`data-segments`), and any
   other is a `<select>` that `pick.js` shows as a menu; a box to check is for what is picked out of

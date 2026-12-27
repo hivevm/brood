@@ -400,7 +400,8 @@ Brood's own releases are cut by pushing a tag `version/X.Y.Z` on `main`, which t
    alone, so that line is the one version to move.
 2. Once it has merged, tag the head of `main` and push the tag alone; GitHub starts no workflow
    for more than three tags pushed at once. The tag's message, kept verbatim, becomes the
-   release's notes:
+   release's notes; [What a release's notes name](docs/API.md#what-a-releases-notes-name) lists
+   what they name:
 
    ```console
    $ git fetch origin && git tag -a --cleanup=verbatim version/X.Y.Z -F .scratch/<notes>.md origin/main

@@ -1379,6 +1379,7 @@ async fn the_served_files_are_the_vendored_releases() {
     }
 }
 
+// Verifies: G-3
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     let source = scratch().join("src").join("gamma");
@@ -2366,7 +2367,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
-// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets G-4
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_link() {
     // A stand-in for a host whose `/home` is a link to `/var/home`: `home` leads to `var-home`,

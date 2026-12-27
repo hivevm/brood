@@ -1035,3 +1035,26 @@ rest, and at once on a click. At the foot of the list it shows the used and the 
 engine's disks, and how many CPUs the engine offers. *About*, in the menu there, says what Brood is
 and names the version of `brood serve`. It uses the endpoints and streams above, and
 nothing else.
+
+## What a release's notes name
+
+The notes of a release of Brood
+([Releases of Brood](../CONTRIBUTING.md#releases-of-brood)) name, for the range since the last
+release, each change in this list that the range holds. Each names its criterion or ADR, as the
+hand-off of its merge does:
+
+- **The API's answers.** Every field of an answer that is new, gone, or changed in meaning, by its
+  endpoint, such as a new field `folder` of `GET /api/v1/start/preview`.
+- **The API's status codes.** Every status an endpoint answers anew or no more, such as a `504`
+  where a read of the host does not answer.
+- **The streams.** Every message of a stream that is new, gone, or changed, such as a phase of
+  `GET /api/v1/start`.
+- **The Brood Server's protocol.** Whether `PROTOCOL_VERSION` moved. Where it moved, the notes say
+  that `brood restart-server` is needed; where it stayed, that it is not.
+- **The CLI.** Every command, option, and output a script reads that is new, gone, or changed.
+- **The bounds.** Every bound, such as a time or a count, as the ADR that decides it states it, and
+  each place it does not hold yet.
+- **What a user does.** The steps to take the release up, one list for a user and one for a client
+  of the API.
+
+A change a user cannot see or follow, such as one inside a module, is left out.
