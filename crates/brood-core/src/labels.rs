@@ -392,7 +392,7 @@ fn git_of(
 mod tests {
     use super::*;
 
-    /// A label set as the last release (0.11.0) writes it on a new local folder's container, but
+    /// A label set as the last release (0.11.1) writes it on a new local folder's container, but
     /// for the source and the folder of Claude Code's data, which follow the test's folders.
     fn of_release(source: &str, claude_data: &str) -> HashMap<String, String> {
         [
