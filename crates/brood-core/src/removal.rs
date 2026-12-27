@@ -81,8 +81,8 @@ impl std::error::Error for Failed {}
 /// Removes the Workspace `name`: its container with all it runs, then its volume of git's
 /// configuration without a question, then, where `remove_data` asks for it, its folder of Claude
 /// Code's data and that folder's volume. Its clone or host folder stays (G-16). `env` gives the
-/// host's variables, which name the file of the current Workspace; a Workspace that was current is
-/// no longer.
+/// host's variables, which name the file of the current Workspace and the state folder of its X11
+/// cookie; a Workspace that was current is no longer, and its cookie goes.
 ///
 /// A fault of git's volume stops nothing and is reported (SEC-git-config-in-a-volume §14). A
 /// failed removal of the data is an error that carries what went.
@@ -97,7 +97,8 @@ pub async fn workspace<B: Backend>(
         env("HOME").map(Into::into),
     )
     .map_err(Failed::Unplaced)?;
-    let removed = workspace::remove(backend, name, &file)
+    let state = crate::display::state_dir(env);
+    let removed = workspace::remove(backend, name, &file, state.as_deref())
         .await
         .map_err(Failed::Container)?;
     let git_volume = git_config::remove_after_workspace(backend, name).await;
@@ -356,6 +357,20 @@ mod tests {
             "{removed:?}"
         );
         assert!(matches!(removed.claude_data, Some(DataGone::Kept(_))));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    // Verifies: SEC-host-display-for-workspace G-28
+    #[tokio::test]
+    async fn the_display_cookie_goes_from_the_state_folder_of_the_env_closure() {
+        let root = scratch("cookie");
+        let backend = alpha(&root.join("data"));
+        let env = env_of(&root.join("state"));
+        let cookie = root.join("state/brood/display/alpha.xauth");
+        std::fs::create_dir_all(cookie.parent().unwrap()).unwrap();
+        std::fs::write(&cookie, "cookie").unwrap();
+        workspace(&backend, "alpha", false, &env).await.unwrap();
+        assert!(!cookie.exists(), "{} stays", cookie.display());
         let _ = std::fs::remove_dir_all(&root);
     }
 

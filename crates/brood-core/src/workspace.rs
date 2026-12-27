@@ -2675,15 +2675,17 @@ pub async fn use_workspace<B: Backend>(
 
 /// Removes the container of the Workspace `name` with all it runs, and keeps what lies outside it:
 /// its clone in `dc-projects` or its host folder, and its derived image (G-16). A Workspace that
-/// was current is no longer. Returns the Workspace removed.
+/// was current is no longer, and its X11 cookie in Brood's state folder `state` goes. Returns the
+/// Workspace removed.
 pub(crate) async fn remove<B: Backend>(
     backend: &B,
     name: &str,
     file: &Path,
+    state: Option<&Path>,
 ) -> Result<Workspace, CoreError> {
     let workspace = find(backend, name).await?;
     backend.remove(&workspace.container).await?;
-    crate::display::forget(name);
+    crate::display::forget_in(state, name);
     match std::fs::read_to_string(file) {
         Ok(current) if current.trim() == name => {
             std::fs::remove_file(file).map_err(CoreError::Io)?;
@@ -5348,7 +5350,7 @@ pub(crate) mod tests {
         use_workspace(&backend, "beta", &file).await.unwrap();
 
         // Another Workspace leaves the current one alone.
-        let removed = remove(&backend, "alpha", &file).await.unwrap();
+        let removed = remove(&backend, "alpha", &file, None).await.unwrap();
         assert_eq!(removed.container, "1");
         assert_eq!(resolve(&backend, None, &file).await.unwrap(), "2");
         assert!(
@@ -5360,7 +5362,7 @@ pub(crate) mod tests {
         );
 
         // The current one is current no more.
-        remove(&backend, "beta", &file).await.unwrap();
+        remove(&backend, "beta", &file, None).await.unwrap();
         let none = resolve(&backend, None, &file)
             .await
             .unwrap_err()
@@ -5370,7 +5372,7 @@ pub(crate) mod tests {
 
         // An unknown name is named, and nothing goes.
         let calls = backend.calls.lock().unwrap().len();
-        let error = remove(&backend, "gamma", &file)
+        let error = remove(&backend, "gamma", &file, None)
             .await
             .unwrap_err()
             .to_string();
@@ -6256,7 +6258,7 @@ pub(crate) mod tests {
             backend.remove_volume_fails = fails;
             let made = (volume.clone(), labels);
             backend.made_volumes.lock().unwrap().push(made);
-            remove(&backend, "alpha", &file).await.unwrap();
+            remove(&backend, "alpha", &file, None).await.unwrap();
             let said = remove_after_workspace(&backend, "alpha").await;
             assert_eq!(said, gone);
             let calls = backend.calls.lock().unwrap().clone();
