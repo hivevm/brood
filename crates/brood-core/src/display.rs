@@ -335,7 +335,7 @@ pub fn forget(name: &str) {
 
 /// Removes the X11 cookie of the Workspace `name` from Brood's state folder `state`, where there
 /// is one.
-pub fn forget_in(state: Option<&Path>, name: &str) {
+pub(crate) fn forget_in(state: Option<&Path>, name: &str) {
     if let Some(state) = state {
         let _ = std::fs::remove_file(cookie_file(state, name));
     }
