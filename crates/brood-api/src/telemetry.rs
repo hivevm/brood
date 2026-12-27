@@ -861,8 +861,8 @@ async fn follow_workspace<S: Served>(
             telemetry.logs_sent().await;
             continue;
         }
-        // A stream that gave no line goes on from where it began, so that a line the engine kept
-        // after the read was opened is given again. One that gave lines without a time goes on
+        // A stream that gave no line goes on from where its read began, so that the engine gives a
+        // line it kept after that read was opened. One that gave lines without a time goes on
         // from now, as nothing else tells which of them were sent.
         if !at.timed && at.given {
             at.from = now();
@@ -896,7 +896,7 @@ struct Position {
     from: u64,
     /// Whether the engine gave a line with its time.
     timed: bool,
-    /// Whether the last read gave any part of a line.
+    /// Whether the last read the engine opened gave any part of a line.
     given: bool,
 }
 
@@ -939,10 +939,10 @@ async fn follow_log<S: Served>(
 ) -> Stopped {
     use futures_util::StreamExt;
     let since = i64::try_from(at.since()).unwrap_or(0);
-    at.given = false;
     let Ok(mut parts) = shared.backend().follow_logs(&w.container, since).await else {
         return Stopped::Ended;
     };
+    at.given = false;
     let mut lines = crate::lines::Lines::default();
     // The time of the last part of each stream given, by whether it is standard error.
     let mut last: [Option<i128>; 2] = [None, None];
