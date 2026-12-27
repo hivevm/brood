@@ -2090,8 +2090,10 @@ async fn create_new<B: Backend>(
         git_archive,
         ..
     } = ready;
+    // The state folder of the plan's environment, which is the process's for a start of the CLI
+    // or of `brood serve`.
     if replaced && !display.is_given() {
-        crate::display::forget(&plan.name);
+        crate::display::forget_in(plan.held.state.as_deref(), &plan.name);
     }
     // An old container that was not held still, that of a clone in the volume or one started since
     // the rebuild began, ran until now, and changes no link any more.
@@ -3807,6 +3809,45 @@ pub(crate) mod tests {
         assert_eq!(created("collector-own", own, &[]).await, None);
         let in_image = ["OTEL_EXPORTER_OTLP_ENDPOINT=http://x:4318"];
         assert_eq!(created("collector-image", plain, &in_image).await, None);
+    }
+
+    // Verifies: SEC-host-display-for-workspace G-28
+    #[tokio::test]
+    async fn a_rebuild_whose_new_container_gets_no_display_removes_the_old_cookie() {
+        let source = folder("display-forgotten", "forgotten", IMAGE);
+        let mut backend = FakeBackend::default();
+        let request = Request::default();
+        let start = super::start(
+            || Ok(&backend),
+            source.to_str().unwrap(),
+            None,
+            "1:1",
+            &no_env,
+            request,
+            &|_| {},
+        );
+        let up = start.await.unwrap();
+        // The engine answers the labels the container was created with: no display.
+        let created = backend.created.lock().unwrap().last().unwrap().clone();
+        assert!(!created.labels.contains_key(crate::labels::DISPLAY_LABEL));
+        backend.info.labels = created.labels;
+        // A cookie of the Workspace, as a container with the display before it left.
+        let state = crate::display::state_dir(&no_env).unwrap();
+        let cookie = crate::display::cookie_file(&state, &up.name);
+        std::fs::create_dir_all(cookie.parent().unwrap()).unwrap();
+        std::fs::write(&cookie, "cookie").unwrap();
+
+        let rebuild = crate::rebuild::rebuild(
+            &backend,
+            &up.name,
+            "1:1",
+            &no_env,
+            Request::default(),
+            false,
+            &|_| {},
+        );
+        rebuild.await.unwrap();
+        assert!(!cookie.exists(), "{} stays", cookie.display());
     }
 
     // Verifies: SEC-host-display-for-workspace G-28
