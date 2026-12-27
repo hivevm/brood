@@ -2098,6 +2098,11 @@ async fn the_file_of_a_login_is_not_sent() {
             let _ = std::fs::remove_file(self.0);
         }
     }
+    // The path is fixed, since the Brood Server compares the files of that name at each mount
+    // point, so two runs at once, such as the gates of two worktrees, take turns by a lock beside
+    // it: one would write over the other's file and remove it while the other asks for it.
+    let lock = std::fs::File::create("/dev/shm/brood-test-hosts.yml.lock").unwrap();
+    lock.lock().unwrap();
     // Removed also where the test fails, and one that a killed run left is written over.
     let file = Gone("/dev/shm/hosts.yml");
     std::fs::write(file.0, "secret").unwrap();
@@ -2107,6 +2112,8 @@ async fn the_file_of_a_login_is_not_sent() {
     let body = String::from_utf8(body).unwrap();
     assert_eq!(status, 403, "{body}");
     assert!(!body.contains("secret"), "{body}");
+    // The file was there to refuse while the API was asked for it.
+    assert_eq!(std::fs::read_to_string(file.0).unwrap(), "secret");
 }
 
 // Verifies: API-settings-file-with-program-keys G-40

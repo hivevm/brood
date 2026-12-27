@@ -330,8 +330,14 @@ impl Start {
 /// Removes the X11 cookie of the Workspace `name`, which goes with its container (§3).
 pub fn forget(name: &str) {
     let env = |n: &str| std::env::var(n).ok();
-    if let Some(state) = state_dir(&env) {
-        let _ = std::fs::remove_file(cookie_file(&state, name));
+    forget_in(state_dir(&env).as_deref(), name);
+}
+
+/// Removes the X11 cookie of the Workspace `name` from Brood's state folder `state`, where there
+/// is one.
+pub(crate) fn forget_in(state: Option<&Path>, name: &str) {
+    if let Some(state) = state {
+        let _ = std::fs::remove_file(cookie_file(state, name));
     }
 }
 
