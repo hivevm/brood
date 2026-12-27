@@ -426,7 +426,7 @@ pub fn state_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    //! Verifies: SEC-host-display-for-workspace G-26
+    //! Verifies: SEC-host-display-for-workspace G-28
     use super::*;
 
     fn host_with<'a>(

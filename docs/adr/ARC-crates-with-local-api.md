@@ -13,7 +13,7 @@ static binary (Q-5). A server that links the Docker client, or a client that lin
 PTY code, blurs that boundary and grows the binary.
 
 Brood reads the Definition itself
-([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)).
+([API-definition-subset-grown-by-adrs §1](API-definition-subset-grown-by-adrs.md)).
 That reading is parsing and resolution: comments in JSON, variables, defaults, and a refusal of
 unknown properties. None of it needs a container engine or an async runtime. Kept apart from the
 engine, it is tested by plain unit tests, and a Kubernetes Backend can reuse it later.
@@ -109,7 +109,7 @@ None.
 
 ## Enforcement
 
-The structural test in `brood-cli` reads `cargo metadata`. It fails on an edge between workspace
-crates outside clause 2. It also fails on `bollard` or `kube` in the normal dependency tree of
-`brood-server`, and on `bollard`, `kube`, or `tokio` in that of `brood-devcontainer`. It cites
-this ADR with a `Verifies:` marker.
+The structural test `crates/brood-cli/tests/crate_graph.rs` reads `cargo metadata`. It fails on
+an edge between workspace crates outside clause 2. It also fails on `bollard` or `kube` in the
+normal dependency tree of `brood-server`, and on `bollard`, `kube`, or `tokio` in that of
+`brood-devcontainer`. It cites this ADR with a `Verifies:` marker.

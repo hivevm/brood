@@ -1498,7 +1498,7 @@ struct StartOptions {
 
 impl StartOptions {
     /// What the options ask for, a clone into `into`, as `start_steps` takes it, before the
-    /// server adds its collector (ARC-start-removal-steps-in-core §6.3).
+    /// server adds its collector (ARC-start-removal-steps-shared §6.3).
     fn asked(self, into: Option<String>) -> Result<brood_core::start_steps::Options, String> {
         let logins = self.logins.as_deref().map(Logins::parse).transpose();
         let logins = logins.map_err(|e| e.to_string())?;
@@ -1527,7 +1527,7 @@ impl StartOptions {
 
 /// The options that the start request `text`, the first message of `GET /api/v1/start`, asks
 /// for, as the API hands them to `start_steps`. The CLI's test compares its own parser with this
-/// one, option by option (ARC-start-removal-steps-in-core, *Enforcement*).
+/// one, option by option (ARC-start-removal-steps-shared, *Enforcement*).
 pub fn start_options(text: &str) -> Result<brood_core::start_steps::Options, String> {
     let request: StartRequest = serde_json::from_str(text).map_err(|e| e.to_string())?;
     request.options.asked(request.into)
@@ -2419,7 +2419,7 @@ async fn stop<B: Backend>(
 }
 
 /// `DELETE /api/v1/workspaces/{name}?force=<bool>`: removes the Workspace's container with all it
-/// runs, and keeps its clone or host folder (G-14). Where Sessions run in it and `force` is not
+/// runs, and keeps its clone or host folder (G-16). Where Sessions run in it and `force` is not
 /// `true`, it answers `409` with them and removes nothing.
 async fn remove<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
@@ -2450,7 +2450,7 @@ async fn remove<B: Backend>(
             Err(brood_core::removal::Failed::Container(e)) => {
                 return error(StatusCode::BAD_GATEWAY, e.to_string());
             }
-            // The answer says what went beside the error (ARC-start-removal-steps-in-core §6.6).
+            // The answer says what went beside the error (ARC-start-removal-steps-shared §6.6).
             Err(brood_core::removal::Failed::Data(left)) => {
                 let body = serde_json::json!({
                     "error": left.to_string(),
@@ -2871,7 +2871,7 @@ mod tests {
 
     #[test]
     fn an_exposed_app_port_is_served_on_its_address_at_its_host_port_and_linked_there() {
-        //! Verifies: API-daemon-exposes-app-ports G-42
+        //! Verifies: API-daemon-exposes-app-ports G-26
         use brood_core::AppPort;
         let pair = |host, container| AppPort {
             host,
@@ -2917,7 +2917,7 @@ mod tests {
 
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-daemon-exposes-app-ports G-18
+        //! Verifies: API-daemon-exposes-app-ports G-24
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

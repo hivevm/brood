@@ -7,9 +7,9 @@
 
 ## Context
 
-Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-5). It starts a
+Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-8). It starts a
 Workspace itself from the Definition
-([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)),
+([API-definition-subset-grown-by-adrs §1](API-definition-subset-grown-by-adrs.md)),
 so `brood-core` pulls an image, creates the container, and starts it. The Brood Server needs the
 Definition's `remoteEnv`, so an exec carries an environment.
 
@@ -20,23 +20,23 @@ non-goal for now, but the vision keeps it open. `kube` is the Kubernetes client 
 ecosystem, and a pod's exec offers the same attached standard streams.
 
 The trait offers the operations of clause 1 at least, and `brood rm` removes a Workspace's
-container (G-14). Other decisions add the operations they need:
+container (G-16). Other decisions add the operations they need:
 
 - a build ([ARC-images-built-from-dockerfile §5](ARC-images-built-from-dockerfile.md));
 - a commit and an image's inspection
   ([ARC-features-fetched-and-committed §5](ARC-features-fetched-and-committed.md),
   [ARC-features-fetched-and-committed §7](ARC-features-fetched-and-committed.md));
 - whether the engine runs rootless and maps by `keep-id`
-  ([ARC-host-ids-gated-per-engine §1](ARC-host-ids-gated-per-engine.md),
-  [ARC-host-ids-gated-per-engine §2](ARC-host-ids-gated-per-engine.md));
+  ([ARC-host-ids-for-remote-user §1](ARC-host-ids-for-remote-user.md),
+  [ARC-host-ids-for-remote-user §2](ARC-host-ids-for-remote-user.md));
 - whether the engine enforces SELinux
   ([SEC-selinux-off-and-no-relabel §1](SEC-selinux-off-and-no-relabel.md));
 - the engine's capacity
   ([API-host-requirements-checked-not-enforced](API-host-requirements-checked-not-enforced.md));
 - a container's usage ([API-workspace-usage §1](API-workspace-usage.md));
 - a container's logs as it writes them
-  ([OPS-serve-exports-telemetry-over-otlp §5](OPS-serve-exports-telemetry-over-otlp.md));
-- removing a container (G-14), and volumes, waits, and the stat of a file for the helper
+  ([OPS-one-collector-shown-per-signal §6](OPS-one-collector-shown-per-signal.md));
+- removing a container (G-16), and volumes, waits, and the stat of a file for the helper
   containers.
 
 None of them changes a decision of this ADR.
@@ -115,10 +115,11 @@ None.
 
 ## Enforcement
 
-The unit tests of `brood-core` start a Workspace through a fake `Backend` and check the calls in
-order: pull, create, start. A unit test of `brood-core` places the Brood Server through a fake
-`Backend`. Both cite this ADR with a `Verifies:` marker. The unit test
+The unit tests of `brood-core` in `crates/brood-core/src/workspace.rs` start a Workspace through
+a fake `Backend` and check the calls in order: pull, create, start. A unit test in
+`crates/brood-core/src/place.rs` places the Brood Server through a fake `Backend`. The unit test
 `remove_takes_the_container_and_the_current_workspace_with_it` in
-`crates/brood-core/src/workspace.rs` removes a Workspace's container through a fake `Backend`.
-The integration test `crates/brood-cli/tests/git_sources.rs` removes one with `--force` and keeps
-its clone (clause 6). Clauses 2 and 5 are review.
+`crates/brood-core/src/workspace.rs` removes a Workspace's container through a fake `Backend`
+(clause 6). These cite this ADR with a `Verifies:` marker. The integration test
+`crates/brood-cli/tests/git_sources.rs`, which cites G-16, removes one from a real engine with
+`--force` and keeps its clone. Clauses 2 and 5 are review.

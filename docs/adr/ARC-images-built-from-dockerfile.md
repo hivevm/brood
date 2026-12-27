@@ -11,7 +11,7 @@ A Definition may build its image from a Dockerfile, with `build.dockerfile` in
 `devcontainer.json`. Several projects of the maintainer do so. Their Dockerfiles install the
 system packages of Tauri and of Android, or copy a binary from another image with `COPY --from`.
 `brood up` builds such an image, and starts later Workspaces from it while what it is built from
-is unchanged (G-21). A property outside the subset Brood interprets is refused by name (G-11).
+is unchanged (G-10). A property outside the subset Brood interprets is refused by name (G-9).
 
 Brood reaches the engine through its Backend, the Docker API
 ([ARC-backends-open-to-new-operations](ARC-backends-open-to-new-operations.md)), with every engine
@@ -32,7 +32,7 @@ again, or a second Workspace of the same source, needs no new build while nothin
 from changed. For a Git URL, Brood reads the context, the Dockerfile, and the `.dockerignore`
 only within the clone
 ([SEC-url-sources-read-within-clone](SEC-url-sources-read-within-clone.md)). The run arguments
-that G-21 also names are decided apart
+that G-10 also names are decided apart
 ([API-run-args-named-or-refused](API-run-args-named-or-refused.md)).
 
 ## Decision
@@ -41,7 +41,7 @@ We will build a Definition's Dockerfile through the engine's build API, with the
 under a tag hashed from its inputs.
 
 1. **Subset.** `build` joins the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md).
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md).
    - Brood must interpret its keys `dockerfile`, `context`, `args`, and `target`.
    - Brood must refuse any other key of `build` by name, such as `cacheFrom` or `options`.
    - A Definition must name exactly one of `image` and `build`.
@@ -50,7 +50,7 @@ under a tag hashed from its inputs.
 2. **Paths.** `dockerfile` and `context` are relative to the folder of the `devcontainer.json`.
    Where `context` is left out, it is that folder. Brood must substitute variables in each string
    of `build`, as
-   [API-subset-grown-by-accepted-adrs §4](API-subset-grown-by-accepted-adrs.md)
+   [API-definition-subset-grown-by-adrs §4](API-definition-subset-grown-by-adrs.md)
    says.
 3. **Context.** Brood must send the context folder as a tar archive. It must leave out what a
    `.dockerignore` at the context's root excludes, by Docker's rules of that file. A Dockerfile
@@ -67,7 +67,7 @@ under a tag hashed from its inputs.
    message, and Brood must write no tag. The build must get no socket of the engine (Q-1).
 6. **Then.** The built image is the base image of
    [ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md) and of
-   [ARC-host-ids-gated-per-engine](ARC-host-ids-gated-per-engine.md). Brood must put the Features
+   [ARC-host-ids-for-remote-user](ARC-host-ids-for-remote-user.md). Brood must put the Features
    and the host's IDs on top of it as on top of a pulled image.
 
 **Out of scope:**
@@ -129,7 +129,9 @@ Each of these tests cites this ADR with a `Verifies:` marker:
   `build`, a Definition with both `image` and `build`, and the top-level `dockerFile` by name.
 - The unit tests of `brood-core` in `crates/brood-core/src/build.rs` and
   `crates/brood-core/src/build/ignore.rs` build the archive by a `.dockerignore` and hash it as
-  clause 4 says. They start from a tag the fake Backend holds, without a build.
+  clause 4 says. They start from a tag the fake Backend holds, without a build. A unit test in
+  `crates/brood-core/src/rebuild.rs` builds without the cache, moves the tag to the new image, and
+  moves it back where the build fails.
 - The engine tests in `crates/brood-cli/tests/workspaces.rs` run in CI. They start a Workspace
   from a Dockerfile with an argument and a target, and a second Workspace of the same inputs
   without a build. `crates/brood-cli/tests/git_sources.rs` starts a Git URL's Workspace from its

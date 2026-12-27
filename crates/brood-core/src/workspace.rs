@@ -112,7 +112,7 @@ pub struct Plan {
     /// Where the host's display is read from; this process's own by default.
     pub display_reader: crate::display::Reader,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
-    /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
+    /// folder (ARC-host-ids-for-remote-user §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
     /// What the home's rule needs to judge the container that exists
     /// (SEC-host-paths-as-kernel-resolves §5).
@@ -978,7 +978,7 @@ fn refuse_links_to_definition(folder: &Path) -> Result<(), CoreError> {
 }
 
 /// Clones the Git URL `url` into the volume `dc-projects`, or into the host folder `into`, or
-/// finds the clone made before, and checks it as `plan` checks a folder (G-4,
+/// finds the clone made before, and checks it as `plan` checks a folder (G-6,
 /// ARC-git-urls-cloned-by-helper). `host_user` (`uid:gid`) owns a clone on the host. The host's
 /// logins are withheld (SEC-logins-host-or-none §2).
 pub async fn plan_url<B: Backend>(
@@ -1903,7 +1903,7 @@ async fn prepare_image<'a, B: Backend>(
     // The image with the Definition's Features installed, built where the engine lacks
     // it (ARC-features-fetched-and-committed).
     // A bind of a host folder under a rootful engine, or under one that keeps the host
-    // user's ID in the container (ARC-host-ids-gated-per-engine §1).
+    // user's ID in the container (ARC-host-ids-for-remote-user §1).
     let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
     let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
     let ids = match plan.host_ids {
@@ -1955,7 +1955,7 @@ async fn prepare_image<'a, B: Backend>(
             .remove(crate::labels::COLLECTOR_PORT_LABEL);
     }
     // The host user is the remote user's UID in the container, where it took the IDs
-    // (ARC-host-ids-gated-per-engine §2).
+    // (ARC-host-ids-for-remote-user §2).
     if keep_id && derived.ids.is_some() {
         container_spec.userns = Some("keep-id".into());
     }
@@ -2672,7 +2672,7 @@ pub async fn use_workspace<B: Backend>(
 }
 
 /// Removes the container of the Workspace `name` with all it runs, and keeps what lies outside it:
-/// its clone in `dc-projects` or its host folder, and its derived image (G-14). A Workspace that
+/// its clone in `dc-projects` or its host folder, and its derived image (G-16). A Workspace that
 /// was current is no longer. Returns the Workspace removed.
 pub(crate) async fn remove<B: Backend>(
     backend: &B,
@@ -2757,12 +2757,12 @@ pub async fn resolve<B: Backend>(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Verifies: ARC-workspace-paths-and-clone-targets API-definition-subset-grown-by-adrs G-11
+    //! Verifies: ARC-workspace-paths-and-clone-targets API-definition-subset-grown-by-adrs G-9
     //! Verifies: ARC-record-labels-in-one-module ARC-backends-open-to-new-operations
     //! Verifies: ARC-record-labels-in-one-module
-    //! Verifies: SEC-logins-host-or-none ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: SEC-logins-host-or-none ARC-git-urls-cloned-by-helper G-6
     //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
-    //! Verifies: SEC-lifecycle-and-host-commands G-22
+    //! Verifies: SEC-lifecycle-and-host-commands G-11
     use super::*;
     use crate::fake::FakeBackend;
     use crate::labels::*;
@@ -3044,7 +3044,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: OPS-programs-current-from-host-copies G-11
+    // Verifies: OPS-programs-current-from-host-copies G-9
     #[tokio::test]
     async fn the_feature_of_gh_is_left_out_only_where_the_host_has_a_copy_to_place() {
         let root = folder(
@@ -3147,7 +3147,7 @@ pub(crate) mod tests {
         assert!(notes.lock().unwrap()[0].contains("/cache"));
     }
 
-    // Verifies: SEC-selinux-off-and-no-relabel G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-9
     #[tokio::test]
     async fn a_mounts_relabel_option_is_named_as_not_applied_and_leaves_the_mount_as_without_it() {
         let definition = |at: [&str; 3]| {
@@ -3213,7 +3213,7 @@ pub(crate) mod tests {
         assert_eq!(created[2], created[3]);
     }
 
-    // Verifies: SEC-selinux-off-and-no-relabel G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-9
     #[tokio::test]
     async fn a_relabel_option_is_named_at_each_later_start_from_every_source() {
         let definition = r#"{ "image": "debian", "mounts": [ "source=v,target=/v,z" ] }"#;
@@ -3334,7 +3334,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_git_urls_host_command_is_refused_where_it_would_run_and_skipped_where_it_runs_already() {
-        // Verifies: SEC-lifecycle-and-host-commands G-22
+        // Verifies: SEC-lifecycle-and-host-commands G-11
         let source = folder(
             "decide-host",
             "alpha",
@@ -3396,7 +3396,7 @@ pub(crate) mod tests {
 
     #[test]
     fn the_create_commands_run_until_the_marker_and_the_start_command_at_each_start() {
-        // Verifies: SEC-lifecycle-and-host-commands G-22
+        // Verifies: SEC-lifecycle-and-host-commands G-11
         let source = folder(
             "decide-commands",
             "alpha",
@@ -3470,7 +3470,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn up_names_what_it_does_not_act_on_and_the_cpus_the_engine_lacks() {
-        //! Verifies: API-host-requirements-checked-not-enforced G-23
+        //! Verifies: API-host-requirements-checked-not-enforced G-12
         let source = folder(
             "not-acted-on",
             "alpha",
@@ -3511,7 +3511,7 @@ pub(crate) mod tests {
     #[tokio::test]
     async fn a_shortfall_of_memory_is_named_in_gib_and_an_engine_without_an_answer_is_not_checked()
     {
-        //! Verifies: API-host-requirements-checked-not-enforced G-23
+        //! Verifies: API-host-requirements-checked-not-enforced G-12
         let source = folder(
             "memory-short",
             "alpha",
@@ -3537,7 +3537,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: SEC-host-display-for-workspace G-26
+    // Verifies: SEC-host-display-for-workspace G-28
     #[test]
     fn the_display_is_asked_by_flag_or_a_local_definition_and_given_with_its_label() {
         let source = folder(
@@ -3600,7 +3600,7 @@ pub(crate) mod tests {
         Err("the host has neither a Wayland socket nor a local X11 display to give".into())
     }
 
-    // Verifies: SEC-host-display-for-workspace G-26
+    // Verifies: SEC-host-display-for-workspace G-28
     #[tokio::test]
     async fn a_new_container_asked_for_the_display_is_created_with_it_and_a_definitions_ask_never_fails()
      {
@@ -3731,7 +3731,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-39
+    // Verifies: OPS-one-collector-shown-per-signal G-42
     #[tokio::test]
     async fn a_new_container_gets_the_telemetrys_variables_but_those_its_definition_sets() {
         let source = folder(
@@ -3770,7 +3770,7 @@ pub(crate) mod tests {
         assert!(named("OTEL_OF_IMAGE").is_empty());
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-39
+    // Verifies: OPS-one-collector-shown-per-signal G-42
     #[tokio::test]
     async fn the_collectors_port_is_labelled_where_the_container_reaches_it_by_brood() {
         let created = async |case: &str, definition: &str, image_env: &[&str]| {
@@ -3809,7 +3809,7 @@ pub(crate) mod tests {
         assert_eq!(created("collector-image", plain, &in_image).await, None);
     }
 
-    // Verifies: SEC-host-display-for-workspace G-26
+    // Verifies: SEC-host-display-for-workspace G-28
     #[tokio::test]
     async fn a_container_without_the_display_is_started_as_it_is_and_the_way_to_it_is_named() {
         let source = folder("display-hint", "alpha", IMAGE);
@@ -3947,7 +3947,7 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[tokio::test]
     async fn a_container_that_reaches_host_ports_its_start_no_longer_allows_is_refused_per_source()
     {
@@ -4014,7 +4014,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[tokio::test]
     async fn a_new_git_urls_container_with_host_ports_is_refused_before_it_is_made_unless_allowed()
     {
@@ -4057,7 +4057,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[tokio::test]
     async fn host_ports_reordered_or_repeated_are_no_difference_per_source() {
         let named = r#"{ "image": "debian",
@@ -4074,7 +4074,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[test]
     fn a_local_folders_host_ports_are_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -4091,7 +4091,7 @@ pub(crate) mod tests {
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-42
+    // Verifies: API-daemon-exposes-app-ports G-26
     #[test]
     fn a_local_folders_exposure_is_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -4118,7 +4118,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-42
+    // Verifies: API-daemon-exposes-app-ports G-26
     #[tokio::test]
     async fn a_git_urls_container_that_exposes_starts_only_by_its_permission() {
         let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
@@ -4160,7 +4160,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: API-daemon-exposes-app-ports SEC-host-access-asked-each-start G-42
+    // Verifies: API-daemon-exposes-app-ports SEC-host-access-asked-each-start G-26
     #[tokio::test]
     async fn a_git_urls_container_refused_for_its_exposure_is_told_the_local_way_only_on_the_host()
     {
@@ -4305,7 +4305,7 @@ pub(crate) mod tests {
     }
 
     // Verifies: API-workspace-rebuilt-from-its-definition SEC-git-config-in-a-volume
-    // OPS-claude-data-kept-per-workspace G-38
+    // OPS-claude-data-kept-per-workspace G-15
     #[tokio::test]
     async fn a_new_container_and_its_rebuild_call_the_engine_in_one_order_per_source() {
         // The helpers' image, which clones a Git URL and writes git's volume, by a short name.
@@ -4530,7 +4530,7 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: ARC-start-steps-in-one-place OPS-claude-data-kept-per-workspace
+    // Verifies: ARC-start-removal-steps-shared OPS-claude-data-kept-per-workspace
     // SEC-git-config-in-a-volume SEC-logins-host-or-none
     #[tokio::test]
     async fn each_start_says_and_calls_the_engine_in_one_order_per_source() {
@@ -4665,7 +4665,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace ARC-start-steps-in-one-place
+    // Verifies: OPS-claude-data-kept-per-workspace ARC-start-removal-steps-shared
     #[tokio::test]
     async fn a_start_whose_claude_data_is_refused_says_first_what_the_definition_asks_unacted() {
         // A Definition with a property Brood does not act on, the host's network, and a folder
@@ -4894,7 +4894,7 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[tokio::test]
     async fn a_new_containers_host_ports_are_refused_per_source_unless_a_local_folder_or_allowed() {
         let named =
@@ -4924,7 +4924,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-42
+    // Verifies: API-daemon-exposes-app-ports G-26
     #[tokio::test]
     async fn a_new_containers_exposure_is_held_back_per_source_unless_a_local_folder_or_allowed() {
         let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
@@ -5041,7 +5041,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn up_creates_the_container_with_the_run_args_and_names_the_host_network() {
-        // Verifies: API-run-args-named-or-refused G-21
+        // Verifies: API-run-args-named-or-refused G-10
         let source = folder(
             "run-args",
             "alpha",
@@ -5068,7 +5068,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn only_a_bind_under_a_rootful_engine_or_rootless_podman_takes_the_host_ids() {
-        // Verifies: ARC-host-ids-gated-per-engine
+        // Verifies: ARC-host-ids-for-remote-user
         let ids = Some(crate::ids::HostIds {
             uid: 1001,
             gid: 1001,
@@ -5108,7 +5108,7 @@ pub(crate) mod tests {
         assert_eq!(image_of(&rootless), "debian");
 
         // Rootless Podman keeps the host user's ID: the remote user takes it, and the container
-        // runs in the user namespace `keep-id` (ARC-host-ids-gated-per-engine).
+        // runs in the user namespace `keep-id` (ARC-host-ids-for-remote-user).
         let podman = FakeBackend {
             keep_id: true,
             ..Default::default()
@@ -5298,7 +5298,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn remove_takes_the_container_and_the_current_workspace_with_it() {
-        //! Verifies: G-14
+        //! Verifies: G-16
         let backend =
             FakeBackend::with(&[("1", "alpha", "/src/alpha"), ("2", "beta", "/src/beta")]);
         let file = folder("remove", "state", "{}")
@@ -5337,7 +5337,7 @@ pub(crate) mod tests {
         assert_eq!(backend.calls.lock().unwrap().len(), calls);
     }
 
-    // Verifies: API-workspace-stop-keeps-container G-33
+    // Verifies: API-workspace-stop-keeps-container G-14
     #[tokio::test]
     async fn stop_stops_a_running_workspace_alone_and_keeps_its_container() {
         let backend =
@@ -5781,7 +5781,7 @@ pub(crate) mod tests {
         (home, env)
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-40
+    // Verifies: SEC-git-config-in-a-volume G-31
     #[tokio::test]
     async fn each_source_gets_the_git_profile_chosen_by_the_call_else_by_git_default() {
         use crate::git_config::Git;
@@ -5938,7 +5938,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-40
+    // Verifies: SEC-git-config-in-a-volume G-31
     #[tokio::test]
     async fn each_source_gets_the_hosts_git_configuration_and_a_container_keeps_its_own() {
         use crate::git_config::Git;
@@ -6407,7 +6407,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: SEC-logins-host-or-none G-34
+    // Verifies: SEC-logins-host-or-none G-30
     #[tokio::test]
     async fn the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url() {
         let (home, env) = env_with_home("default-logins");
@@ -6639,7 +6639,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: SEC-logins-host-or-none G-34
+    // Verifies: SEC-logins-host-or-none G-30
     #[tokio::test]
     async fn a_trusted_source_gives_its_logins_to_a_clone_brood_recorded_and_to_no_other() {
         let (home, env) = env_with_home("trusted");
@@ -7368,7 +7368,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-42
+    // Verifies: API-daemon-exposes-app-ports G-26
     #[tokio::test]
     async fn a_new_git_urls_workspace_exposes_only_with_allow_exposure_and_says_so() {
         let (home, env) = env_with_home("exposure-url");
@@ -7601,7 +7601,7 @@ pub(crate) mod tests {
         refused_with_all_allowed(&backend, None, env, request).await
     }
 
-    // Verifies: SEC-logins-host-or-none SEC-host-paths-as-kernel-resolves G-34
+    // Verifies: SEC-logins-host-or-none SEC-host-paths-as-kernel-resolves G-30
     #[tokio::test]
     async fn a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named() {
         let (home, env) = env_with_home("left-out");
@@ -8414,7 +8414,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&outside);
     }
 
-    // Verifies: SEC-engine-socket-kept-out API-run-args-named-or-refused Q-1 G-11
+    // Verifies: SEC-engine-socket-kept-out API-run-args-named-or-refused Q-1 G-9
     #[tokio::test]
     async fn a_definition_for_the_hosts_engine_starts_without_its_socket_from_every_source() {
         let run = std::env::temp_dir().join(format!("brood-ws-engine-own-{}", std::process::id()));
@@ -8682,7 +8682,7 @@ pub(crate) mod tests {
         assert!(backend.calls.lock().unwrap().is_empty());
     }
 
-    // Verifies: ARC-workspace-paths-and-clone-targets ARC-start-removal-steps-in-core
+    // Verifies: ARC-workspace-paths-and-clone-targets ARC-start-removal-steps-shared
     #[tokio::test]
     async fn the_folder_and_the_name_a_start_records_are_those_named_gives_per_source() {
         use crate::start_steps::{Source, named};
@@ -9084,9 +9084,9 @@ pub(crate) mod tests {
         assert!(error.contains("--into clones a Git URL"), "{error}");
     }
 
-    // Verifies: SEC-host-display-for-workspace G-26
-    // Verifies: SEC-lifecycle-and-host-commands G-22
-    // Verifies: SEC-host-ports-allowed-per-start G-25
+    // Verifies: SEC-host-display-for-workspace G-28
+    // Verifies: SEC-lifecycle-and-host-commands G-11
+    // Verifies: SEC-host-ports-allowed-per-start G-27
     #[tokio::test]
     async fn every_source_carries_the_request_whole_into_its_plan() {
         let request = Request {

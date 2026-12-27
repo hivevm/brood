@@ -7,7 +7,7 @@
 
 ## Context
 
-The chat of the web UI keeps one Claude Code running for its conversation (G-35). It passes each
+The chat of the web UI keeps one Claude Code running for its conversation (G-34). It passes each
 prompt to it, shows its answers and the tools it uses, and passes on each permission it asks for.
 The same conversation goes on at a terminal or on another device, by Claude Code's Remote Control.
 On 2026-12-19 the maintainer asked that the chat and the remote side share one content, in step.
@@ -167,13 +167,46 @@ None.
 Tests in `crates/brood-api/tests/api.rs` cite this ADR with a `Verifies:` marker. They run a
 stand-in for `claude` and check these:
 
-- an open Claude Code is answered with its Session, and answers two lines sent one after the other;
-- it runs on after its client left, and answers the next client;
-- `open` with a `prompt` is refused, and a prompt with and without `detach` answers as before;
-- a detached run that prints more than 4 MiB still delivers its last line, and its lines and exit
-  reach the collector;
+- an open Claude Code is answered with its Session, and answers two lines sent one after the
+  other, in `claude_held_open_answers_line_by_line_and_outlives_its_client`;
+- it runs on after its client left, and answers the next client, in the same test;
+- `open` with a `prompt` is refused, in the same test;
+- a prompt with and without `detach` answers as before, in
+  `claude_runs_headless_with_a_prompt_and_reports_its_status` and
+  `a_detached_prompt_is_read_while_claude_code_runs`;
+- a detached run that prints more than 4 MiB still delivers its last line, in
+  `a_detached_prompt_keeps_its_last_line_past_every_limit`;
+- its lines and exit reach the collector, in
+  `serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector` and
+  `a_headless_prompt_whose_client_left_is_sent_on`;
 - the terminal endpoint adds `--fork-session` with `resume` and `remoteControl`, and not with
-  `fork=false`.
+  `fork=false`, in `claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model`;
+- the web UI asks for a flag and starts again without it where Claude Code refuses it, in
+  `the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option`.
 
-**Not mechanically decidable:** clauses 5 to 10. No test of this repository runs the page's script,
-and a real Remote Control needs a login. The review of a change to the chat checks them.
+`an_observer_reads_the_exit_and_leaves_it_for_the_sessions_client` in
+`crates/brood-client/tests/sessions.rs` checks that a watcher leaves the exit to the client
+(clause 4).
+
+The page tests in `crates/brood-api/tests/page/mod.rs` run the page in a headless Chromium against
+the same stand-in. They cite this ADR and check parts of clauses 5 to 10:
+
+- `the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on`, and the tests of the
+  question card, such as
+  `a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_next` and
+  `send_all_stays_disabled_until_every_question_has_an_answer_and_decline_denies` (clause 8);
+- `a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options` and
+  `a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation`
+  (clauses 6 and 10);
+- `remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one` (clause 7);
+- `the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says`.
+
+**Not mechanically decidable:** a real Remote Control needs a login, which no test of CI may hold.
+So no test decides these:
+
+- that *Remote* connects and shows its link;
+- that a prompt of the remote side shows in the chat;
+- that a question answered there leaves the chat.
+
+The review of a change to the chat checks them. It checks the parts of clauses 5 to 10 that no
+page test above covers too.

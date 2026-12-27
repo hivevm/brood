@@ -8,16 +8,17 @@
 ## Context
 
 Beside the Workspaces, an engine runs containers Brood did not start, such as a database of a
-Compose stack or a Dev Container that VS Code started. G-31 asks that the UI list them with their
+Compose stack or a Dev Container that VS Code started. G-38 asks that the UI list them with their
 use and their logs, and start, stop, or remove one when the user confirms it. A maintainer who sees
 there that a database hangs, or that an old container lies around, then needs no `docker stop` and
 no `docker rm`.
 
 Forces:
 
-- **The *Non-Goals* draw a line.** They exclude a container runtime or orchestrator, and taking over
-  such a container as a Workspace. Brood stays on this side of them while it passes one action on
-  one existing container to the engine the host already runs.
+- **The *Non-Goals* draw a line.** They exclude a container runtime or orchestrator: Brood drives
+  the engine a host already runs, and starts, stops, or removes a container it did not start only
+  one at a time, when the user confirms it. They exclude taking over such a container as a
+  Workspace too. The *Threats & Forbidden Actions* forbid such a change without a confirmation.
 - **These containers belong to something else.** A Compose project or VS Code may have started
   one, and either may start it or create it again.
 - **A removal cannot be undone.** What a container wrote outside its volumes goes with it.
@@ -179,19 +180,34 @@ Known and not opened again:
 Tests of the API (`crates/brood-api/tests/api.rs`) use a fake Backend and cite this ADR with a
 `Verifies:` marker:
 
-- The list holds only the containers that carry neither label, with their counts.
-- The logs of a Workspace and of a missing container are answered with `404`. The last lines of a
-  foreign one are read.
-- Start, stop, and removal reach the Backend for a foreign container. They are answered with `404`,
-  and reach it not, for a Workspace, a helper, and a missing container.
-- The removal of a running, a paused, and a restarting container is answered with `409` and does
-  not reach the Backend.
-- The stop of a container the engine would remove is answered with `409` and `removes`, and
-  reaches the Backend only with `remove=true`.
+- `the_containers_brood_did_not_start_are_listed_with_the_count_of_each_running_one`: the list
+  holds only the containers that carry neither label, with their counts.
+- `the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_missing`: the logs of a
+  Workspace and of a missing container are answered with `404`. The last lines of a foreign one
+  are read.
+- `the_list_and_the_logs_of_containers_answer_no_method_that_could_change_one`: the list and the
+  logs answer no method that changes a container.
+- `a_foreign_container_is_started_stopped_and_removed_and_any_other_is_missing`: start, stop, and
+  removal reach the Backend for a foreign container. They are answered with `404`, and reach it
+  not, for a Workspace, a helper, and a missing container.
+- `a_container_that_runs_is_paused_or_restarts_is_not_removed`: the removal of a running, a
+  paused, and a restarting container is answered with `409` and does not reach the Backend.
+- `a_stop_that_removes_the_container_is_refused_until_the_client_says_so`: the stop of a
+  container the engine would remove is answered with `409` and `removes`, and reaches the Backend
+  only with `remove=true`.
+- `the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order`, which
+  cites API-volumes-networks-watched-read-only too: the list is sorted by name, and is not sent
+  again where the engine answers the same containers in another order.
 
-A test against an engine (`crates/brood-api/tests/engine.rs`) cites this ADR too. It stops a
-container, starts it again, and removes it. It finds an anonymous volume of it still there, and
-finds the Backend's removal of a running container refused.
+A test of the Docker backend (`crates/brood-core/src/docker.rs`,
+`a_container_of_the_engines_list_reads_as_docker_ps_shows_it`) reads a container of the engine's
+list as `docker ps` shows it.
 
-**Not mechanically decidable:** clauses 8 and 9. The repository has no test of the web UI in a
-browser, so the review of each change to the web UI checks them.
+A test against an engine (`crates/brood-api/tests/engine.rs`,
+`the_backend_stops_starts_and_removes_a_container_and_keeps_its_anonymous_volume`) cites this ADR
+too. It stops a container, starts it again, and removes it. It finds an anonymous volume of it
+still there, and finds the Backend's removal of a running container refused.
+
+**Not mechanically decidable:** clauses 8 and 9. No test of the page in a browser
+(`crates/brood-api/tests/page/`) covers them, so the review of each change to the web UI checks
+them.

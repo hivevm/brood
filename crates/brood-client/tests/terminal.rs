@@ -2,7 +2,7 @@
 //! pseudo-terminal and login shell of the user who runs the test, behind an in-memory duplex
 //! stream in place of the Exec Tunnel. The test against a real container is in
 //! `crates/brood-cli/tests/exec_tunnel.rs`.
-//! Verifies: G-6
+//! Verifies: G-17
 
 use std::time::Duration;
 

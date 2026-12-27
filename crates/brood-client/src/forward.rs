@@ -697,7 +697,7 @@ fn refused_listen(status: &tonic::Status) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-27
     use super::{engine_head, refused_listen};
 
     #[test]

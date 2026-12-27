@@ -313,7 +313,7 @@ mod tests {
 
     #[test]
     fn the_directory_is_made_private_and_another_mode_or_owner_or_a_link_is_refused() {
-        //! Verifies: API-daemon-exposes-app-ports G-19
+        //! Verifies: API-daemon-exposes-app-ports G-25
         use std::os::unix::fs::PermissionsExt;
         let base = base("dir");
         let dir = base.join("brood");
@@ -337,7 +337,7 @@ mod tests {
 
     #[test]
     fn one_daemon_holds_the_lock() {
-        //! Verifies: API-daemon-exposes-app-ports G-19
+        //! Verifies: API-daemon-exposes-app-ports G-25
         let dir = base("lock");
         let first = lock(&dir).unwrap();
         assert!(first.is_some());

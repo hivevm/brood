@@ -3,15 +3,15 @@
 # shellcheck disable=SC2016
 #
 # Self-test of scripts/build-release.sh.
-# Verifies: OPS-releases-with-one-binary OPS-server-embedded-in-brood
+# Verifies: OPS-release-is-one-static-archive
 #
-# Each case builds a fixture repository under a temporary directory: a Cargo.toml with a
-# workspace version, the licences and the README, a fake scripts/build-server.sh that writes the
-# two server binaries, and a PATH whose cargo writes the brood binary. The fake cargo builds brood
-# only where BROOD_EMBED_SERVER_DIR names the absolute folder that holds both servers already
-# (OPS-server-embedded-in-brood §8). It checks the refusals of --check-tag (a version not of the
-# form X.Y.Z, one that is not the workspace's, no tag, a tag on another commit, no origin/main, a
-# commit off main), --check-inputs, and, for a build, the archive's layout without a folder
+# Each case builds a fixture repository under a temporary directory: a Cargo.toml with a workspace
+# version, the licences and the README, a fake scripts/build-server.sh that writes the two server
+# binaries, and a PATH whose cargo writes the brood binary. The fake cargo builds brood only where
+# BROOD_EMBED_SERVER_DIR names the absolute folder that holds both servers already
+# (OPS-release-is-one-static-archive §10). It checks the refusals of --check-tag (a version not of
+# the form X.Y.Z, one that is not the workspace's, no tag, a tag on another commit, no origin/main,
+# a commit off main), --check-inputs, and, for a build, the archive's layout without a folder
 # brood-server/, its modes, and that SHA256SUMS checks it.
 #
 # Inputs: scripts/build-release.sh scripts/lib/ .agents/lib/

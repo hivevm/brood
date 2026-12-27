@@ -4,22 +4,25 @@
 - **Date:** 2026-12-20
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, every command that creates a Workspace from a Git URL or starts it again
-- **Supersedes:** [SEC-host-access-asked-for-urls](SEC-host-access-asked-for-urls.md)
 
 ## Context
 
 A repository cloned from a Git URL is not trusted with anything beyond its own Workspace (*Threats &
-Forbidden Actions*). The superseded ADR let its Definition mount a path of the host and read a
-variable of the host only where the user allows each by name. Two things stayed open:
+Forbidden Actions*). The specification forbids that Brood gives a Workspace a folder of the host or
+the value of a variable of the host because the `devcontainer.json` of a Git URL asks for it,
+without the user's instruction. Without a rule, such a Definition may bind any host folder that
+holds no login, such as `~/.ssh`, and read any variable of the host that is not known to hold one.
+On 2026-12-20 the maintainer decided to close that gap.
 
-- **A container that exists.** The superseded ADR said that its start asks for no permission. But
-  such a start fills variables of the host into what it runs, from the Definition as it is now. The
-  code asks for these, against the ADR's words.
+Two starts reach the host beside a new container:
+
+- **A container that exists.** Its mounts stay. But its start fills variables of the host into what
+  it runs, from the Definition as it is now.
 - **A clone in a host folder.** The container of a clone made by `--into` has that folder as its
-  source, so *Start* in the web UI names the folder. Brood then takes it for a local folder. An
-  agent in the Workspace can write an `initializeCommand` into the Definition. A test showed that
-  the next *Start* runs it on the host unasked, and fills in any variable. The specification forbids
-  both.
+  source, so *Start* in the web UI names the folder. Without a rule, Brood takes it for a local
+  folder. An agent in the Workspace can write an `initializeCommand` into the Definition. A test
+  showed that the next *Start* then runs it on the host unasked, and fills in any variable. The
+  specification forbids both.
 
 Forces:
 
@@ -107,10 +110,14 @@ None.
   read a later change of the Definition.
 - **Leave out the mount and start all the same** — as Brood does for a login. The Workspace would
   miss a folder its Definition needs, and fail later by a message that does not say why.
-- **Ask an existing container for nothing**, as the superseded ADR had it — an agent that changes
-  the start command would read every variable of the host at the next start.
-- **Take a clone in a host folder for a local one at each start**, as before — no question for a
-  folder the user chose. The user chose the place, and not what an agent writes into the Definition.
+- **Ask only a new container, and take a clone in a host folder for a local one at its start** — an
+  earlier decision held clauses 1 to 6 and 8 as they stand, and let the start of an existing
+  container ask for nothing, since its mounts stay. A clone in a host folder started by its folder
+  counted as a local folder, with no question for a folder the user chose. It did not stand. An
+  agent that changes the start command would read every variable of the host at the next start, and
+  the code asked for these against the decision's words. The user chose the place of the clone, and
+  not what an agent writes into its Definition: a test ran a written `initializeCommand` on the host
+  at the next *Start*.
 - **Tell the origin from the clone's `.git/config`** — it works without a container. An agent in the
   Workspace can change the file.
 - **Only *Start* in the web UI asks** — fewer questions at the command line. `brood up <folder>`
@@ -124,7 +131,7 @@ None.
 ## Sources / Prior art
 
 - Visual Studio Code, *Workspace Trust*: one question for a folder, and all of its Definition after
-  it, as [SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md) cites it —
+  it, as [SEC-logins-host-or-none](SEC-logins-host-or-none.md) cites it —
   <https://code.visualstudio.com/docs/editing/workspaces/workspace-trust>.
 - The options of Deno that allow one path or one variable by name, as known; the page was not opened
   for this record — <https://docs.deno.com/runtime/fundamentals/security/>.
@@ -136,8 +143,9 @@ None.
   Definition of its clone.
 - Negative / trade-offs: a clone in a host folder that started by its folder until now may be
   refused. The message holds the options to add.
-- Negative / trade-offs: the web UI offers no host ports at a start. Such a Workspace of a clone in
-  a host folder needs `brood up --allow-host-ports`, as one in the volume does already.
+- Negative / trade-offs: the host ports of a clone in a host folder need their permission at each
+  start, as one in the volume does, by the CLI's flag or the page's button
+  ([SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md)).
 - Negative / trade-offs: a container from before 0.7.0 whose clone Brood did not record still counts
   as a local folder's, until it is rebuilt.
 - Negative / trade-offs: a rebuild asks again, also for one's own repository.
@@ -147,15 +155,23 @@ None.
 
 Each test cites this ADR with a `Verifies:` marker.
 
-- Unit tests of `brood-core` refuse a bind, a volume named by an absolute path, and a variable in
-  each property that takes one. They check that the message names all of them at once, and no value.
-- They start with exactly what was allowed. They refuse a path below or above an allowed one, and
-  one that a symbolic link leads elsewhere.
-- They check that a trusted source and a permission of an earlier start allow nothing.
-- They refuse each variable of clause 9 at a start of a container that exists, and none that it
-  keeps from its creation.
-- They start the container of a clone by its folder, with the label, without it, and with a record
-  alone. They check that the `initializeCommand` does not run, and that no variable is filled in.
-- They check that the same folder without a container starts as a local one.
-- A test of the API checks the lists of the refusal, and one of the page checks that no entry is
-  checked.
+- The unit tests of `crates/brood-core/src/host_access.rs` and `crates/brood-core/src/workspace.rs`
+  cover these cases.
+  - They refuse a bind, a volume named by an absolute path, and a variable in each property that
+    takes one. The message names all of them at once, and no value.
+  - They start with exactly what was allowed. They refuse a path below or above an allowed one,
+    and one that a symbolic link leads elsewhere.
+  - They check that a trusted source and a permission of an earlier start allow nothing.
+  - They refuse each variable of clause 9 at a start of a container that exists. They refuse none
+    that it keeps from its creation.
+  - They start the container of a clone by its folder, with the label, without it, and with a
+    record alone. The `initializeCommand` does not run, and no variable is filled in.
+  - They check that the same folder without a container starts as a local one.
+- The unit tests of `crates/brood-core/src/rebuild.rs` rebuild a Git URL's clone in a host folder.
+  They find it asking for its permissions again, by its label or by its record.
+- The engine test `a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild` of
+  `crates/brood-cli/tests/git_sources.rs` finds the same on an engine.
+- Tests of the API (`crates/brood-api/tests/api.rs`) check the lists of the refusal, and a start by
+  folder asked as the Git URL that made its container.
+- Tests of the page (`crates/brood-api/tests/page/`) check that no entry of a refusal is checked, at
+  a start and at a rebuild.

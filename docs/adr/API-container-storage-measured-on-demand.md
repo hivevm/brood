@@ -12,8 +12,8 @@ of each volume. It does not show what a container itself holds on the disk. A ma
 fills up switches to `docker ps -s`. Builds and package installs in a Workspace or a Dev Container
 write many gigabytes there, and a stopped container keeps them.
 
-No goal of the specification names this storage. G-29 names the memory, G-31 the CPU and the memory
-of a foreign container, and G-32 the size of a volume.
+No goal of the specification names this storage. G-37 names the memory, G-38 the CPU and the memory
+of a foreign container, and G-39 the size of a volume.
 
 Forces:
 
@@ -160,14 +160,19 @@ None.
 
 Tests cite this ADR with a `Verifies:` marker:
 
-- A test of the Docker backend reads both numbers from the engine's answer, and leaves a missing
-  one empty.
-- A test of the API measures a Workspace and a foreign container through a fake Backend, a stopped
-  one included.
-- A test of the API answers `404` for a missing container and for one of the other endpoint, and
-  `502` for an engine that fails.
-- A test of the API counts the measurements of a fake Backend. The streams and the usage endpoints
-  cause none.
+- A test of the Docker backend (`crates/brood-core/src/docker.rs`,
+  `the_storage_reads_both_numbers_and_leaves_a_missing_one_empty`) reads both numbers from the
+  engine's answer, and leaves a missing one empty.
+- A test of the API (`crates/brood-api/tests/api.rs`,
+  `the_storage_of_one_container_is_measured_stopped_or_not`) measures a Workspace and a foreign
+  container through a fake Backend, a stopped one included.
+- A test of the API
+  (`a_storage_is_missing_for_a_container_of_the_other_kind_and_a_bad_gateway_when_it_fails`)
+  answers `404` for a missing container and for one of the other endpoint, and `502` for an engine
+  that fails.
+- A test of the API (`no_stream_and_no_usage_measures_a_storage`) counts the measurements of a
+  fake Backend. The streams and the usage endpoints cause none.
 
-**Not mechanically decidable:** clauses 5 and 6. The repository runs no test in a browser.
-The review of each change to the web UI checks when the UI measures and what it shows.
+**Not mechanically decidable:** clauses 5 and 6. No test of the page in a browser
+(`crates/brood-api/tests/page/`) covers them, so the review of each change to the web UI checks
+when the UI measures and what it shows.

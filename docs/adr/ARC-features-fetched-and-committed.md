@@ -8,7 +8,7 @@
 ## Context
 
 A definition may name a Feature from an OCI registry
-([API-subset-grown-by-accepted-adrs §8](API-subset-grown-by-accepted-adrs.md)).
+([API-definition-subset-grown-by-adrs §8](API-definition-subset-grown-by-adrs.md)).
 Its `install.sh` runs as root during an image build, and the Workspace starts from the image
 that results. The base image is the Definition's `image`, or the image Brood built from its
 Dockerfile ([ARC-images-built-from-dockerfile §6](ARC-images-built-from-dockerfile.md)).
@@ -30,8 +30,8 @@ Buildah.
 
 The installing container is also where the remote user takes the host user's IDs, before the
 first `install.sh`
-([ARC-host-ids-gated-per-engine §4](ARC-host-ids-gated-per-engine.md),
-[ARC-host-ids-gated-per-engine §7](ARC-host-ids-gated-per-engine.md)). The helpers that fetch and
+([ARC-host-ids-for-remote-user §4](ARC-host-ids-for-remote-user.md),
+[ARC-host-ids-for-remote-user §7](ARC-host-ids-for-remote-user.md)). The helpers that fetch and
 install bind no host path, so they keep the engine's SELinux separation
 ([SEC-selinux-off-and-no-relabel §3](SEC-selinux-off-and-no-relabel.md)).
 
@@ -54,7 +54,7 @@ We will fetch a Feature into a volume with an ORAS helper, and commit the contai
    `brood up` with the helper's message and leaves no subfolder behind.
 4. **Reading.** Brood must read the `devcontainer-feature.json` of each Feature and of its
    dependencies from the volume, through the engine's archive API. It must refuse what
-   [API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)
+   [API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)
    refuses before anything is installed.
 5. **Tag.** The derived image's tag is `brood-features:<hash>`, a SHA-256 over what it was
    built from. That is the base image's id, the container and remote users, and the digest and
@@ -134,7 +134,11 @@ None.
 
 ## Enforcement
 
-An integration test installs the GitHub CLI Feature into a Workspace and finds `gh` on its
-user's `PATH`. It then starts a second folder of an equal definition from the same image without
-a second install. Unit tests of `brood-core` check the tag's hash and the helper's commands. Both
-cite this ADR with a `Verifies:` marker.
+Each of these tests cites this ADR with a `Verifies:` marker:
+
+- The engine test in `crates/brood-cli/tests/workspaces.rs` installs the GitHub CLI Feature into a
+  Workspace and finds `gh` on its user's `PATH`. It then starts a second folder of an equal
+  definition from the same image without a second install.
+- The unit tests of `brood-core` in `crates/brood-core/src/features.rs` and
+  `crates/brood-core/src/workspace.rs` check the tag's hash and the helper's commands on the fake
+  Backend. They start from a tag that another start committed first.

@@ -697,7 +697,7 @@ pub fn host_user() -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-git-urls-cloned-by-helper G-4
+    //! Verifies: ARC-git-urls-cloned-by-helper G-6
     use super::*;
 
     #[tokio::test]

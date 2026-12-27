@@ -128,7 +128,7 @@ async fn next_notice(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with_the_tunnel() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let (client_end, server_end) = tokio::io::duplex(64 * 1024);
     let service = BroodService::new(brood_proto::PROTOCOL_VERSION, Identity::of_this_process());
     let server = tokio::spawn(brood_server::serve(server_end, service));
@@ -209,7 +209,7 @@ async fn named_ports_take_the_next_free_host_port_unless_required_and_close_with
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_exposed_on_an_address_is_served_there_alone_and_one_the_host_lacks_is_named() {
-    //! Verifies: API-daemon-exposes-app-ports G-42
+    //! Verifies: API-daemon-exposes-app-ports G-26
     let connection = connection().await;
     let inside = upper_server().await;
     let host = free_port();
@@ -261,7 +261,7 @@ async fn a_port_exposed_on_an_address_is_served_there_alone_and_one_the_host_lac
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_port_a_process_opens_is_served_until_it_stops_and_an_ignored_one_is_not() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let connection = connection().await;
     // Servers of the "Workspace": in this test, on this machine, so that the host port of each is
     // taken and the holder serves the next free one. The system gives neither port to another
@@ -386,7 +386,7 @@ async fn ask(client: &tokio::net::UdpSocket, host: u16, text: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let connection = connection().await;
     let (port, _echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
@@ -427,7 +427,7 @@ async fn a_udp_port_carries_each_host_clients_datagrams_and_answers_to_it() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_udp_port_a_process_binds_is_found_and_served() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let connection = connection().await;
     let (port, echo) = udp_echo().await;
     let rule = move |p: u16| Rule {
@@ -475,7 +475,7 @@ async fn a_udp_port_a_process_binds_is_found_and_served() {
 /// host's server, and one the host refuses is closed at once.
 #[tokio::test]
 async fn a_port_of_the_host_is_reached_from_the_container_and_a_refused_one_closes() {
-    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-27
     let host = upper_server().await;
     let inside = free_port();
     let connection = connection().await;

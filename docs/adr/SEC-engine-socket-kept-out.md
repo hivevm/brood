@@ -13,7 +13,7 @@ host with it: through the engine, a Workspace starts a container that binds a lo
 there.
 
 A Definition written for VS Code may mount the socket. Refused, its user edits a file that other
-tools read too, and the Workspace then starts as it would have without the mount. G-11 asks that
+tools read too, and the Workspace then starts as it would have without the mount. G-9 asks that
 such a Workspace start and that Brood name the mount it leaves out.
 
 A `DOCKER_HOST` in the Definition's `containerEnv` names a path in the container. Without the mount,

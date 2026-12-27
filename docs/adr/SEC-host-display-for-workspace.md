@@ -8,7 +8,7 @@
 ## Context
 
 A graphical program in a Workspace, such as a Tauri application opening its window through
-WebKitGTK, needs a display. G-26 asks that it show its windows on the host's display where the
+WebKitGTK, needs a display. G-28 asks that it show its windows on the host's display where the
 user, or a local folder's `devcontainer.json`, asks for it, and that a Workspace get no display
 otherwise.
 
@@ -19,9 +19,9 @@ client to its own windows. WebKit renders with the GPU where `/dev/dri` is prese
 software otherwise.
 
 Brood gives the container the user ids of the host
-([ARC-host-ids-gated-per-engine](ARC-host-ids-gated-per-engine.md)), so the host's sockets are
+([ARC-host-ids-for-remote-user](ARC-host-ids-for-remote-user.md)), so the host's sockets are
 the container user's own. A Definition from a Git URL is code nobody on the host has read
-([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md)). The
+([SEC-logins-host-or-none](SEC-logins-host-or-none.md)). The
 specification's *Threats & Forbidden Actions* forbid giving the host's display to a Workspace
 because the `devcontainer.json` of a Git URL asks for it, without the user's instruction.
 
@@ -95,10 +95,20 @@ These are the documents as known; the links were not opened again for this recor
 
 ## Enforcement
 
-Tests of `brood-core` in `crates/brood-core/src/display.rs` and
-`crates/brood-core/src/workspace.rs` create a container asked for the display, through a display
-of the test's own. They name a Definition's ask on a host without one. They build the container
-asked for the display: its binds, its variables, its devices and groups, and its label. They also
-find a Git URL's Definition alone asking for nothing. A test of `brood-devcontainer` in
-`crates/brood-devcontainer/src/brood.rs` reads `customizations.brood.display`. Each cites this ADR
-with a `Verifies:` marker.
+Each test below cites this ADR with a `Verifies:` marker.
+
+- Tests of `brood-core` in `crates/brood-core/src/display.rs` and
+  `crates/brood-core/src/workspace.rs` create a container asked for the display, through a display
+  of the test's own.
+  - They name a Definition's ask on a host without one.
+  - They build the container asked for the display: its binds, its variables, its devices and
+    groups, and its label.
+  - They find a Git URL's Definition alone asking for nothing, and a label of the image speaking
+    for no choice of the user.
+  - They start a container without the display as it is, and name the way to it.
+- Tests of `brood-core` in `crates/brood-core/src/rebuild.rs` carry the display over a rebuild, and
+  name its lack.
+- A test of `brood-devcontainer` in `crates/brood-devcontainer/src/brood.rs` reads
+  `customizations.brood.display`.
+- A test of `brood-api` in `crates/brood-api/tests/api.rs` tells a client whether a Workspace and
+  the host have a display.

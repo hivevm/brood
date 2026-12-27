@@ -12,8 +12,8 @@ The maintainer's projects keep how they build and start in `.vscode/tasks.json` 
 Vite server in the background. It then starts the program, and opens the host's browser once the
 output names its address (`serverReadyAction`). Outside VS Code a user types each command again.
 Brood runs a Workspace's task or launch configuration as a process Session, without a debugger,
-from the command line and the UI (G-28). It opens the host's browser where the output matches
-`serverReadyAction` (G-27).
+from the command line and the UI (G-23). It opens the host's browser where the output matches
+`serverReadyAction` (G-29).
 
 Most of the projects' launch configurations debug a Rust program built by `cargo`, through the
 CodeLLDB extension's `cargo` key. Others run a command in a terminal (`node-terminal`), or open a
@@ -137,11 +137,14 @@ These are the documents as known; the links were not opened again for this recor
 
 Unit tests of `brood-devcontainer` in `src/vscode.rs` read each part of the subset, substitute the
 variables, and refuse an unknown one and an unclosed one. They read each alias:
-`${workspaceRoot}`, `${/}`, `pwa-chrome`, and `pwa-msedge`. Tests of `brood-api` in `src/run.rs`
-and `tests/api.rs` use a Brood Server of the test's own. They run a task with its dependencies and
-a background task. They refuse an unknown and an unclosed variable before a dependency runs. They
-launch a `node-terminal` and a `cargo` configuration, and open the URL of `serverReadyAction`.
-Each cites this ADR with a `Verifies:` marker.
+`${workspaceRoot}`, `${/}`, `pwa-chrome`, and `pwa-msedge`. A unit test in `src/vars.rs` cuts a
+text into its pieces, an unclosed `${` among them, and joins them to the text again. Tests of
+`brood-api` in `src/run.rs` and `tests/api.rs` use a Brood Server of the test's own. They run a
+task with its dependencies and a background task. They refuse an unknown and an unclosed variable
+before a dependency runs. They launch a `node-terminal` and a `cargo` configuration, and open the
+URL of `serverReadyAction`. The unit tests in `crates/brood-api/src/lines.rs` cut a process's
+output into the lines that `background.endsPattern` and `serverReadyAction` match, a line split
+across chunks included. Each cites this ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** the tab `Run` of clause 7, checked by the review of each change
 to the web UI.

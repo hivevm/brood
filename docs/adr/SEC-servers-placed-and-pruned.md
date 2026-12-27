@@ -10,7 +10,7 @@
 
 Every Workspace needs a Brood Server whose version matches the client (G-1, G-2). The
 specification's *Threats & Forbidden Actions* forbid placing a Brood Server binary that does not
-match the version of the client that placed it. G-9 asks the same for a Dev Container without NUC,
+match the version of the client that placed it. G-7 asks the same for a Dev Container without NUC,
 whose Definition Brood does not own.
 
 Two ways bring a binary into a Dev Container:
@@ -30,7 +30,7 @@ comparison of digests would download the whole binary, several MB, on each tunne
 path names the digest of the client's binary is that binary, so one stat answers what a download
 would. Q-2 bounds `brood ping`, the first upload included, at 2 seconds.
 
-Each new build of `brood` that reaches a container leaves one more such folder there. G-20 asks that
+Each new build of `brood` that reaches a container leaves one more such folder there. G-3 asks that
 the folders no running Brood Server uses, and that arrived more than ten minutes before, go once
 Brood places or starts a server.
 
@@ -80,7 +80,7 @@ remove the folders of old ones by `brood-server prune`, run as root in the conta
 **Out of scope:**
 
 - where the client finds the binaries it carries, which
-  [OPS-server-built-static-beside-brood](OPS-server-built-static-beside-brood.md) decides;
+  [OPS-release-is-one-static-archive](OPS-release-is-one-static-archive.md) decides;
 - an owner of `/opt/brood` other than root;
 - the folders in a container Brood no longer starts;
 - the images that Brood derives, and the clones.
@@ -108,7 +108,7 @@ None.
 - **A sidecar container** — a second container per Workspace that shares its namespaces. It needs
   privileges the Workspace does not grant, and doubles what the engine manages.
 - **Keep every folder** — the folders of old builds pile up in each long-lived container, one per
-  build of `brood` that reached it, against G-20.
+  build of `brood` that reached it, against G-3.
 - **Remove from the host by an exec of `rm`** — needs a shell and `rm` in the container, which a
   `scratch`-based image does not have (Q-5), and the host cannot see which processes run.
 - **Let the Brood Server prune as its own user** — it runs as the remote user and cannot remove
@@ -141,7 +141,7 @@ None.
 - Positive: a tunnel to a container with its binary in place costs one stat, no download. Two builds
   of one version, as in development, lie apart and never overwrite each other.
 - Positive: a long-lived container keeps one folder per build in use, and those of the last ten
-  minutes (G-20).
+  minutes (G-3).
 - Positive: the prune needs nothing in the container but the binary Brood placed (Q-5).
 - Negative / trade-offs:
   - A binary truncated to the right size at the right path would be reused. The upload writes it

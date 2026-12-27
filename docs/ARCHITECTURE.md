@@ -75,7 +75,7 @@ The seven crates and the edges allowed between them are
   module
   `ports` reads the ports that listen from `/proc/net` once a second, and streams their changes
   by the call `WatchPorts`. Built static for musl
-  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). It knows
+  ([OPS-release-is-one-static-archive](adr/OPS-release-is-one-static-archive.md)). It knows
   no engine.
 - **brood-devcontainer** — the Definition: finds a source folder's `devcontainer.json`, strips its
   comments, substitutes its variables, and resolves the subset Brood interprets into a model. It
@@ -97,7 +97,7 @@ The seven crates and the edges allowed between them are
   from `BROOD_SERVER_DIR`, from the binaries its build script embedded where
   `BROOD_EMBED_SERVER_DIR` named them, as the release build does, or from the folder
   `brood-server/` beside `brood`
-  ([OPS-server-embedded-in-brood](adr/OPS-server-embedded-in-brood.md)). Its module
+  ([OPS-release-is-one-static-archive](adr/OPS-release-is-one-static-archive.md)). Its module
   `workspace` names Workspaces, starts each from its Definition, finds them by their labels, and
   removes them
   ([ARC-record-labels-in-one-module](adr/ARC-record-labels-in-one-module.md)).
@@ -110,7 +110,7 @@ The seven crates and the edges allowed between them are
   Claude Code's data with that folder's volume, and a kept folder whose Workspace is gone; its
   module `ending` guards a stop, a rebuild, and a removal while Sessions run. Both UIs call these,
   and no UI chains their parts
-  ([ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
+  ([ARC-start-removal-steps-shared](adr/ARC-start-removal-steps-shared.md)).
   Its module `rebuild` replaces a Workspace's container with one of its source and Definition as
   they are now, and its module `aside` keeps the old images while a rebuild without the cache
   builds them anew
@@ -125,7 +125,7 @@ The seven crates and the edges allowed between them are
   Features by a helper container and commits them into a derived image
   ([ARC-features-fetched-and-committed](adr/ARC-features-fetched-and-committed.md)), and its module
   `ids` gives the remote user of a host folder the host user's IDs
-  ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Its module
+  ([ARC-host-ids-for-remote-user](adr/ARC-host-ids-for-remote-user.md)). Its module
   `host_access` names each path and variable of the host a Git URL's Definition reaches, which a
   start allows only by name
   ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)). Its module `home`
@@ -210,11 +210,10 @@ The seven crates and the edges allowed between them are
   [`API.md`](API.md). Its module `after_start` takes the steps after a start, for the API's start
   and for `brood up` alike: it places the server, installs `gh` and Claude Code where the
   Workspace lacks them, brings an older Claude Code up to the host's copy
-  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and
-  runs the lifecycle
-  commands through a `Connection`
-  ([ARC-start-steps-in-one-place](adr/ARC-start-steps-in-one-place.md)); its module `lifecycle`
-  runs those commands
+  ([OPS-programs-current-from-host-copies](adr/OPS-programs-current-from-host-copies.md)), and runs
+  the lifecycle commands through a `Connection`
+  ([ARC-start-removal-steps-shared §7](adr/ARC-start-removal-steps-shared.md)); its module
+  `lifecycle` runs those commands
   ([SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md)). Its module
   `settings` reads and changes the user's settings for the page, the trusted sources among them
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)), and its
@@ -429,7 +428,7 @@ every connection shares
    Claude Code so, in the Workspace's folder, which the engine reports as the container's
    working directory.
 
-The files and processes services ride the same tunnel (G-7):
+The files and processes services ride the same tunnel (G-4):
 
 1. A path is absolute and holds no `..`. The server refuses any other path before it touches the
    file system. Reads, writes, and listings run on tokio's blocking threads; a file crosses in
@@ -463,7 +462,7 @@ The files and processes services ride the same tunnel (G-7):
    and are refused beside another choice, the collector and the pin of a host command come from
    the caller, and the settings fill in the rest. It then calls `workspace::start`, or
    `rebuild::rebuild` for a rebuild; each UI calls `after_start` next
-   ([ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
+   ([ARC-start-removal-steps-shared](adr/ARC-start-removal-steps-shared.md)).
    `workspace::start` takes the call's `workspace::Request`, which holds what the caller asked
    alone, beside the `settings::Filled` that the module `settings` makes of the settings: the
    default logins, the trusted sources, the default choice of git and the git profiles, the folder
@@ -570,7 +569,7 @@ The files and processes services ride the same tunnel (G-7):
    host folder on Linux, under a rootful engine or rootless Podman, the remote user first takes
    the host user's IDs there, by the script of the module `ids`; under rootless Podman the
    Workspace then runs in the user namespace `keep-id`
-   ([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)). Before it
+   ([ARC-host-ids-for-remote-user](adr/ARC-host-ids-for-remote-user.md)). Before it
    creates or starts the container, it creates a missing host folder of a login with the mode
    `0700`, so that the engine does not create it as root, and a missing `hosts.yml` of `gh`, empty,
    with the mode `0600`. A new container whose choice of git is not `none` is refused first where a
@@ -739,7 +738,7 @@ that names what went: `brood rm` exits non-zero with it, and the API answers `50
 module `claude_data` of `brood-api`, list the kept folders with their Workspace or none, and
 remove one whose Workspace is gone through `removal` too
 ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md),
-[ARC-start-removal-steps-in-core](adr/ARC-start-removal-steps-in-core.md)).
+[ARC-start-removal-steps-shared](adr/ARC-start-removal-steps-shared.md)).
 
 `brood stop <name> [--force]` asks and refuses in the same way. `workspace::stop` of `brood-core`
 then stops the container through the Backend, and keeps it and the file of the current Workspace.

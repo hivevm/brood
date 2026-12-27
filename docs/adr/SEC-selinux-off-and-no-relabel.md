@@ -18,16 +18,17 @@ Brood binds host paths into a Workspace's container in several places:
 - the workspace folder of a local folder's source (`workspaceMount`);
 - each bind of a host path in the Definition's `mounts`;
 - the shared logins, such as `~/.claude`
-  ([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md));
+  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md));
 - the host display's sockets and cookie
   ([SEC-host-display-for-workspace](SEC-host-display-for-workspace.md)).
 
 The helper container that clones a Git URL into a host folder binds that folder, too
-([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). A Feature's bind of a host path
-is refused ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)). A volume
+([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). A Feature's mount of a host
+path is refused
+([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)). A volume
 carries the label the engine gives it, which a container reads. A volume whose source is an absolute
 path is no such volume: the engine mounts that host path, with its own label, as it mounts a bind.
-[SEC-logins-chosen-per-workspace §4](SEC-logins-chosen-per-workspace.md) reads "a mount
+[SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md) reads "a mount
 from the host" in the same way.
 
 The engine offers two ways out:
@@ -54,7 +55,7 @@ source=/home/<user>/.claude,target=/home/vscode/.claude,type=bind,z
 ```
 
 Podman's `--mount` takes `z` and `Z` as short forms of `relabel=shared` and `relabel=private`.
-Docker's `--mount` takes none of the four. Brood refuses a mount option it does not read (G-11).
+Docker's `--mount` takes none of the four. Brood refuses a mount option it does not read (G-9).
 
 Forces:
 
@@ -72,7 +73,7 @@ Forces:
   tools read too, and the Workspace then starts as it would have with it. With `label=disable` the
   container reads the folder, and without SELinux the option has no effect.
 - The subset grows by an accepted ADR that says how Brood acts on the addition
-  ([API-subset-grown-by-accepted-adrs §6](API-subset-grown-by-accepted-adrs.md)).
+  ([API-definition-subset-grown-by-adrs §6](API-definition-subset-grown-by-adrs.md)).
 
 ## Decision
 
@@ -104,7 +105,7 @@ Where the engine reports SELinux, we will create each container that mounts a ho
    `label=disable` keeps its SELinux separation, and its user removes it to get the option.
 8. **Options.** A mount in the string form may carry `z`, `Z`, `relabel=shared`, or
    `relabel=private`. These options join the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md). This holds for
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md). This holds for
    `mounts`, for `workspaceMount`, and for the `mounts` of a Feature.
 9. **Relabel not applied.** Brood must not pass the option to the engine, for a bind and for a
    volume alike. Clauses 1 to 7 alone decide how a container reaches a host path under SELinux.
@@ -120,14 +121,14 @@ Where the engine reports SELinux, we will create each container that mounts a ho
     - a mount in the Definition of a Git URL, which Brood clones through the engine: before the
       image is pulled or built;
     - a Feature's mount: before the Workspace's container is created
-      ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
+      ([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)).
 
 **Out of scope:**
 
 - a switch in `customizations.brood` or on the command line to keep SELinux with host binds;
 - AppArmor, which confines by path and not by label;
 - the `securityOpt` a Feature asks for, which stays accepted and not applied
-  ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md));
+  ([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md));
 - macOS and Windows, whose engines run in a virtual machine of their own;
 - a relabel of any host path;
 - the object form of a mount, whose schema has no key for a relabel;
@@ -169,7 +170,7 @@ None.
   line is noise. The reading of the file would then depend on the engine, and a later move to
   another host would change what the same file reports.
 - **Accept every unknown mount option** — it ends this kind of report for good. An option that
-  changes what the container sees, such as a volume's subpath, would be lost unseen (G-11).
+  changes what the container sees, such as a volume's subpath, would be lost unseen (G-9).
 
 ## Sources / Prior art
 
@@ -231,8 +232,15 @@ A unit test of the Docker Backend in `crates/brood-core/src/docker.rs` finds SEL
 `name=selinux` among the engine's security options, and not in other entries. It cites this ADR with
 a `Verifies:` marker too. The unit test
 `a_volume_named_by_an_absolute_path_counts_as_a_host_path_and_a_named_one_does_not` in
-`crates/brood-core/src/lib.rs` gives a volume named by an absolute path `label=disable` and keeps
+`crates/brood-core/src/lib.rs` gives a volume named by an absolute path `label=disable`. It keeps
 SELinux for a named volume (clause 2).
+
+The engine test `a_workspace_writes_into_its_host_folder_under_selinux` in
+`crates/brood-cli/tests/workspaces.rs` writes into a bound host folder where the engine names
+SELinux (clause 1). It fails to write there from a container without `label=disable`.
+`scripts/check-integration.sh` runs it where the engine names SELinux, and its self-test
+`scripts/test-check-integration.sh` checks that it does so for Docker's form and Podman's. The
+engine test and the self-test cite this ADR with a `Verifies:` marker.
 
 Unit tests of `brood-devcontainer` in `src/mount.rs` read each of the four options of clause 8 and
 refuse each case of clause 11 by name. A test of `brood-core` in `src/workspace.rs` starts a

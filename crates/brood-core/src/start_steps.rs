@@ -1,6 +1,6 @@
 //! The steps before a start, for every UI alike: from what a caller asked and the settings to the
-//! call of `workspace::start` or `rebuild::rebuild` (ARC-start-removal-steps-in-core §1, §6). The
-//! steps after a start stay with `after_start` of brood-api (ARC-start-steps-in-one-place).
+//! call of `workspace::start` or `rebuild::rebuild` (ARC-start-removal-steps-shared §1, §6). The
+//! steps after a start stay with `after_start` of brood-api (ARC-start-removal-steps-shared §7).
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -229,7 +229,7 @@ pub async fn start<'b, B: Backend + 'b>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-start-removal-steps-in-core
+    //! Verifies: ARC-start-removal-steps-shared
     use super::*;
 
     fn no_env(_: &str) -> Option<String> {

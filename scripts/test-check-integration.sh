@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-integration.sh.
-# Verifies: OPS-rust-workspace-checked-by-nuc OPS-engines-gated-by-nuc
-# Verifies: SEC-selinux-off-and-no-relabel OPS-server-embedded-in-brood
+# Verifies: OPS-rust-workspace-checked-by-nuc OPS-engine-checks-gate-each-engine
+# Verifies: SEC-selinux-off-and-no-relabel OPS-release-is-one-static-archive
 #
-# Each case builds a directory under a temporary directory with a fake scripts/build-server.sh,
-# and a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts
-# the exit code and the key of the line that says why. The cases stand in
-# scripts/fixtures/check-integration.txt, which says its format: no engine, with
-# and without --require-engine (OPS-engines-gated-by-nuc §3, §4, §9); the server failing
-# to build; the ignored tests passing and failing (OPS-rust-workspace-checked-by-nuc §5); and
-# --idle, which runs the idle test alone where the default run skips it; the default run builds the
-# tests with the servers embedded (OPS-server-embedded-in-brood §5); and --checklist, which runs
-# Q-4's checklist alone, and the test that writes into a bound host folder where the fake 'docker
-# info' names SELinux, in Docker's form or in Podman's (SEC-selinux-off-and-no-relabel §1). The fake
-# cargo fails on arguments that do not say which of the runs it is.
+# Each case builds a directory under a temporary directory with a fake scripts/build-server.sh, and
+# a PATH whose cargo and docker are fakes. It runs the check against the directory and asserts the
+# exit code and the key of the line that says why. The cases stand in
+# scripts/fixtures/check-integration.txt, which says its format: no engine, with and without
+# --require-engine (OPS-engine-checks-gate-each-engine §3, §4, §10); the server failing to build;
+# the ignored tests passing and failing (OPS-rust-workspace-checked-by-nuc §5); and --idle, which
+# runs the idle test alone where the default run skips it; the default run builds the tests with the
+# servers embedded (OPS-release-is-one-static-archive §5); and --checklist, which runs Q-4's
+# checklist alone, and the test that writes into a bound host folder where the fake 'docker info'
+# names SELinux, in Docker's form or in Podman's (SEC-selinux-off-and-no-relabel §1). The fake cargo
+# fails on arguments that do not say which of the runs it is.
 #
 # Inputs: scripts/check-integration.sh scripts/lib/ .agents/lib/ scripts/fixtures/check-integration.txt
 #
@@ -77,7 +77,7 @@ while IFS= read -r line; do
   elif ((checklist)); then want_args='*"--test workspaces"*"--test git_sources"*"--no-fail-fast"*"--ignored --exact a_derived_image_"*"a_clone_in_the_volume_builds_"*'
   else want_args='*"--no-fail-fast -- --ignored --skip idle_tunnel"*'; fi
   folder_args='*"--test workspaces --locked -- --ignored --exact a_workspace_writes_into_its_host_folder_under_selinux"*'
-  # The ignored tests build brood with the servers embedded (OPS-server-embedded-in-brood §5).
+  # The ignored tests build brood with the servers embedded (OPS-release-is-one-static-archive §5).
   # shellcheck disable=SC2016 # $* and the variable are the fake script's own.
   printf '#!/usr/bin/env bash\n[[ "$*" == %s ]] && exit %s\n[[ "$*" == %s ]] || exit 9\n[[ "$*" != *"--skip idle_tunnel"* || "$BROOD_EMBED_SERVER_DIR" == */target/brood-server ]] || exit 7\nexit %s\n' \
     "$folder_args" "$folder" "$want_args" "$tests" > "$bin/cargo"

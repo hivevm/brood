@@ -903,7 +903,7 @@ On a Linux host, the Workspace's user takes the host user's UID and GID in the d
 that it writes into the bound folder. That holds for a source bound from a host folder, under a
 rootful engine or rootless Podman, where neither user is root. Rootless Podman then runs the
 container in the user namespace `keep-id`. Rootless Docker keeps the image's IDs
-([ARC-host-ids-gated-per-engine](adr/ARC-host-ids-gated-per-engine.md)).
+([ARC-host-ids-for-remote-user](adr/ARC-host-ids-for-remote-user.md)).
 
 Where the engine enforces SELinux, as on Fedora and RHEL, a container reads no host folder
 outside its own label. A Workspace whose container binds a host path then runs with the security

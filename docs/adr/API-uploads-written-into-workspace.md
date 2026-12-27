@@ -8,7 +8,7 @@
 ## Context
 
 A user of the web UI's Claude chat wants to show Claude Code a file of their own, such as a
-screenshot (G-8, G-10). Claude Code reads files in the Workspace, and the browser holds the file on
+screenshot (G-33, G-36). Claude Code reads files in the Workspace, and the browser holds the file on
 the host. The API reads files of a Workspace and writes none.
 
 Forces:
@@ -84,11 +84,14 @@ None.
 
 ## Enforcement
 
-Two tests of `brood-api` cite this ADR with a `Verifies:` marker:
+Three tests of `brood-api` cite this ADR with a `Verifies:` marker:
 
 - `an_upload_lands_under_the_uploads_folder_by_a_name_of_its_own` in `crates/brood-api/tests/api.rs`
   checks the folder, the name, the `.gitignore`, and the refusal past 20 MiB.
 - `no_two_uploads_get_one_time` in `crates/brood-api/src/lib.rs` checks that uploads stay apart.
+- `the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_over` in
+  `crates/brood-api/tests/page/mod.rs` runs the page in a headless Chromium. It checks that the
+  chat shows the files handed over.
 
 **Not mechanically decidable:** clauses 5 to 7. The review of a change to the API's writes checks
 them.

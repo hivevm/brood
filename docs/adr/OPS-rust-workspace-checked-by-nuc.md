@@ -4,7 +4,6 @@
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `scripts/check-build.sh`, `nuc.toml`, `.github/workflows/checks.yml`
-- **Supersedes:** [OPS-rust-workspace-without-protoc](OPS-rust-workspace-without-protoc.md)
 - **Role:** toolchain
 
 ## Context
@@ -20,7 +19,8 @@ forms, and two weigh here:
   holds that rule, so no further tool is needed for it.
 
 `rust-toolchain.toml` pins the stable release 1.100.1, released on 2026-11-25. The Dev Container has
-no container engine ([OPS-engines-gated-by-nuc §3](OPS-engines-gated-by-nuc.md)), so a plain
+no container engine
+([OPS-engine-checks-gate-each-engine §3](OPS-engine-checks-gate-each-engine.md)), so a plain
 `cargo test` there must pass without one.
 
 The client and the Brood Server speak gRPC over the Exec Tunnel
@@ -33,12 +33,9 @@ none, and a version that differs between machines changes the generated code.
 `tonic-prost-build` compiles from, so the build needs no binary outside Cargo. `brood-proto` uses
 `protox` 0.10.0 and `tonic-prost-build` 0.14.9.
 
-OPS-rust-workspace-without-protoc decided this. Its clause 4 has `scripts/check-all.sh` invoke the
-build script, and its clause 6 names `scripts/sensor-tests-kept.sh`. The template release v0.15.0
-removed both scripts. `nuc gate` runs the checks of `nuc.toml` instead
-([NUC-checks-run-by-nuc §2](NUC-checks-run-by-nuc.md)). So this ADR restates the decision whole.
-Clauses 1 to 8 keep their numbers, so that a citation of a clause moves by its identifier alone.
-Only clauses 4 and 6 change.
+`nuc gate` runs the template's list and the checks of `nuc.toml`, locally and in CI
+([NUC-checks-run-by-nuc §2](NUC-checks-run-by-nuc.md)). Its sensor `nuc sense tests-kept` lists
+the test files deleted and the skip markers added since the base.
 
 ## Decision
 
@@ -74,7 +71,7 @@ and hands its descriptors to `tonic-prost-build`.
 
 - mutation testing, duplication detection, and `cargo-deny`, which a design revision may add;
 - how the Brood Server is linked for its targets, which
-  [OPS-server-built-static-beside-brood](OPS-server-built-static-beside-brood.md) decides;
+  [OPS-release-is-one-static-archive](OPS-release-is-one-static-archive.md) decides;
 - checking the generated code into the tree.
 
 ## Latitude
@@ -84,8 +81,10 @@ and hands its descriptors to `tonic-prost-build`.
 
 ## Alternatives considered
 
-- **Keep OPS-rust-workspace-without-protoc as it reads** — no new record. Its clause 4 can never
-  hold again, since the runner it names is gone.
+- **The build script run by `scripts/check-all.sh`** — an earlier decision, with every other clause
+  as here: the runner invoked the build script with a `run` line, and the sensor of kept tests was
+  `scripts/sensor-tests-kept.sh`. It did not stand: the template release v0.15.0 removed both
+  scripts, and `nuc gate` runs the checks of `nuc.toml` in their place.
 - **One tool per kind from the start** — `cargo-deny`, jscpd, and cargo-mutants before any code
   showed which mistakes agents make here.
 - **The nightly channel** — unstable features such as artifact dependencies would let the CLI embed
@@ -126,11 +125,11 @@ and hands its descriptors to `tonic-prost-build`.
 ## Enforcement
 
 `scripts/test-check-build.sh`, `scripts/test-check-integration.sh`, and the structural test
-`crates/brood-cli/tests/crate_graph.rs` cite this ADR with a `Verifies:` marker from its acceptance
-on. The rule `checks/declared` holds the table against the gate step of `checks.yml`. The rule
+`crates/brood-cli/tests/crate_graph.rs` cite this ADR with a `Verifies:` marker. The rule
+`checks/declared` holds the table against the gate step of `checks.yml`. The rule
 `github/check-lists` holds the CI check `build` and the required checks of `CONTRIBUTING.md`
 together.
 
 The CI check `build` runs on a runner without `protoc`, and the build of `brood-proto` there is the
 test. The test `crates/brood-proto/tests/generated.rs` checks the generated service and cites this
-ADR with a `Verifies:` marker from its acceptance on.
+ADR with a `Verifies:` marker.

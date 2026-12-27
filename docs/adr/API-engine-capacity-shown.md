@@ -7,7 +7,7 @@
 
 ## Context
 
-The web UI shows what each container uses (G-29, G-31). Two numbers of the engine give that a
+The web UI shows what each container uses (G-37, G-38). Two numbers of the engine give that a
 measure: how many CPUs it offers, and how much space its disks have left. No goal of the
 specification names either.
 
@@ -198,18 +198,24 @@ None.
 
 Tests cite this ADR with a `Verifies:` marker:
 
-- A test of the API (`crates/brood-api/tests/api.rs`) answers the number of CPUs of a fake Backend.
-  It answers `null` where the engine reports none, and `502` for an engine that fails.
-- A test of the Docker backend reads the folders from the engine's answer. It finds the engine's own
-  alone, and containerd's beside it where the engine reports that store.
-- A test of the API answers the bytes of a temporary folder through a fake Backend. Two folders of
-  one file system make one entry.
-- A test of the API answers a folder that is not there with its path alone, and answers `502` for an
-  engine that fails.
-- A unit test reads the `upperdir` of `/` from the text of a `mountinfo`. It accepts one in the
-  engine's folder. It refuses one in another folder, and one in a folder whose name only starts the
-  same. It refuses a root that is no overlay.
-- A unit test gives up a read that hangs.
+- A test of the API (`crates/brood-api/tests/api.rs`,
+  `the_cpus_of_the_engine_are_answered_as_it_reports_them`) answers the number of CPUs of a fake
+  Backend. It answers `null` where the engine reports none, and `502` for an engine that fails.
+- Tests of the Docker backend (`crates/brood-core/src/docker.rs`) read the folders from the
+  engine's answer. One finds the engine's own alone, and containerd's beside it where the engine
+  reports that store. One finds no folder for an engine not reached through a Unix socket.
+- A test of the API
+  (`the_disks_of_the_engine_are_read_once_each_and_a_folder_that_is_not_there_has_no_numbers`)
+  answers the bytes of a temporary folder through a fake Backend. Two folders of one file system
+  make one entry. A folder that is not there has its path alone, and an engine that fails is
+  answered with `502`.
+- Unit tests of `crates/brood-api/src/disks.rs` read the `upperdir` of `/` from the text of a
+  `mountinfo`. They accept one in the engine's folder. They refuse one in another folder, and one
+  in a folder whose name only starts the same. They refuse a root that is no overlay, and read `/`
+  for a missing folder only where the root lies in it.
+- A unit test of `crates/brood-api/src/disks.rs` gives up a read that hangs, and does not start it
+  again until it ends.
 
-**Not mechanically decidable:** clauses 2, 3, and 9. The repository runs no test in a browser. The
-review of each change to the web UI checks what it shows and when it asks.
+**Not mechanically decidable:** clauses 2, 3, and 9. No test of the page in a browser
+(`crates/brood-api/tests/page/`) covers them, so the review of each change to the web UI checks
+what it shows and when it asks.

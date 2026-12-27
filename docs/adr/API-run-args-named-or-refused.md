@@ -19,7 +19,7 @@ maintainer use it, with five flags:
 A seventh project mounts a tmpfs with the option `tmpfs-mode` in `mounts`. Later, a project gave its
 tmpfs `rw,exec,nosuid,nodev,mode=1777`, and one passed `--security-opt label=disable`.
 Brood refuses every property and every run argument outside its subset
-([API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md), G-11).
+([API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md), G-9).
 
 Forces:
 
@@ -31,9 +31,9 @@ Forces:
 - **The host's network is shared whole.** A process in a Workspace with `--network=host` reaches
   each port on the host's loopback, a container daemon's TCP port included, where one listens there.
   Brood forwards no found port of such a Workspace
-  ([API-forwards-held-by-one-daemon §5](API-forwards-held-by-one-daemon.md)).
+  ([API-daemon-exposes-app-ports §5](API-daemon-exposes-app-ports.md)).
 - **A Workspace without limits takes the host.** An agent that compiles can take every CPU and all
-  the memory. `docker run` bounds a container by `--memory`, `--memory-swap`, and `--cpus`, and G-23
+  the memory. `docker run` bounds a container by `--memory`, `--memory-swap`, and `--cpus`, and G-12
   asks that these limits hold.
 - **A flag of a tmpfs changes what runs.** Docker mounts such a tmpfs with `noexec`, `nosuid`, and
   `nodev` where the argument names no opposite, and Podman documents the same. A build that starts a
@@ -48,7 +48,7 @@ Forces:
 - **A Definition must not lower its own separation.** The threats trust a Git URL's Definition with
   nothing beyond its own Workspace, and `seccomp=unconfined` takes a wall away. Brood accepts
   `securityOpt` of a Feature, does not apply it, and names it
-  ([API-subset-grown-by-accepted-adrs §11](API-subset-grown-by-accepted-adrs.md)).
+  ([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)).
 
 On 2026-12-18 the maintainer chose to accept `--security-opt` without its effect, and to keep
 refusing the other flags that Brood does not apply.
@@ -59,7 +59,7 @@ We will apply a named list of run arguments, limits of resources among them, rea
 without applying it, and refuse every other.
 
 1. **Subset.** `runArgs` is in the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md), as a list of
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md), as a list of
    strings. A flag takes its value after `=` or as the next element. Variables are substituted in
    each element, as clause 4 of that ADR says.
 2. **The list.** Brood must interpret these flags:
@@ -139,7 +139,7 @@ None.
 - **Accept only `exec`, and drop the rest as defaults** — `rw`, `nosuid`, and `nodev` are the
   defaults today. The reading would then rest on defaults that each engine may change.
 - **Pass every option on unread** — the engine would refuse an unknown one only after the image is
-  pulled, in its own words, and the engines accept different sets (G-11).
+  pulled, in its own words, and the engines accept different sets (G-9).
 - **Let the last flag of a pair win, as Docker does** — the same file would start on Docker and fail
   on Podman (Q-4).
 - **Refuse `--security-opt`** — the user edits a file that VS Code reads too, and the Workspace then

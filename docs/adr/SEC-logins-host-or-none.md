@@ -4,55 +4,18 @@
 - **Date:** 2026-12-24
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, `crates/brood-server/`, `crates/brood-client/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code
-- **Supersedes:** [SEC-logins-given-from-host](SEC-logins-given-from-host.md)
 
 ## Context
 
-[SEC-logins-given-from-host](SEC-logins-given-from-host.md), accepted on 2026-12-22, gives each
-program's login in a new Workspace from the host or not at all. Release 0.9.1 changed two of its
-checks. On 2026-12-23 the maintainer chose both fixes, and pull request #121 merged them:
-
-- **A mount that reaches a login is the home's rule's.** The check of such a mount for a login
-  withheld, `refuse_ways` in `crates/brood-core/src/claude.rs`, is gone. The home's rule runs
-  before the logins, and it refused first every mount that check would refuse, whatever the
-  choice ([SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md)). Its refusal
-  names no `--logins`, and the API's carries no field `logins`.
-- **The clones are checked whatever the logins.** A Git URL's mount of a host path that reaches
-  other clones passed under the choice `host`, since that choice gave the whole home. No Workspace
-  mounts the home now, so that reason went. A folder of clones outside the home, such as one
-  `start.cloneInto` names, passed under `host`.
-
-The old ADR's clause 4 still names the mounts and the field `logins` for them, and its clause 17
-still reads "Where the choice is not `host`". This ADR states the decision whole, as the code does
-it now. Every clause keeps its number. Clause 4 refuses a variable of a login, and leaves a mount
-to the home's rule. Clause 17 checks the clones whatever the choice. Clauses 1, 6, and 17 say how
-paths compare, and what keeps the folder `brood` from a Workspace, without clause 4's mounts.
-Nothing else of the decision changes. What follows is the context of the old ADR.
-
-[SEC-logins-one-source-per-program](SEC-logins-one-source-per-program.md), accepted on
-2026-12-22, gives each program's login from one source: the host, a profile, or none. On the
-same day the maintainer changed four points of it:
-
-- **The profiles go, for both programs.** A Workspace gets the host's login of Claude Code and of
-  `gh`, or none of it. A profile had to be signed into anew, and no second account is wanted.
-- **`gh` follows the project.** A project with a remote on GitHub gets the login of `gh` by default.
-  One without such a remote gets none by default. The user may turn it on, in the settings or at
-  the start.
-- **The settings of each program stand apart.** Claude Code's login and that of `gh` are two keys.
-  The settings of git are a third topic, which
-  [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md) decides apart from GitHub.
-- **The start form offers `gh`'s login.** It is a switch now, no choice of an account. So the
-  reason the start form lost its logins on 2026-12-20, an account where the user thinks of tools,
-  no longer holds for `gh`.
-
-[SEC-logins-given-from-host](SEC-logins-given-from-host.md) stated that decision whole. Clauses 1
-to 17 kept their numbers, also where their text changed. Clause 18 was new. *Consequences* gives
-the map of each clause that changed then.
+Claude Code and `gh` run in each Workspace (G-33). G-30 asks that the user give a new Workspace
+the login of each program from the host or not at all, in the settings or at the start. The login
+of `gh` may follow whether a local folder has a GitHub remote. A Git URL gets none, unless the user
+listed its source as trusted and Brood made and recorded the clone.
 
 Forces:
 
-- **Claude Code and `gh` run in each Workspace** (G-8, G-34). The host's own folders for both are
-  `~/.claude` and `~/.config/gh`. They hold the user's full access to Claude and GitHub, and the
+- **The host's folders hold the user's full access.** The host's own folders for both programs are
+  `~/.claude` and `~/.config/gh`. They hold the user's access to Claude and GitHub, and the
   settings and transcripts of every project beside it.
 - **A login is a file every process can read.** Whatever runs in a Workspace with a login, an agent
   included, can read it and send it away (*Threats & Forbidden Actions*).
@@ -78,33 +41,41 @@ Forces:
   agent in a Workspace can rewrite its own clone's `origin`. A Definition that mounts the whole
   volume `dc-projects` reaches every clone.
 - **A mount cannot change later.** The engine sets the mounts of a container when it creates it.
-- **Older records name profiles.** A label `brood.logins`, the setting `logins.default`, and a
-  trusted entry may name a profile that an older Brood made. Read as the host's login, such a name
-  would widen what a Workspace gets. The maintainer decided on 2026-12-22 that the containers and
-  settings of an older Brood need not work on: Brood refuses them, and a rebuild or a new value
-  makes them anew.
+- **Older records name profiles.** An earlier decision kept profiles of logins. A label
+  `brood.logins`, the setting `logins.default`, and a trusted entry may name a profile that an
+  older Brood made. Read as the host's login, such a name would widen what a Workspace gets. The
+  maintainer decided on 2026-12-22 that the containers and settings of an older Brood need not work
+  on: Brood refuses them, and a rebuild or a new value makes them anew.
 - **Claude Code's data grows.** Its transcripts and caches of every project lie in one folder
-  beside the login. The proposed
-  [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md) is to keep them apart
-  for each Workspace. It binds them over the host's folder, which stays the base, so that the
-  login and its lock stay one.
+  beside the login. [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md)
+  keeps them apart for each Workspace. It binds them over the host's folder, which stays the base,
+  so that the login and its lock stay one.
 - **Another ADR refuses more mounts.**
-  [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md) refuses each mount of a
-  Definition into the home but named folders, whatever the logins. It refuses each mount that
-  meets a login's folder too, wherever it lies. So clause 4 refuses no mount itself.
+  [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) refuses each mount of
+  a Definition into the home but the Workspace folder and Brood's own mounts, whatever the logins.
+  It refuses each mount that meets a login's folder too, wherever it lies. So clause 4 refuses no
+  mount itself.
 
-The maintainer decided these points on 2026-12-19, 2026-12-20, and 2026-12-22:
+The maintainer decided these points on 2026-12-19, 2026-12-20, 2026-12-22, and 2026-12-23:
 
 - The settings hold Claude Code and GitHub apart, each with its login, and git apart from both.
-- A Workspace gets each program's login from the host, or none.
+  [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md) decides git.
+- A Workspace gets each program's login from the host, or none. No profile is kept: a profile had
+  to be signed into anew, and no second account is wanted.
 - The login of `gh` is a writable bind of the host's `hosts.yml` alone, so that a renewal reaches
   each place, and each Workspace keeps its own `config.yml`.
-- The start form offers the switch of `gh` for a local folder and for a trusted Git URL.
-- A container whose label names a profile may be rebuilt with a choice of the call.
 - A local folder's default for `gh` follows its remote on GitHub, and the user may change it.
+- The start form offers the switch of `gh` for a local folder and for a trusted Git URL. It is a
+  switch, no choice of an account.
+- A container whose label names a profile may be rebuilt with a choice of the call.
 - A trusted entry names one repository or all repositories of an owner, each with its own choice.
 - The trust covers logins alone, and the CLI and the web UI both change the list.
 - In the web UI, a Git URL gets a login by the list of trusted sources alone.
+- A mount that reaches a login is the home's rule's, under every choice. Its refusal names no
+  `--logins`, and the API's carries no field `logins`. Pull request #121 made this so for release
+  0.9.1.
+- The clones of other repositories are checked whatever the logins. Before release 0.9.1, a folder
+  of clones outside the home, such as one `start.cloneInto` names, passed under the choice `host`.
 
 ## Decision
 
@@ -182,10 +153,10 @@ mounts.
    - The API's refusal must name each such program, `claude` or `gh`, in its field `logins`. A
      client tells this refusal by that field.
    - The home's rule refuses each other way to the login by a mount, whatever the choice
-     ([SEC-home-reached-by-named-folders §1](SEC-home-reached-by-named-folders.md) to
-     [SEC-home-reached-by-named-folders §4](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md) to
+     [SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
    - That refusal names no `--logins`, and the API's carries no field `logins`
-     ([SEC-home-reached-by-named-folders §8](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §8](SEC-host-paths-as-kernel-resolves.md)).
 5. **Kept.** A Workspace keeps the mounts its container was created with. A start of an existing
    container changes none, whatever it is asked. The label `brood.logins` on the container names the
    choice it was created with. A changed setting or trusted entry changes no container that exists.
@@ -200,7 +171,7 @@ mounts.
      container.
    - Brood must allow a rebuild of such a container whose call names a choice. The new container
      gets that choice, and the label names it.
-   - [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md) refuses a start of a
+   - [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) refuses a start of a
      container that mounts into the home, until it is rebuilt. That refusal holds beside this
      clause.
    - Brood must refuse a start of a container created with the mount of an older Brood, until it is
@@ -208,14 +179,14 @@ mounts.
    - Brood tells such a mount by its source, on a container without the label `brood.claudeData` of
      [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md).
    - This refusal works as
-     [SEC-home-reached-by-named-folders §5](SEC-home-reached-by-named-folders.md) says. It holds in
+     [SEC-host-paths-as-kernel-resolves §5](SEC-host-paths-as-kernel-resolves.md) says. It holds in
      place of this clause, for these mounts alone.
 6. **No profiles.** Brood keeps no profile of logins.
    - Brood must not make, list, choose, or mount a profile.
    - Brood must not read, change, or remove the folder `brood/logins` of the host user's
      configuration, where an older Brood kept its profiles.
    - The home's rule keeps it from every Workspace, as part of the folder `brood`
-     ([SEC-home-reached-by-named-folders §4](SEC-home-reached-by-named-folders.md)).
+     ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
 7. **Default.** Two settings give a local folder's new Workspace its default, one for each
    program:
    - `logins.claude` is `on` or `off`. Unset, it is `on`.
@@ -329,10 +300,10 @@ mounts.
       or of another recorded clone. The same holds for the folder around its own clone and for the
       one `start.cloneInto` names.
     - No Workspace mounts the home under any choice
-      ([SEC-home-reached-by-named-folders §1](SEC-home-reached-by-named-folders.md)).
+      ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md)).
     - The home's rule keeps `clones.json` from a Workspace, as it lies in the folder `brood` of the
       host user's configuration
-      ([SEC-home-reached-by-named-folders §4](SEC-home-reached-by-named-folders.md)).
+      ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
 18. **A GitHub remote.** For `logins.gh` `auto`, Brood looks for a GitHub remote of the local
     folder.
     - Brood must read each `remote.<name>.url` and `remote.<name>.pushurl` of the repository that
@@ -357,7 +328,7 @@ mounts.
 - git's configuration, its user, and `gh` as git's credential helper, which
   [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md) decides;
 - other mounts into the home, and each mount that reaches a login's folder, which
-  [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md) decides;
+  [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) decides;
 - a GitHub Enterprise host, which `auto` does not find, and an alias of `~/.ssh/config` for
   `github.com`: the user sets `on`;
 - a default for all Git URLs, and a choice made by a `devcontainer.json`;
@@ -377,12 +348,41 @@ None.
 
 ## Alternatives considered
 
+- **One choice for both programs, from the host, a profile, or none** — an earlier decision, of
+  2026-12-19. A profile was a pair of folders under `brood/logins/<name>` that the user signed
+  into inside a Workspace. Under `host`, Brood kept a Definition's own mount of a login and added
+  its own beside it. Under `none`, Brood refused each Definition that reached a login. It did not
+  stand: a Workspace that needed `gh` alone got Claude Code's login too, and each NUC project was
+  refused without its login, so the safe choice was the one that did not start.
+- **The trusted sources as a decision of their own** — an earlier decision, of 2026-12-19, gave a
+  Git URL the choice of a trusted entry, for a clone Brood made and recorded. It checked the clones
+  of other repositories only where the choice was not `host`, since a Workspace with the host's
+  logins could mount the whole home. It did not stand: it defined an entry's choice by a grammar
+  that was replaced twice since, with no source for each program. Clauses 14 to 17 carry its rules.
+- **A choice for each program, with a switch for each in the start dialog** — an earlier decision,
+  of 2026-12-20. A word `host`, `none`, or a profile, followed by `:claude` or `:gh`, gave that
+  program's login alone. Brood put its login in place of what the Definition mounts, and warned. It
+  did not stand: the host's login of Claude Code beside a profile's token of GitHub was no choice.
+  The dialog asked for an account where the user thinks of tools.
+- **A source for each program, and no logins in the start dialog** — an earlier decision, of
+  2026-12-20. `host:claude,work:gh` gave each program its own source, and the start dialog asked
+  only which programs to install. It did not stand: G-30 lets the user choose at the start, and the
+  trusted sources still read the older grammar. A design revision restated both in one decision.
+- **One source for each program: the host, a profile, or none** — an earlier decision, of
+  2026-12-22, which stated the source for each program and the trusted sources whole. It did not
+  stand: the maintainer dropped the profiles, made `gh` follow the project's GitHub remote, set
+  the two programs apart in the settings, and gave the start form a switch of `gh`.
+- **The host's login or none, with the logins' own refusal of a mount** — an earlier decision, of
+  2026-12-22, this decision before release 0.9.1. A withheld login refused each mount that reached
+  it, naming `--logins` and the field `logins`. The clones of other repositories were checked only
+  where the choice was not `host`. It did not stand: the home's rule refused first each mount that
+  refusal would refuse, under every choice. A folder of clones outside the home passed under
+  `host`, although no Workspace mounts the home any more.
 - **Keep the profiles of `gh`** — a second GitHub account for some repositories. The maintainer
   wants none, and each profile is signed into anew.
 - **Keep the profiles of Claude Code alone** — its transcripts and settings stay apart from the
-  host's. The proposed
-  [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md) keeps the data apart
-  for each Workspace, and the login stays one.
+  host's. [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md) keeps the
+  data apart for each Workspace, and the login stays one.
 - **Bind `hosts.yml` read-only** — no process in a Workspace can change the host's login. But
   `gh auth login` and `gh auth refresh` then fail inside it. The user leaves the Workspace for the
   host to renew a token.
@@ -430,6 +430,9 @@ None.
   in a repository nobody on the host read runs with the host's access to Claude and GitHub.
 - **The question at each start of a Git URL** — an earlier decision. The user confirms it for each
   repository of their own until they no longer read it.
+- **Remember the consent for one repository** — nobody writes a pattern, and nothing new is trusted
+  unseen. An owner with many repositories answers once for each. An entry without `*` does the
+  same.
 - **Single repositories alone, without `*`** — the narrowest list, with one entry for each
   repository.
 - **A trusted source counts as a local folder** — one rule for both, but its `initializeCommand`
@@ -440,8 +443,13 @@ None.
   `.git/config` of its clone.
 - **Record the clone's place in place of a mark** — no mark in the clone. But Docker and Podman each
   have a volume `dc-projects`, and a place in one would pass for the same place in the other.
+- **Clone anew at each start of a trusted URL** — no record at all, but work not pushed is lost.
 - **Keep the Definition's mounts, or refuse a Definition that mounts a withheld login** — earlier
   decisions. The maintainer wants one rule for where a login comes from.
+- **The user sets `CLAUDE_CONFIG_DIR` and `GH_CONFIG_DIR` before `brood`** — it works for one
+  account at a time. A Definition that binds `~/.claude` is refused then, as two mounts meet.
+- **Brood runs the login on the host** — it needs `claude` and `gh` there, which a host without them
+  does not have.
 - **Refuse a login's file by its path** — no change of the Brood Server. A symbolic link in the
   Workspace gets around it.
 - **Tokens in a settings file, given as variables, or copied** — whoever asks the engine about the
@@ -453,8 +461,6 @@ None.
 
 ## Sources / Prior art
 
-- [SEC-logins-one-source-per-program](SEC-logins-one-source-per-program.md), whose clauses this ADR
-  restates.
 - GitHub CLI, `gh help environment`: `GH_CONFIG_DIR`, `XDG_CONFIG_HOME`, and the variables of a
   token — <https://cli.github.com/manual/gh_help_environment>.
 - go-gh, `pkg/config/config.go`: `writeFile` opens the file with `O_RDWR|O_CREATE|O_TRUNC` and the
@@ -475,32 +481,40 @@ None.
   <https://git-scm.com/docs/git-config>.
 - Git, *GIT URLS*: the forms `https://`, `ssh://`, and `user@host:path` —
   <https://git-scm.com/docs/git-clone#_git_urls>.
+- Git, `safe.directory`: a list of the user's alone, which a repository cannot change, where a
+  trailing `/*` covers the repositories below — <https://git-scm.com/docs/git-config>, read on
+  2026-12-19.
+- Visual Studio Code, *Workspace Trust*: a trusted parent folder covers its subfolders —
+  <https://code.visualstudio.com/docs/editing/workspaces/workspace-trust>, read on 2026-12-19.
+- GitHub Codespaces, *GPG verification*: a selected list of trusted repositories is recommended over
+  all —
+  <https://docs.github.com/en/codespaces/managing-your-codespaces/managing-gpg-verification-for-github-codespaces>,
+  read on 2026-12-19.
 - The XDG Base Directory Specification, `$XDG_CONFIG_HOME` —
   <https://specifications.freedesktop.org/basedir-spec/latest/>.
-- The code that decides the logins, read on 2026-12-22: `crates/brood-core/src/profiles.rs`,
+- The code that decides the logins: `crates/brood-core/src/logins.rs`,
   `crates/brood-core/src/claude.rs`, `crates/brood-core/src/settings.rs`,
-  `crates/brood-core/src/trust.rs`, `crates/brood-core/src/workspace.rs`,
+  `crates/brood-core/src/trust.rs`, `crates/brood-core/src/clones.rs`,
+  `crates/brood-core/src/home.rs`, `crates/brood-core/src/workspace.rs`,
   `crates/brood-api/src/logins.rs`, and `crates/brood-cli/src/main.rs`.
-- The maintainer's decisions of 2026-12-22.
-- [SEC-logins-given-from-host](SEC-logins-given-from-host.md), whose clauses this ADR restates.
-- The code read on 2026-12-24, at release 0.9.1: `crates/brood-core/src/claude.rs`,
-  `crates/brood-core/src/home.rs`, and `crates/brood-core/src/workspace.rs`, with the commits of
-  `git log version/0.9.0..version/0.9.1`.
-- The maintainer's choices of 2026-12-23 on the fixes of release 0.9.1, merged with pull request
-  #121.
+- The commits of `git log version/0.9.0..version/0.9.1`, read on 2026-12-24, and pull request #121.
+- The maintainer's decisions of 2026-12-19 to 2026-12-23.
 
 ## Consequences
 
 - Positive: a Workspace has no login to sign into anew. A renewal on the host, or in any Workspace,
   reaches each Workspace with that login.
 - Positive: a project not on GitHub gets no login of `gh` unless the user asks.
-- Positive: the module of profiles, its commands, and its endpoints go, and so does the removal of
-  a profile in use.
+- Positive: Brood keeps no profiles, and so no command, endpoint, or removal of one.
 - Positive: no older record widens a login. A profile it names is refused.
-- Negative / trade-offs: each Workspace with a login holds the user's full access to that program.
-  A token with few rights for one repository is no longer possible.
 - Positive: each Workspace keeps its own `config.yml` of `gh`. No alias, editor, pager, or browser
   of one reaches the host or another Workspace.
+- Positive: a NUC project of a trusted owner starts by its URL without a further option. The
+  question that remains is for a source the user has not named, where it matters.
+- Positive: one rule refuses each mount that reaches a login, under every choice. A client finds
+  the field `logins` on a refusal of a variable alone.
+- Negative / trade-offs: each Workspace with a login holds the user's full access to that program.
+  A token with few rights for one repository is not possible.
 - Negative / trade-offs: any process of a Workspace with `gh`'s login can rewrite `hosts.yml`, or
   sign the host out.
 - Negative / trade-offs: it can also set `hosts.<host>.api_host`. go-gh routes each API request of
@@ -513,8 +527,8 @@ None.
 - Negative / trade-offs: the host's aliases and `gh config` settings do not reach a Workspace.
 - Negative / trade-offs: each Workspace whose container an older Brood created with the whole
   folder of `gh` or of Claude Code is rebuilt once. Until then it does not start.
-- Negative / trade-offs: a container whose label names a profile no longer starts. The user
-  rebuilds it with a choice, or removes it with `brood rm`.
+- Negative / trade-offs: a container whose label names a profile does not start. The user rebuilds
+  it with a choice, or removes it with `brood rm`.
 - Negative / trade-offs: a settings file that names a profile, in `logins.default` or a trusted
   entry, is refused until the user changes that value. A `logins.default` of `none` no longer
   withholds the logins.
@@ -523,151 +537,99 @@ None.
   that `insteadOf` makes. The user sets `on` for them.
 - Negative / trade-offs: an agent can add a GitHub remote to a local folder, and the next new
   Workspace of that folder gets `gh`'s login.
-- Negative / trade-offs: the web UI's start form now offers a choice of a login again, for `gh`.
-- Negative / trade-offs: everything the superseded ADR accepted as a trade-off of the trusted
-  sources, the clones, and the mounts stays.
-- Negative / trade-offs: a Git URL whose Workspace gets the host's logins no longer mounts a host
-  folder of other clones. Under the choice `host`, the home gave such a folder once, but no
-  Workspace mounts the home now.
-- Positive: one rule refuses each mount that reaches a login, under every choice. The refusal of a
-  login withheld by a mount is gone, and so is its field `logins`. A client finds the field on a
-  refusal of a variable alone.
-
-The clauses of SEC-logins-one-source-per-program, and those of SEC-logins-given-from-host:
-
-| Old clause | New clause | What changed |
-|---|---|---|
-| 1 | 1 | a mount's source is compared as clause 4 says |
-| 2 | 2 | the sources are `host` and `none`; another word is refused |
-| 3 | 3 | `gh` by `hosts.yml` alone; Claude Code's folder is a base for another ADR |
-| 4 | 4 | Claude Code's own data folder; old profiles; every link resolved; other refusals |
-| 5 | 5 | a label that is no choice refused, rebuilt with a choice; old whole-folder mounts refused |
-| 6 | 6 | no profiles; the old folder is not read |
-| 7 | 7 | two keys, `logins.claude` and `logins.gh`; `logins.default` is not read |
-| 8 | 8 | the sentence on a profile goes |
-| 9 | 9 | sign-in, renewal, switch, and logout on the host or in a Workspace |
-| 10 | 10 | nothing |
-| 11 | 11 | `brood logins` keeps `trust` and `untrust` alone |
-| 12 | 12 | two keys; the switch of `gh`, also for a trusted Git URL; an entry's preset |
-| 13 | 13 | nothing |
-| 14 | 14 | an entry that names a profile is a value not allowed |
-| 15, 16 | 15, 16 | nothing |
-| 17 | 17 | the sentence on a mount of the home now cites SEC-home-mounted-by-named-folders §1 |
-| — | 18 | new: the GitHub remote |
-
-This ADR keeps each clause of SEC-logins-given-from-host under its number, and changes clauses 1, 4,
-6, and 17 alone. *Context* says how:
-
-| Clause | What changed |
-|---|---|
-| 1 | it says how a mount's source compares, in place of clause 4's mounts |
-| 4 | a variable of a login alone; a mount is the home's rule's, without the field `logins` |
-| 6 | the home's rule keeps the folder `brood/logins` from a Workspace |
-| 17 | the clones are checked whatever the choice; the home's rule keeps `clones.json` |
-
-What moved with SEC-logins-given-from-host, on its acceptance:
-
-- In the same change, the proposed
-  [API-settings-file-with-program-keys](API-settings-file-with-program-keys.md) supersedes
-  [API-settings-file-of-named-keys](API-settings-file-of-named-keys.md). It lists `logins.claude`
-  and `logins.gh`, and cites clause 14 here for the trusted sources.
-- In the same change, the proposed
-  [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md) decides what lies over
-  Claude Code's base, and its data folder where the login is withheld.
-- In the same change, the proposed
-  [SEC-home-mounted-by-named-folders](SEC-home-mounted-by-named-folders.md) keeps the home from
-  every Workspace, and [SEC-git-config-given-read-only](SEC-git-config-given-read-only.md) decides
-  git apart from GitHub.
-- Follow-up, a draft of the specification for the human: G-34 says "from the host or from a
-  profile, a source for each program". It would say "from the host or none, for each program", and
-  name the default of `gh` by its remote.
-- Follow-up: the glossary's entry *Profile* goes, by the change that accepts this ADR.
-- Follow-up: `docs/ARCHITECTURE.md` names the module `profiles` and the profile endpoints.
-- Follow-up: a broker that keeps the tokens on the host, and a check of a container's binds before
+- Negative / trade-offs: an entry with `*` trusts repositories that do not exist yet. Whoever may
+  create one under that owner, or push to one, can write a Definition that reaches the login.
+- Negative / trade-offs: the user confirms an entry once and reads no later change of the
+  Definition. An agent in a trusted repository's own Workspace can change its Definition, and the
+  next new container of that clone starts by the changed one.
+- Negative / trade-offs: a clone without a mark starts without a login, until the user names
+  `--logins` or Brood clones it anew.
+- Negative / trade-offs: a Git URL's Definition that mounts the whole volume `dc-projects`, as one
+  written for VS Code may, does not start.
+- Negative / trade-offs: a Git URL's Definition may still bind folders of the host outside the
+  home. One that binds an engine's own files can reach any clone. One that binds a folder first
+  named by `--into` later can reach the clones made there.
+- Negative / trade-offs: a bind from within a clone on the host is resolved by the engine at each
+  start of the container. An agent can put a symbolic link there meanwhile.
+- Negative / trade-offs: an entry names no user of an `ssh` URL. On a host where a path lies in the
+  user's home, the same entry covers each user's repository.
+- Negative / trade-offs: the web UI's start form offers a choice of a login, for `gh`.
+- Negative / trade-offs: a Git URL whose Workspace gets the host's logins mounts no host folder of
+  other clones.
+- Follow-ups: a broker that keeps the tokens on the host, and a check of a container's binds before
   it starts again.
 
 ## Enforcement
 
-Each test cites this ADR with a `Verifies:` marker once it is accepted, in place of the one it
-supersedes. They lie in `crates/brood-core/src/claude.rs`, `crates/brood-core/src/lib.rs`,
-`crates/brood-core/src/home.rs`, `crates/brood-core/src/logins.rs`,
-`crates/brood-core/src/rebuild.rs`, `crates/brood-core/src/trust.rs`,
-`crates/brood-core/src/clones.rs`, `crates/brood-core/src/workspace.rs`,
-`crates/brood-core/src/settings.rs`, `crates/brood-server/src/files.rs`,
-`crates/brood-api/tests/api.rs`, `crates/brood-api/tests/page/mod.rs`,
-`crates/brood-cli/tests/claude.rs`, `crates/brood-cli/tests/gh.rs`, and
-`crates/brood-cli/tests/settings.rs`.
+Tests cite this ADR with a `Verifies:` marker, a whole test module or a test by itself. They lie in
+`crates/brood-core/src/claude.rs`, `crates/brood-core/src/clones.rs`,
+`crates/brood-core/src/home.rs`, `crates/brood-core/src/labels.rs`,
+`crates/brood-core/src/lib.rs`, `crates/brood-core/src/logins.rs`,
+`crates/brood-core/src/rebuild.rs`, `crates/brood-core/src/settings.rs`,
+`crates/brood-core/src/trust.rs`, `crates/brood-core/src/workspace.rs`,
+`crates/brood-server/src/files.rs`, `crates/brood-api/tests/api.rs`,
+`crates/brood-api/tests/page/mod.rs`, `crates/brood-cli/tests/claude.rs`,
+`crates/brood-cli/tests/gh.rs`, and `crates/brood-cli/tests/settings.rs`. Among them:
 
-These tests of the superseded ADR keep what they check:
-
-- a local folder's Workspace gets the default, and a Git URL's gets none without a choice;
-- each choice gives the logins of the programs it names, and withholds the other;
-- a choice that names a program twice is refused, and one with equal sources is shortened;
-- a program is installed without its login, and its login is given without the installation;
-- a mount of the Definition is left out and named, for a login given and for one withheld;
-- each conflict of clause 3 is refused;
-- each `${localEnv:...}` of clause 4 of a withheld login is refused before any call to the engine;
-- the home's rule refuses a mount below Claude Code's folder outside the home, under every choice;
-- that rule refuses a mount of `gh`'s folder outside the home too;
-- the API's refusal names its programs;
-- the file endpoint refuses a login's file by its path, by a symbolic link, and by a hard link;
-- an existing container keeps its logins, and the phase `not-applied` names another choice;
-- a label of the logins that Brood cannot read is refused by name, for a start and a rebuild;
-- each case of the trusted sources and the clones that the superseded ADR lists.
-
-These tests set `logins.default` or name a profile, and change with the keys and the grammar:
-
-- `a_start_refused_for_a_login_leads_to_the_section_that_gives_it`, the helper `rebuilt`, and
-  `a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program`, in
-  `crates/brood-api/tests/page/mod.rs`;
-- `the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url`, in
-  `crates/brood-api/tests/api.rs`;
-- the refusal of an entry that names `no-such-profile`, in `crates/brood-core/src/settings.rs`.
-
-These tests of profiles go with the code they test:
-
-- `a_choice_is_host_none_or_a_profiles_name`,
-  `a_profile_is_made_for_its_user_alone_listed_and_removed`,
-  `a_profile_is_not_removed_while_a_containers_label_of_the_logins_cannot_be_read`, and
-  `a_profile_a_container_or_the_default_names_is_not_removed`, in
-  `crates/brood-core/src/profiles.rs`;
-- `a_profile_takes_the_place_of_each_mount_of_the_hosts_logins` and
-  `what_remains_beside_a_profile_may_reach_no_login`, in `crates/brood-core/src/claude.rs`;
-- `a_git_url_named_a_profile_gets_it_in_place_of_its_own_mount_of_the_login`, in
-  `crates/brood-core/src/workspace.rs`;
-- `login_profiles_are_made_chosen_at_a_start_and_kept_while_in_use`, in
-  `crates/brood-api/tests/api.rs`;
-- `a_login_made_in_one_workspace_of_a_profile_is_there_in_the_next`, in
-  `crates/brood-cli/tests/claude.rs`;
-- `login_profiles_are_added_listed_and_never_removed_unasked`, in
-  `crates/brood-cli/tests/settings.rs`.
-
-New tests check these:
-
-- a choice that names a profile is refused, and the refusal says that Brood keeps no profiles;
-- a container whose label names a profile, or is no choice, is refused for a start and a rebuild
-  without a choice;
-- a rebuild with a choice of such a container makes it anew, with the new label;
-- `gh`'s login is a bind of `hosts.yml` alone, writable, and neither the folder nor `config.yml`;
-- a missing `hosts.yml` is created empty with the mode `0600`, in a folder of the mode `0700`;
-- the folder of `gh`'s target belongs to the remote user before a process of the user runs;
-- so does each folder above it that the engine made, and `hosts.yml` keeps its owner;
-- a container with a bind of the host's whole folder of `gh` or of Claude Code is refused at its
-  start, and starts after a rebuild;
-- `gh_writes_its_hosts_file_in_place_so_a_bind_of_it_stays_shared`, in a new
-  `crates/brood-cli/tests/gh.rs`, runs `gh auth switch` on a stand-in `hosts.yml`;
-- that test checks that the inode stays, and fails where a later `gh` writes by a rename;
-- `logins.gh` `auto` gives `gh` with each form of a GitHub remote, and withholds it otherwise;
-- a remote of another host, a folder in no repository, and an `insteadOf` give no login of `gh`;
-- the phase `logins-by-remote` names the remote, or that none was found;
-- `logins.claude` and `logins.gh` change apart, and each leaves the other as it is;
-- `logins.default` is a key Brood does not know: it gives no default, and `brood settings` names it;
-- a trusted entry that names a profile is refused as a value not allowed, naming the file and key;
-- the start form's switch of `gh` is preset by the remote, and names the choice where turned;
-- the start form offers the switch for a trusted Git URL, preset by its entry;
-- the start form offers no switch for an untrusted Git URL, and names no login for it;
-- the web UI presets `gh` for a trusted entry of `github.com` alone;
-- no command lists or removes the folder `brood/logins`.
+- the choice and its grammar (clause 2): `a_choice_is_host_or_none_and_a_profile_is_refused` in
+  `logins.rs`, and `brood_keeps_no_profiles_and_names_host_and_none` in the CLI's `settings.rs`;
+- who chooses (clauses 2 and 7):
+  `the_default_logins_hold_for_a_local_folder_and_never_for_a_git_url`,
+  `a_git_urls_workspace_gets_the_logins_only_on_request`, and
+  `share_logins_reaches_the_start_of_a_git_url`;
+- the logins given (clause 3):
+  `ghs_hosts_file_lies_where_the_definition_mounts_its_folder_and_takes_that_place`,
+  `the_folders_the_engine_makes_for_ghs_login_go_to_the_remote_user`, and the engine test
+  `ghs_login_is_its_hosts_file_alone_writable_shared_and_its_folder_the_users`;
+- the logins withheld and the home's rule beside them (clause 4):
+  `a_git_urls_definition_reads_no_login_variable_of_the_host_without_the_request`,
+  `a_git_urls_mount_reaches_no_login_by_any_form`,
+  `a_git_urls_bind_that_reaches_a_login_is_refused_as_a_mount_of_the_home_by_any_choice`,
+  `a_local_folder_refused_for_the_logins_names_each_program_it_reaches`,
+  `broods_own_folders_outside_the_home_are_refused_as_mounts`, and
+  `a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own`;
+- what a container keeps (clause 5):
+  `a_container_keeps_the_logins_it_was_created_with_and_the_start_says_so`,
+  `a_container_whose_label_of_the_logins_brood_cannot_read_is_refused_from_every_source`,
+  `a_label_that_is_no_choice_is_refused_but_for_a_rebuild_with_a_choice`,
+  `a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice`, and
+  `the_logins_carry_over_and_an_option_wins`;
+- no profiles (clauses 6 and 11):
+  `brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone`;
+- the default and the keys (clause 7):
+  `the_logins_of_a_folder_are_two_keys_and_logins_default_is_unknown`,
+  `the_logins_of_a_folder_are_set_apart_and_logins_default_is_unknown`, and
+  `a_profile_an_older_brood_wrote_is_a_value_not_allowed`;
+- the mounts replaced and named (clause 8):
+  `a_git_urls_own_mount_of_a_login_is_left_out_by_any_form_and_named` and
+  `a_git_url_that_mounts_the_login_folder_starts_without_it`;
+- signing in (clause 9): `a_login_the_host_lacks_is_named_and_what_its_file_holds_reaches_no_phase`,
+  and `gh_writes_its_hosts_file_in_place_so_a_bind_of_it_stays_shared` in
+  `crates/brood-cli/tests/gh.rs`, which fails where a later `gh` writes by a rename;
+- no secret through Brood (clause 10): `a_logins_file_is_shown_by_no_path_and_by_no_link` and
+  `the_file_of_a_login_is_not_sent`;
+- the web UI (clause 12):
+  `the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for`,
+  `a_start_refused_for_a_login_leads_to_the_section_that_gives_it`,
+  `a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_anew`,
+  `a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none`,
+  `a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program`,
+  `the_web_ui_asks_before_a_source_gets_more_logins`, and
+  `the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url`;
+- the trusted sources (clauses 14 to 16): `an_owner_whose_name_ends_in_git_is_no_other_owner`,
+  `one_trusted_source_is_set_and_taken_off_beside_the_others`,
+  `a_source_is_trusted_and_taken_off_the_list`,
+  `a_trusted_source_gives_logins_alone_and_says_why_a_definition_is_refused`, and
+  `a_trusted_urls_workspace_reaches_no_port_and_no_display_of_the_host_by_its_entry`;
+- the clones Brood knows (clause 17):
+  `a_trusted_source_gives_its_logins_to_a_clone_brood_recorded_and_to_no_other`,
+  `a_clone_whose_mark_is_recorded_for_another_url_is_refused_for_every_choice`,
+  `a_mark_borrowed_from_another_clone_by_a_link_or_a_copy_gives_no_login`,
+  `a_git_urls_definition_mounts_no_other_clone`,
+  `a_new_containers_mount_of_the_volume_of_clones_is_refused_per_source_but_a_local_folders`, and
+  `the_record_names_no_host_a_clone_may_not_have_come_from`;
+- the GitHub remote (clause 18):
+  `gh_follows_a_github_remote_where_logins_gh_is_auto_and_never_for_a_git_url`.
 
 **Not mechanically decidable:** no test decides the phase `not-applied` of clause 5 yet for a
 trusted entry. Its case is a choice given to an existing container without logins. The call's

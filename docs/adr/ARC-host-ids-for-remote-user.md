@@ -1,14 +1,14 @@
-# ARC-host-ids-gated-per-engine: The remote user takes the host user's IDs under a rootful engine and under rootless Podman, and a required check measures each engine
+# ARC-host-ids-for-remote-user: The remote user gets the host user's IDs under rootful engines and rootless Podman
 
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-07
 - **Deciders:** Brood maintainers
-- **Applies to:** `crates/brood-core/`, the jobs `integration`, `podman`, and `kiri` of `.github/workflows/checks.yml`, every command that creates a Workspace from a host folder
+- **Applies to:** `crates/brood-core/`, every command that creates a Workspace from a host folder
 
 ## Context
 
 A Workspace from a host folder binds that folder into the container
-([API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md)).
+([API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md)).
 Its files keep the host user's UID and GID there. An image's remote user has a UID of its own,
 such as 1000 for `vscode` in the images of the Dev Containers project. Where the two differ, the
 remote user writes nothing into the folder. Git refuses the repository as owned by another user,
@@ -31,15 +31,13 @@ Rootless Docker offers no such mapping.
 
 Q-4 names Docker, rootful and rootless Podman, and Kiri, measured by the CI matrix. The CI runs
 Kiri as a systemd service of root, and its engine reports no `rootless` option, so clause 1 gives
-the IDs under Kiri as under any rootful engine. A GitHub runner has Podman installed. The
-required checks of `CONTRIBUTING.md` are the jobs of the workflow `checks.yml`
-([NUC-checks-run-by-nuc §3](NUC-checks-run-by-nuc.md)). The rule `docs/check-lists` of
-`scripts/check-docs.sh` holds that list, and a job of another workflow cannot be named there.
+the IDs under Kiri as under any rootful engine. Q-4's checklist measures these IDs on each of
+those engines in a required check of its own
+([OPS-engine-checks-gate-each-engine §9](OPS-engine-checks-gate-each-engine.md)).
 
 ## Decision
 
-We will give the remote user the host user's IDs under rootful engines and rootless Podman, and
-gate a merge on each engine of Q-4.
+We will give the remote user the host user's IDs under rootful engines and rootless Podman.
 
 1. **When.** Brood changes the IDs only where all of these hold:
    - the host is Linux;
@@ -67,15 +65,6 @@ gate a merge on each engine of Q-4.
    the base, the users, and the Features. An image built for one host user serves no other.
 7. **Order.** The IDs change before the Features install, so that each `install.sh` gives what
    it makes for the remote user to the new IDs.
-8. **Measure.** The workflow `checks.yml` runs Q-4's checklist on each engine Q-4 names, in these
-   jobs:
-   - `integration` on Docker;
-   - `podman` on rootful and on rootless Podman, one entry of its matrix each;
-   - `kiri` on Kiri.
-
-   Each check run of these jobs must be a required check of `CONTRIBUTING.md`. The checklist
-   starts a Workspace with a Feature and finds the derived image's entrypoint, command, and
-   environment kept. It finds a file the remote user writes into the folder owned by the host user.
 
 **Out of scope:**
 
@@ -113,18 +102,6 @@ None.
   already, and one path serves both.
 - **Run the Workspace as root under a rootless engine** — the container's root is the host user,
   but every tool and Feature set up for the remote user would run as another user.
-- **A checklist on the maintainer's host in place of a CI job** — a measure no pull request
-  repeats.
-- **Podman measured by a workflow of its own, not a required check** — a later decision ran Q-4's
-  checklist on rootful and rootless Podman in the workflow `podman.yml`, and Kiri ran in
-  `kiri.yml`. It did not stand: neither was a required check, so a pull request that broke Brood
-  on Podman or Kiri still merged. On 2026-12-07 the maintainer decided that the measure of every
-  engine Q-4 names blocks a merge.
-- **Keep `podman.yml` and `kiri.yml`, and call them from jobs of `checks.yml`** — a called
-  workflow's check runs report as `<job> / <called job>`. The rule `docs/check-lists` of
-  `scripts/check-docs.sh` reads neither that name nor a job that only calls a workflow. Neither
-  does `scripts/sensor-repo-settings.sh`. Both scripts come from the template, which the project
-  has not changed so far.
 
 ## Sources / Prior art
 
@@ -137,15 +114,12 @@ None.
 - The GitHub-hosted runner's user: <https://github.com/actions/runner-images>.
 - Podman's user namespace modes, `keep-id` among them:
   <https://docs.podman.io/en/latest/markdown/podman-run.1.html#userns-mode>.
-- GitHub's names of required checks, a reusable workflow's as `<job name> / <reusable job name>`:
-  <https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/troubleshooting-rules>.
 
 ## Consequences
 
 - Positive: a Workspace from a host folder writes into the folder and runs git there, whatever
-  the host user's UID, under Docker, rootful and rootless Podman, and Kiri (G-3, Q-4).
+  the host user's UID, under Docker, rootful and rootless Podman, and Kiri (G-5, Q-4).
 - Positive: Brood's own repository starts from its definition on a GitHub runner.
-- Positive: a pull request that breaks Q-4's checklist on any engine Q-4 names does not merge.
 - Negative / trade-offs: each host user gets a derived image of its own, even without Features
   and even where the IDs stay.
 - Negative / trade-offs: a file of the image outside the home folder that belonged to the old UID
@@ -154,26 +128,18 @@ None.
   user. Where neither `containerUser` nor the image names a user, Podman runs the container as the
   host user's UID, which the remote user holds. Brood's own execs name their user, so they run as
   before.
-- Negative / trade-offs: the jobs `podman` and `kiri` take three runners for up to 30 minutes
-  each. They run wherever `checks.yml` runs: on each pull request, on each push to `main`, on
-  the weekly schedule, and when started by hand.
-- Negative / trade-offs: a fault of Kiri's own, a young engine, blocks every merge until it is
-  worked around or Kiri's pin moves.
-- Follow-ups: rootless Docker; Docker Desktop for Linux; a check of the template that reads the
-  check runs of a called workflow.
+- Follow-ups: rootless Docker; Docker Desktop for Linux.
 
 ## Enforcement
 
-Tests of `brood-core` on the fake Backend give a Workspace from a host folder the host user's IDs
+Tests of `brood-core` on the fake Backend, in `crates/brood-core/src/features.rs` and
+`crates/brood-core/src/workspace.rs`, give a Workspace from a host folder the host user's IDs
 before the first `install.sh`. They give the IDs and `keep-id` under rootless Podman, and neither
 under rootless Docker. They give none to a source in a volume or a root user. They find the IDs
-in the tag, and the kept lines in the label. A test of the script runs it on a copy of
-`/etc/passwd` and `/etc/group`. It keeps a taken UID, a taken GID, and a shared primary group.
-The integration test of Q-4's checklist runs in the jobs `integration`, `podman`, and `kiri` of
-`checks.yml`. Each test cites this ADR with a `Verifies:` marker. The rule `docs/check-lists` of
-`scripts/check-docs.sh` fails where one of these jobs is missing from the required checks of
-`CONTRIBUTING.md`.
-
-**Not mechanically decidable:** which entries of the matrix of `podman` the required checks name.
-The rule reads the name before a matrix's values alone, so a review checks that both entries stay
-listed.
+in the tag, and the kept lines in the label. A test of the script, in
+`crates/brood-core/src/ids.rs`, runs it on a copy of `/etc/passwd` and `/etc/group`. It keeps a
+taken UID, a taken GID, and a shared primary group. The integration test of Q-4's checklist,
+`crates/brood-cli/tests/workspaces.rs`, finds a file the remote user writes into the folder owned
+by the host user, on each engine
+([OPS-engine-checks-gate-each-engine §9](OPS-engine-checks-gate-each-engine.md)). Each test cites
+this ADR with a `Verifies:` marker.

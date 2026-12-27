@@ -1,5 +1,5 @@
 //! The terminal service: the user's login shell on a pseudo-terminal, held as a Session and
-//! streamed both ways to the client attached to it (G-6, API-sessions-resume-where-stopped).
+//! streamed both ways to the client attached to it (G-17, API-sessions-resume-where-stopped).
 //!
 //! The shell is started by `std::process` and its pseudo-terminal is served by plain threads, so
 //! the service needs no process driver of tokio. Only `serve` brings the signal driver, for its

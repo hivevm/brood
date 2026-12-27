@@ -367,7 +367,7 @@ struct StartOptions {
 
 impl StartOptions {
     /// What the options ask for, a clone into `into`, as `start_steps` takes it. The CLI passes
-    /// no collector and no pin of a host command (ARC-start-removal-steps-in-core §6.3, §6.4).
+    /// no collector and no pin of a host command (ARC-start-removal-steps-shared §6.3, §6.4).
     fn asked(self, into: Option<std::ffi::OsString>) -> Result<start_steps::Options, String> {
         let logins = self.logins.map(|text| Logins::parse(&text)).transpose();
         let logins = logins.map_err(|e| e.to_string())?;
@@ -983,7 +983,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
 const LEFT_WAIT: Duration = Duration::from_secs(2);
 
 /// What runs on once `brood serve` ended, and the command that ends each: the Workspaces with their
-/// Sessions (G-12), and the daemon with the forwards (G-19).
+/// Sessions (G-18), and the daemon with the forwards (G-25).
 async fn left_running() -> Vec<String> {
     let workspaces = async {
         let backend = DockerBackend::connect().ok()?;
@@ -1139,7 +1139,7 @@ async fn show_forwards(
     }
 }
 
-/// Ends the Session `id` by a signal to its process group (G-15).
+/// Ends the Session `id` by a signal to its process group (G-22).
 async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     let number = session::signal_number(signal)?;
     let (_, mut connection) = session::connect(given).await?;
@@ -1148,7 +1148,7 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     Ok(())
 }
 
-/// Removes the Workspace `name`, after asking where Sessions run in it (G-14), and its folder of
+/// Removes the Workspace `name`, after asking where Sessions run in it (G-16), and its folder of
 /// Claude Code's data where `claude_data`, or the answer on a terminal, says so; the folder goes
 /// after the container (OPS-claude-data-kept-per-workspace §10).
 async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
@@ -1184,7 +1184,7 @@ async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {
     let remove_data = matches!(choice, ClaudeData::Remove);
     let removed = match removal::workspace(&backend, name, remove_data, &env).await {
         Ok(removed) => removed,
-        // What went is said before the error, which names it too (ARC-start-removal-steps-in-core
+        // What went is said before the error, which names it too (ARC-start-removal-steps-shared
         // §6.6).
         Err(removal::Failed::Data(left)) => {
             said_removed(&left.workspace, &left.git_volume);
@@ -1290,7 +1290,7 @@ async fn stop(name: &str, force: bool) -> Done {
 
 /// Lets `brood <command>` end the Sessions of a Workspace: at once where none runs or `force`
 /// says so, after a question on a terminal, and never elsewhere. `does` and `ask` say in words what
-/// it does (ARC-start-removal-steps-in-core §4).
+/// it does (ARC-start-removal-steps-shared §4).
 async fn agreed(
     found: &workspace::Workspace,
     force: bool,
@@ -1930,7 +1930,7 @@ mod tests {
         options.asked(into).unwrap()
     }
 
-    /// Verifies: ARC-start-removal-steps-in-core
+    /// Verifies: ARC-start-removal-steps-shared
     #[test]
     fn each_option_of_a_start_reaches_start_steps_alike_from_the_cli_and_the_api() {
         use serde_json::json;
@@ -1981,7 +1981,7 @@ mod tests {
         assert_eq!(pinned.host_command.as_deref(), Some("make"));
     }
 
-    /// Verifies: ARC-start-removal-steps-in-core
+    /// Verifies: ARC-start-removal-steps-shared
     #[test]
     fn the_shared_logins_are_taken_beside_the_choice_host_as_the_api_takes_them() {
         use clap::Parser;

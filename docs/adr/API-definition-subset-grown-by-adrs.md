@@ -4,23 +4,10 @@
 - **Date:** 2026-12-24
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, every command that creates or starts a Workspace
-- **Supersedes:** [API-subset-grown-by-accepted-adrs](API-subset-grown-by-accepted-adrs.md)
 
 ## Context
 
-[API-subset-grown-by-accepted-adrs](API-subset-grown-by-accepted-adrs.md), accepted on
-2026-12-07, has Brood interpret a named subset of `devcontainer.json` and refuse the rest. Its
-clause 11 refuses a Feature's bind of a host path, and lets volume mounts pass. A volume whose
-source is an absolute path mounts a host folder as a bind does, so it passed. A Feature's mounts
-are merged after the home's rule judged the Definition, so no rule of the home, the engine's
-socket, or host access judged it. Release 0.9.1 refuses each mount of a Feature from the host. The
-maintainer approved that fix, and pull request #121 merged it on 2026-12-23.
-
-This ADR states the decision whole, as the code does it now. Every clause keeps its number.
-Clause 11 refuses each mount of a host path, and lets named volumes pass. Nothing else of the
-decision changes. What follows is the context of the old ADR.
-
-A Workspace is a Dev Container whose definition is a `devcontainer.json` (G-3). The Dev Container
+A Workspace is a Dev Container whose definition is a `devcontainer.json` (G-5). The Dev Container
 specification defines that file. Its reference implementation is the `devcontainer` CLI of the Dev
 Containers project, a Node.js program. VS Code and Codespaces each carry their own
 implementation.
@@ -32,7 +19,7 @@ and creating a container with mounts, a user, and environment variables are call
 
 The specification is large: Features, Dockerfiles, Compose, lifecycle commands, port forwarding,
 and run arguments. Brood interprets the subset its Workspaces need. It accepts by name the few
-properties an ADR lists as not acted on, and refuses every other one (G-11, *Non-Goals*). This
+properties an ADR lists as not acted on, and refuses every other one (G-9, *Non-Goals*). This
 ADR holds the whole list of that subset. Where another ADR decides how Brood acts on a property,
 the list links it.
 
@@ -44,12 +31,16 @@ more of the container: `containerEnv`, `mounts`, `privileged`, `capAdd`, `securi
 `entrypoint`, lifecycle commands, and `dependsOn`. A Feature that asks for one of these and does
 not get it behaves unlike the same Feature in VS Code.
 
+A Feature's mounts are merged after the home's rule judged the Definition, so no rule of the home,
+the engine's socket, or host access judges them. A volume whose source is an absolute path mounts a
+host folder as a bind does.
+
 `devcontainer-lock.json`, beside the definition, pins each Feature to a digest in `resolved`.
 [ARC-features-fetched-and-committed](ARC-features-fetched-and-committed.md) decides how a Feature
 is fetched and built.
 
 A Workspace that starts while silently ignoring part of its definition behaves unlike the same
-definition in VS Code. Its user finds out only when something is missing (G-11).
+definition in VS Code. Its user finds out only when something is missing (G-9).
 
 Other accepted ADRs decide how Brood acts on a property they add: `runArgs`, `build`, the
 lifecycle commands, the forwarded ports, `appPort`, and `hostRequirements`. Each is reviewed and
@@ -81,8 +72,8 @@ OCI registry included, and refuse every other property.
    - `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and `postStartCommand`, by
      [SEC-lifecycle-and-host-commands §1](SEC-lifecycle-and-host-commands.md);
    - `forwardPorts`, `portsAttributes`, and `otherPortsAttributes`, by
-     [API-forwards-held-by-one-daemon §1](API-forwards-held-by-one-daemon.md);
-   - `appPort`, by [API-forwards-held-by-one-daemon §13](API-forwards-held-by-one-daemon.md);
+     [API-daemon-exposes-app-ports §1](API-daemon-exposes-app-ports.md);
+   - `appPort`, by [API-daemon-exposes-app-ports §13](API-daemon-exposes-app-ports.md);
    - `runArgs`, by
      [API-run-args-named-or-refused §1](API-run-args-named-or-refused.md), its limits of
      memory and CPUs by
@@ -101,7 +92,7 @@ OCI registry included, and refuse every other property.
    `$schema` and `customizations` are no such property. They hold settings for editors and other
    tools, which the specification lets every other tool ignore. Brood must ignore them, except
    `customizations.brood`. Brood reads its keys `hostPorts` and `display`, as
-   [SEC-host-ports-refuse-the-engine §3](SEC-host-ports-refuse-the-engine.md) and
+   [SEC-host-ports-allowed-per-start §3](SEC-host-ports-allowed-per-start.md) and
    [SEC-host-display-for-workspace §1](SEC-host-display-for-workspace.md) decide. Any other key
    under it, or a value of another form, must be refused by name.
 6. **Growth.** A property joins the subset in the change that interprets it and tests it. The
@@ -188,6 +179,12 @@ None.
   `customizations.brood` and refused any other key under it. A mistyped key under
   `customizations.brood`, such as `hostPort`, would leave a port or the display out without a word,
   unlike every other property.
+- **Refuse only a Feature's bind of a host path** — an earlier decision, accepted on 2026-12-07,
+  held every clause above and let each volume mount of a Feature pass. It did not stand: a volume
+  whose source is an absolute path mounts a host folder as a bind does, and a Feature's mounts are
+  merged after the home's rule judged the Definition, so no rule of the home, the engine's socket,
+  or host access judged it. Release 0.9.1 refuses each mount of a Feature from the host. The
+  maintainer approved that fix, and pull request #121 merged it on 2026-12-23.
 - **Ignore unknown properties with a warning** — a Workspace would start without its Features or
   its forwarded ports, and its user would learn of it only by what fails later.
 - **A full implementation from the start** — months of work before the first Workspace starts,
@@ -231,8 +228,6 @@ None.
 - Its metadata label: <https://containers.dev/implementors/reference/#labels>.
 - DevPod, which reads `devcontainer.json` in Go without Node.js:
   <https://github.com/loft-sh/devpod>.
-- [API-subset-grown-by-accepted-adrs](API-subset-grown-by-accepted-adrs.md), whose clauses this
-  ADR restates.
 - The code read on 2026-12-24, at release 0.9.1: `parse_metadata` in
   `crates/brood-devcontainer/src/feature.rs` and `Mount::host_path` in
   `crates/brood-devcontainer/src/mount.rs`, with the commit that refuses a Feature's volume whose
@@ -244,6 +239,7 @@ None.
 - Positive: a definition with Features from a registry starts without Node.js on the host.
 - Positive: every property Brood starts with is one it tests, Feature metadata included.
 - Positive: clause 3 names every property Brood interprets, and where its behaviour is decided.
+- Positive: no mount of a Feature reaches a host path.
 - Negative: a definition with Compose is refused until the subset grows.
 - Negative: a Feature that asks for `privileged`, `init`, or an `entrypoint` is refused, though
   VS Code would start it. One that asks for `capAdd` or `securityOpt` starts without them.
@@ -254,19 +250,25 @@ None.
 
 ## Enforcement
 
-The unit tests of `brood-devcontainer`, in `tests/definition.rs` and `tests/features.rs`, parse JSON
-with comments. They resolve each property and variable of clauses 3 and 4, and refuse an unknown
-property by name. They parse a Feature's reference, its options, and the lockfile's digest, and
-order Features by clause 13. They refuse by name a local Feature, a cycle, and a Feature property of
-clause 11. They refuse a Feature's bind of a host path. They refuse its volume whose source is an
-absolute path in the string form and the object form (clause 11). They accept `shutdownAction` of
-clause 14 and still refuse `postAttachCommand`. The tests of `brood-core` start a Workspace from a
-resolved definition with the fake Backend, in `src/workspace.rs`, `src/features.rs`, and
-`src/place.rs`. In CI, the integration test `crates/brood-cli/tests/workspaces.rs` starts a
-Workspace with the GitHub CLI Feature, and one with the Rust Feature and an option. It starts this
-repository's own definition and names `shutdownAction` as not acted on (clause 14). Each cites this
-ADR with a `Verifies:` marker. The structural test of the crate graph keeps the engine out of the
-crate. The unit test `customizations_brood_reads_host_ports_and_display_and_refuses_another_key` in
-`crates/brood-devcontainer/src/brood.rs` reads both keys of `customizations.brood` and refuses
-another key and a value of another form (clause 5). Each property of clause 3 that another ADR
-decides is verified by the tests that ADR names.
+Each test named here cites this ADR with a `Verifies:` marker.
+
+- The unit tests of `brood-devcontainer`, in `tests/definition.rs` and `tests/features.rs`, parse
+  JSON with comments. They resolve each property and variable of clauses 3 and 4, and refuse an
+  unknown property by name. The unit tests in `src/vars.rs` split a text into its variables and
+  give the text back.
+- They parse a Feature's reference, its options, and the lockfile's digest, and order Features by
+  clause 13. They refuse by name a local Feature, a cycle, and a Feature property of clause 11.
+- They refuse a Feature's bind of a host path. They refuse its volume whose source is an absolute
+  path in the string form and the object form (clause 11).
+- They accept `shutdownAction` of clause 14 and still refuse `postAttachCommand`.
+- The unit test `customizations_brood_reads_host_ports_and_display_and_refuses_another_key` in
+  `crates/brood-devcontainer/src/brood.rs` reads both keys of `customizations.brood` and refuses
+  another key and a value of another form (clause 5).
+- The tests of `brood-core` start a Workspace from a resolved definition with the fake Backend, in
+  `src/workspace.rs`, `src/features.rs`, and `src/place.rs`.
+- In CI, the integration test `crates/brood-cli/tests/workspaces.rs` starts a Workspace with the
+  GitHub CLI Feature, and one with the Rust Feature and an option. It starts this repository's own
+  definition and names `shutdownAction` as not acted on (clause 14).
+
+The structural test of the crate graph keeps the engine out of the crate. Each property of
+clause 3 that another ADR decides is verified by the tests that ADR names.

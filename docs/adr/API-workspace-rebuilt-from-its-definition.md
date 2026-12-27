@@ -8,21 +8,24 @@
 ## Context
 
 A change of a Definition, its Dockerfile, or its Features reaches a Workspace only in a new
-container. Today the user runs `brood rm` and `brood up`, and has to know the options of the first
-start. The web UI offers no such way but for the display. The maintainer asked for it in the menu on
-2026-12-20, as *Rebuild Container* of VS Code.
+container. G-15 asks for a rebuild that replaces the container, keeps the source and the choices
+of the start, and leaves the old container where the Definition is refused or the build fails.
+Without it, the user runs `brood rm` and `brood up`, and has to know the options of the first
+start. The maintainer asked for it in the web UI's menu on 2026-12-20, as *Rebuild Container* of
+VS Code.
 
 Forces:
 
-- **The removal comes first today.** A Definition that Brood refuses, or a build that fails, leaves
-  the user without a container.
+- **A removal first loses the container.** A Definition that Brood refuses, or a build that fails,
+  leaves the user without one.
 - **An image is reused by its inputs.** A tag hashed from them names each built image
   ([ARC-images-built-from-dockerfile §4](ARC-images-built-from-dockerfile.md)) and each image with
   Features ([ARC-features-fetched-and-committed §5](ARC-features-fetched-and-committed.md)). Where
   the engine holds the tag, Brood builds nothing. So `apt-get install` in an unchanged Dockerfile
   never brings a newer package.
-- **What was chosen is recorded in part.** The container's labels name its logins and its display.
-  They do not name what a Git URL was allowed on the host.
+- **What was chosen is recorded in part.** The container's labels name its logins and its display
+  ([ARC-record-labels-in-one-module](ARC-record-labels-in-one-module.md)). They do not name what a
+  Git URL was allowed on the host.
 - **Sessions end with the container.** `brood rm` asks first where Sessions run
   ([API-workspace-stop-keeps-container §6](API-workspace-stop-keeps-container.md)).
 
@@ -73,8 +76,8 @@ None.
 
 ## Alternatives considered
 
-- **`brood rm` and `brood up` by the user** — it works today. The user loses the container where the
-  new one is refused, and has to know each option of the first start.
+- **`brood rm` and `brood up` by the user** — it needs nothing new. The user loses the container
+  where the new one is refused, and has to know each option of the first start.
 - **An option `brood up --rebuild`** — no new command. But `brood up` takes a source, while a
   rebuild concerns a Workspace that has a name.
 - **Always without the cache** — it is never stale. Each change of one line then costs minutes.
@@ -112,10 +115,24 @@ None.
 
 Each test cites this ADR with a `Verifies:` marker.
 
-- Unit tests of `brood-core` with the fake Backend check the order of clause 4. A refused
-  Definition, a failed build, and a missing permission each leave the old container.
-- They check that the logins and the display of the labels carry over, and that an option wins.
-- They check that a full build moves the tags, and that a failed one moves them back.
-- A test of the API checks the answer `409` where Sessions run.
-- An integration test rebuilds a Workspace with a Dockerfile on each engine of Q-4, with the cache
-  and without. It checks that a file of the source stays.
+- Unit tests of `brood-core` in `crates/brood-core/src/rebuild.rs` run with the fake Backend:
+  - `a_refused_definition_and_a_failed_build_leave_the_old_container`,
+    `what_the_engine_takes_no_container_for_leaves_the_old_one`, and
+    `a_git_urls_clone_in_a_folder_needs_its_permissions_again` check the order of clause 4 and
+    clause 6;
+  - `the_logins_carry_over_and_an_option_wins`,
+    `a_rebuild_without_options_keeps_each_choice_of_the_old_container`, and
+    `the_display_carries_over_and_its_lack_is_named` check clause 5;
+  - `a_build_without_the_cache_moves_the_tag_and_a_failed_one_moves_it_back` and
+    `an_image_is_pulled_again_only_without_the_cache` check clause 8.
+- Unit tests in `crates/brood-core/src/workspace.rs` and `crates/brood-core/src/labels.rs` check
+  the order of the engine's calls and the display an old container's labels name.
+- `a_rebuild_refuses_while_sessions_run_and_streams_its_steps`, in
+  `crates/brood-api/tests/api.rs`, checks the answer `409` where Sessions run.
+- `the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_not`, in
+  `crates/brood-api/tests/page/mod.rs`, checks the web UI's question in a headless browser.
+- `a_rebuild_replaces_the_container_with_the_cache_and_without`, in
+  `crates/brood-cli/tests/workspaces.rs`, rebuilds a Workspace with a Dockerfile on each engine of
+  Q-4, with the cache and without, and checks that a file of the source stays.
+  `a_clone_in_a_host_folder_stays_a_git_urls_through_a_rebuild`, in
+  `crates/brood-cli/tests/git_sources.rs`, rebuilds a clone in a host folder.

@@ -275,7 +275,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-selinux-off-and-no-relabel G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-9
     #[test]
     fn a_relabel_option_is_read_and_returned_beside_the_mount() {
         for kind in ["bind", "volume"] {
@@ -294,7 +294,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-selinux-off-and-no-relabel G-11
+    // Verifies: SEC-selinux-off-and-no-relabel G-9
     #[test]
     fn a_relabel_brood_cannot_read_is_refused_by_name() {
         for (text, parts) in [

@@ -4,54 +4,15 @@
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the commands `brood up` and `brood forward`, the start endpoints of the API, the start form and the button *Start* of the web UI
-- **Supersedes:** [SEC-host-ports-refuse-the-engine](SEC-host-ports-refuse-the-engine.md)
 
 ## Context
 
-[SEC-host-ports-refuse-the-engine](SEC-host-ports-refuse-the-engine.md) let a Workspace reach a
-port of the host's loopback through its Exec Tunnel, and never the container engine's. Its clause
-4 let a Git URL's Definition name such ports only where `brood up` was given
-`--allow-host-ports`. The API's start options had no such field. So the web UI could not start a
-Git URL whose Definition names host ports, nor start an existing container whose label
-`brood.host-ports` holds them. No ADR said that the UI must not.
-
-The web UI asks already for each other permission of a Git URL that the CLI knows:
-
-- the host command ([SEC-lifecycle-and-host-commands §4](SEC-lifecycle-and-host-commands.md));
-- host paths and variables
-  ([SEC-host-access-asked-each-start §6](SEC-host-access-asked-each-start.md));
-- the exposure of an `appPort` on a host address
-  ([API-daemon-exposes-app-ports §15](API-daemon-exposes-app-ports.md)).
-
-The architecture review of 2026-12-25 read the missing host ports as a copy missed when the steps
-before a start were written twice. On 2026-12-25 the maintainer chose to let the web UI allow a
-Git URL's host ports, in the form of the exposure:
-
-- the API's start options gain `allowHostPorts`, a bool, all or none, as the CLI's flag;
-- the refusal of a start names the ports;
-- the page shows them with one button that allows them and starts again.
-
-On 2026-12-26 the maintainer chose to refuse a new Git URL's container whose Definition names
-host ports the start does not allow, in the CLI and the API alike. The CLI started such a
-container without the ports before, and named the flag. The container keeps the label it was
-created with, so a permission given later held only after `brood rm`. The page had no refusal
-that its button could answer. Host paths and the host command of a Git URL are refused that way
-already.
-
-On 2026-12-26 the maintainer chose too that an existing container of a Git URL without the label
-starts as before, whatever its Definition names now, and says so. No permission at its start
-could give it the ports, which only a new container gets.
-
-The same holds for *Start* of an existing container whose label holds ports, since
-[SEC-host-access-asked-each-start](SEC-host-access-asked-each-start.md) asks a permission at each
-start. The probe against the engine holds whoever allowed the port.
-
-The rest of the context is that of the old ADR, carried over unchanged.
-
 A test in a Workspace may drive a program on the host, such as a Chrome measured through its
-DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-25 asks that
+DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-27 asks that
 a process in the Workspace reach a port of the host's loopback, which a local folder's Definition
-or the user names, at the same port of the container's loopback, through the Exec Tunnel.
+or the user names, at the same port of the container's loopback, through the Exec Tunnel. On
+2026-12-07 the maintainer chose a reverse forward through the tunnel, named in the Definition and
+on the command line, for the ports named alone.
 
 Q-1 asks that Brood give no Workspace a way to the host's container engine, and that no host port
 Brood forwards answer as its API. A mounted socket is one way. A host port is another: Docker
@@ -62,6 +23,28 @@ reaches the port, with the power to start a privileged container on the host. `h
 mistake or a copied Definition can name the engine's, and a Git URL's names it once the user
 allowed its host ports. The engine can also start on a named port after the Workspace reaches it.
 The maintainer chose on 2026-12-08 to refuse such a port (clause 6).
+
+The web UI asks for each other permission of a Git URL that the CLI knows:
+
+- the host command ([SEC-lifecycle-and-host-commands §4](SEC-lifecycle-and-host-commands.md));
+- host paths and variables
+  ([SEC-host-access-asked-each-start §6](SEC-host-access-asked-each-start.md));
+- the exposure of an `appPort` on a host address
+  ([API-daemon-exposes-app-ports §15](API-daemon-exposes-app-ports.md)).
+
+The architecture review of 2026-12-25 found that the web UI could not allow a Git URL's host ports,
+a copy missed when the steps before a start were written twice. On 2026-12-25 the maintainer chose
+to let the web UI allow them, in the form of the exposure:
+
+- the API's start options carry `allowHostPorts`, a bool, all or none, as the CLI's flag;
+- the refusal of a start names the ports;
+- the page shows them with one button that allows them and starts again.
+
+On 2026-12-26 the maintainer chose to refuse a new Git URL's container whose Definition names host
+ports the start does not allow, in the CLI and the API alike. Host paths and the host command of a
+Git URL are refused that way already. An existing container of a Git URL without the label starts
+as before, whatever its Definition names now, and says so. No permission at its start could give
+it the ports, which only a new container gets.
 
 Forces:
 
@@ -75,17 +58,19 @@ Forces:
   Server dials inside the container and listens on no port.
 - **Trust.** A port on the host's loopback is meant for the host alone. A Definition from a Git
   URL is code nobody on the host has read
-  ([SEC-logins-given-by-trusted-sources](SEC-logins-given-by-trusted-sources.md)), and the
-  specification forbids opening a port of the host because such a Definition asks for it,
-  without the user's instruction. A click on the page's button is such an instruction, as the
-  CLI's flag is.
+  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md)), and the specification forbids opening
+  a port of the host because such a Definition asks for it, without the user's instruction. A
+  click on the page's button is such an instruction, as the CLI's flag is.
+- **A permission at each start.**
+  [SEC-host-access-asked-each-start](SEC-host-access-asked-each-start.md) asks a permission at
+  each start, so *Start* of an existing container whose label holds ports asks too. The probe
+  against the engine holds whoever allowed the port.
+- **A container keeps its labels.** A start that allows fewer ports, such as one without
+  `--allow-host-ports`, would leave the Workspace reaching a port the user no longer allows. The
+  maintainer chose on 2026-12-08 to refuse such a start.
 - **The engine's answer.** Docker and Podman both answer `GET /_ping` with the status `200`, the
   body `OK`, and a header `Api-Version`. An ordinary server answers that path with a status of
   its own, and without that header.
-
-A container keeps the label it was created with. A start that allows fewer ports, such as one
-without `--allow-host-ports`, would leave the Workspace reaching a port the user no longer allows.
-The maintainer chose on 2026-12-08 to refuse such a start.
 
 ## Decision
 
@@ -162,11 +147,17 @@ None.
 
 ## Alternatives considered
 
-- **Leave host ports to the CLI** — the web UI asks for every other permission of a Git URL, and
-  no reason kept this one from it. A user of the page would have to leave it for one start.
-- **Start a new Git URL's container without its host ports, and say so** — the CLI did this
-  before. A permission given later held only after `brood rm`, and the page had no refusal to
-  answer with its button.
+- **The CLI's flag alone, and a new container started without its host ports** — an earlier decision
+  held this one's clauses but the web UI's, with a narrower clause 4. That clause lacked the
+  permission for all ports or none, and that the permission is not stored. It also lacked the
+  refusal of a new container, the API's list `hostPorts`, and the start of a container without the
+  label. A Git URL's ports held only where `brood up` was given `--allow-host-ports`, and the API's
+  start options had no such field. A new Git URL's container without the flag started without the
+  ports and named it, and the refusal of an existing container named `brood rm` alone. It did not
+  stand. The web UI asks for every other permission of a Git URL, and could not start a Git URL
+  whose Definition names host ports, nor an existing container whose label holds them. A permission
+  given later held only after `brood rm`, and the page had no refusal to answer with its button. A
+  user of the page would have to leave it for one start.
 - **Refuse only a start through the API** — the CLI and the UI would differ in a step before the
   start, which is how the UI came to lack host ports.
 - **A checkbox per port** — the CLI allows all or none, and two forms of the same permission
@@ -200,6 +191,7 @@ None.
 
 - The web UI's buttons for the exposure and the host command, and its checkboxes for host paths
   and variables, in `crates/brood-api/web/app.js`, read on 2026-12-26.
+- The architecture review of 2026-12-25, which found the web UI without host ports.
 - OpenSSH, remote forwarding (`ssh -R`), which serves the same purpose over SSH. Carried over from
   an earlier decision and not opened again.
 - Chrome DevTools Protocol, `--remote-debugging-port` and its check of `Host` —
@@ -261,17 +253,19 @@ None.
 Tests cite this ADR with a `Verifies:` marker:
 
 - Tests of `brood-server` and `brood-client` (`crates/brood-server/src/ports.rs`,
-  `crates/brood-client/src/forward.rs`, `crates/brood-client/tests/forward.rs`) join a connection
-  in the container to a listener of the test's own. They close it where the host refuses, and
-  free the port when `Listen` ends. A test of `brood-server` finds `WatchPorts` passing its own
-  listener by.
+  `crates/brood-server/src/forward.rs`, `crates/brood-client/src/forward.rs`,
+  `crates/brood-client/tests/forward.rs`) join a connection in the container to a listener of the
+  test's own. They close it where the host refuses, and free the port when `Listen` ends. Tests of
+  `brood-server` find `WatchPorts` passing its own listeners by, also while a `Listen` binds.
 - A test of `brood-client` (`crates/brood-client/tests/forward.rs`) runs a fake engine on a port
   of the host's loopback. It finds the port refused by name at `Listen`. It finds a connection
   refused and closed where the engine starts after `Listen`. It finds an ordinary server joined.
 - A test of `brood-api` (`crates/brood-api/tests/api.rs`) finds the holder showing the ports the
   label names beside the forwards.
 - Tests of `brood-api` (`crates/brood-api/tests/api.rs`) find a Git URL's start refused with the
-  list `hostPorts`, and the same start with `allowHostPorts` started.
+  list `hostPorts`, and the same start with `allowHostPorts` started. They find the holder holding
+  the collector's port as a host port. Where a host port's `Listen` failed, they find the
+  Workspace's own port at that number forwarded.
 - Tests of the page (`crates/brood-api/tests/page/`) find the ports of such a refusal shown. They
   find the one button starting again with `allowHostPorts`. They do so for a new Git URL and for
   *Start* of an existing container.
@@ -284,3 +278,7 @@ Tests cite this ADR with a `Verifies:` marker:
     `--allow-host-ports`.
   - They find a start of an existing container refused where the label holds a port the start
     does not allow. The refusal names the ports and how to create the container anew.
+  - They find a trusted source's entry giving no host port, and a label of the image speaking
+    for no choice of the user.
+- A test of `brood-core` (`crates/brood-core/src/rebuild.rs`) finds a Git URL's rebuild reaching
+  host ports only with their permission.

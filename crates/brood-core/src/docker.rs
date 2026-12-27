@@ -1259,7 +1259,7 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::Duration;
 
-    // Verifies: API-foreign-containers-started-stopped-removed G-31
+    // Verifies: API-foreign-containers-started-stopped-removed G-38
     #[test]
     fn a_container_of_the_engines_list_reads_as_docker_ps_shows_it() {
         let answer = r#"{
@@ -1362,7 +1362,7 @@ mod tests {
         assert_eq!(read(r#"{"Id": "c0ffee"}"#), Storage::default());
     }
 
-    // Verifies: API-volumes-networks-watched-read-only G-32
+    // Verifies: API-volumes-networks-watched-read-only G-39
     #[test]
     fn volumes_networks_and_their_users_read_as_the_engine_answers_them() {
         let container = r#"{
@@ -1631,7 +1631,7 @@ mod tests {
         assert!(ports_attributes("not json").is_empty());
     }
 
-    // Verifies: API-container-env-in-remote-env G-24
+    // Verifies: API-container-env-in-remote-env G-13
     #[test]
     fn the_containers_environment_runs_from_the_first_equals_and_the_last_entry_counts() {
         let env = super::container_env(
@@ -1643,7 +1643,7 @@ mod tests {
         assert_eq!(pairs, [("OPTS", "a=b=c"), ("EMPTY", ""), ("PATH", "/bin")]);
     }
 
-    // Verifies: API-workspace-usage G-29
+    // Verifies: API-workspace-usage G-37
     #[test]
     fn a_report_of_the_engine_reads_as_docker_stats_reads_it() {
         let report: bollard::models::ContainerStatsResponse =

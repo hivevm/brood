@@ -8,7 +8,7 @@
 ## Context
 
 Claude Code runs in a Workspace from the chat of the web UI, from a terminal, by Remote Control, or
-from an editor. Claude Code keeps a transcript of each conversation. G-36 asks that the UI list the
+from an editor. Claude Code keeps a transcript of each conversation. G-35 asks that the UI list the
 conversations of a Workspace's folder with their state, let the user go on with one that ended, and
 offer a copy of any other.
 
@@ -19,8 +19,12 @@ Forces:
   can have more than 100 KiB. Each message there has the `uuid` that it has on standard output.
 - **What runs can be told.** `claude agents --json` prints each live conversation of its own
   container, and none of another container or of the host.
-- **A transcript holds more than the chat.** It holds file contents. With the host's logins, the
-  folder holds the transcripts of every project of the host.
+- **A transcript holds more than the chat.** It holds file contents. Each Workspace keeps
+  `projects/` and `sessions/` apart: in a folder of its own where it has the host's login of
+  Claude Code ([OPS-claude-data-kept-per-workspace §5](OPS-claude-data-kept-per-workspace.md)),
+  and in a volume of its own where not
+  ([OPS-claude-data-kept-per-workspace §8](OPS-claude-data-kept-per-workspace.md)). So it holds
+  the transcripts of its own conversations alone.
 - **Two writers lose messages.** Claude Code's documentation warns of two processes on one
   transcript. So a conversation that runs elsewhere takes no prompt from the chat
   ([API-chat-on-one-open-claude §10](API-chat-on-one-open-claude.md)).
@@ -96,27 +100,42 @@ None.
   history.
 - Negative / trade-offs: the web UI reads an internal format of transcripts. A new version can leave
   a history empty until Brood follows.
-- Negative / trade-offs: two containers with one login and the same working directory share their
-  conversations. Brood sees only the writer in its own.
+- Negative / trade-offs: the conversations of a Workspace from before its own data folder stay in
+  the host's folder, and leave the list once it is rebuilt
+  ([OPS-claude-data-kept-per-workspace §12](OPS-claude-data-kept-per-workspace.md)).
 - Negative / trade-offs: with a Claude Code that lacks `claude agents --json`, a chat opened again
   without its process goes on in a copy, after the user agreed.
 - Negative / trade-offs: Claude Code gives `/a/b-c` and `/a/b/c` one folder of transcripts. In such
   a case the list names the conversations of both.
 - Negative / trade-offs: Claude Code removes transcripts after 30 days by default, and the list
   loses them with it.
-- Follow-ups: a way to see a writer in another container.
+- Follow-ups: none.
 
 ## Enforcement
 
-Tests in `crates/brood-api/tests/api.rs` and `crates/brood-api/src/conversations.rs` cite this ADR
-with a `Verifies:` marker. They run a stand-in for `claude` and transcripts of their own, and check
-these:
+These tests cite this ADR with a `Verifies:` marker. They run a stand-in for `claude` and
+transcripts of their own.
 
-- the list names the conversations of the Workspace's folder, with their state and their Session,
-  and none of another folder;
-- the state is `unknown` where `claude agents --json` fails;
-- the parts of a long transcript, read by `before` and by `after`, join to the whole file;
-- an id such as `../x` is refused, and no line of a transcript reaches the collector.
+- `the_conversations_of_the_folder_are_listed_with_their_state` in `crates/brood-api/tests/api.rs`
+  checks these:
+  - the list names the conversations of the Workspace's folder, with their state and their
+    Session, and none of another folder;
+  - the state is `unknown` where `claude agents --json` fails.
+- `a_transcript_is_read_in_whole_lines_and_passed_on_as_it_is` in the same file checks these:
+  - the parts of a long transcript, read by `before` and by `after`, join to the whole file;
+  - an id such as `../x` is refused, and no line of a transcript reaches the collector.
+- The module of tests in `crates/brood-api/src/conversations.rs` checks these:
+  - a folder is named as Claude Code names it;
+  - only a UUID is an id;
+  - a part holds whole lines alone.
+- The page tests in `crates/brood-api/tests/page/mod.rs` run the page in a headless Chromium. They
+  check parts of clauses 6 and 7:
+  - `the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says` (clause 6);
+  - `an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy` (clause 7);
+  - `the_menu_of_the_conversations_goes_to_each_prompt_of_the_chat`,
+    `a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options`, and
+    `a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation`.
 
-**Not mechanically decidable:** clauses 6 and 7. No test of this repository runs the page's script.
-The review of a change to the chat checks them.
+**Not mechanically decidable:** the parts of clauses 6 and 7 that no page test above covers. One
+is that the page follows a transcript only while it is visible. The review of a change to the chat
+checks them.

@@ -660,7 +660,7 @@ Where it is left out or `null`, a local folder gets what the settings `logins.cl
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`, and is refused beside another choice of
 `logins`, as `brood up` refuses it
-([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)).
+([ARC-start-removal-steps-shared §6](adr/ARC-start-removal-steps-shared.md)).
 `git` is optional: `host` for a read-only copy of the host's git configuration, `none`, or the name
 of a git profile of `git.profiles`, in the Workspace's volume `brood-git-<name>`
 ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). A volume of that name without
@@ -797,7 +797,7 @@ folder. A folder without its record beside it is none of Brood's and stays, answ
 volume `brood-claude-<name>` that bears Brood's label goes all the same. A folder that could not
 be removed answers `500`, its `error` naming the removed container, beside `removed`, `container`,
 and `gitVolume` of what went
-([ARC-start-removal-steps-in-core §6](adr/ARC-start-removal-steps-in-core.md)). `404` answers a
+([ARC-start-removal-steps-shared §6](adr/ARC-start-removal-steps-shared.md)). `404` answers a
 name no Workspace has, and `502` an engine that failed otherwise. The events stream reports the
 Workspace gone. The web UI asks before it removes, with keeping the folder of Claude Code's data
 checked, and again where Sessions run.
