@@ -130,7 +130,7 @@ pub struct Held {
     git: Option<PathBuf>,
     /// Brood's state folder, where the display's cookie of each Workspace lies, one file of its
     /// own (§4).
-    state: Option<PathBuf>,
+    pub(crate) state: Option<PathBuf>,
     /// The host's Claude Code folder, whose top-level entries Brood binds over the base
     /// (OPS-claude-data-kept-per-workspace §5, §6).
     claude: Option<PathBuf>,
