@@ -175,7 +175,7 @@ pub trait Backend: Send + Sync {
     ) -> impl Future<Output = Result<Option<Storage>, CoreError>> + Send;
 
     /// Whether the engine maps the host user to the same UID in a container by the user namespace
-    /// `keep-id`: Podman, rootless (ARC-host-ids-gated-per-engine).
+    /// `keep-id`: Podman, rootless (ARC-host-ids-for-remote-user).
     fn keep_id(&self) -> impl Future<Output = Result<bool, CoreError>> + Send;
 
     /// Whether the engine confines its containers by SELinux: it reports `name=selinux` among
@@ -498,7 +498,7 @@ pub struct ContainerSpec {
     pub entrypoint: Vec<String>,
     pub mounts: Vec<Mount>,
     /// The user namespace of the container, such as `keep-id` under rootless Podman
-    /// (ARC-host-ids-gated-per-engine); the engine's own where `None`.
+    /// (ARC-host-ids-for-remote-user); the engine's own where `None`.
     pub userns: Option<String>,
     /// The extra hosts, the host's network, the limit of processes, and the hostname
     /// (API-run-args-named-or-refused).
@@ -635,7 +635,7 @@ pub enum CoreError {
     /// The container engine refused or failed a call.
     Engine(String),
     /// No Brood Server binary lies at the paths Brood tried, and none is embedded
-    /// (OPS-server-embedded-in-brood §7).
+    /// (OPS-release-is-one-static-archive §7).
     NoServerBinary(Vec<PathBuf>),
     /// Brood carries no Brood Server for this architecture (SEC-servers-placed-and-pruned §6).
     UnknownArchitecture(String),

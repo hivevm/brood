@@ -23,8 +23,8 @@ Forces:
   ([API-server-relay-and-listen-ports](API-server-relay-and-listen-ports.md)), so it reads these
   without a call of its own.
 - **Brood's own processes run on the host.** `brood serve` and the brood daemon
-  ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)) run outside every
-  container; the host's `/proc` counts them.
+  ([API-daemon-exposes-app-ports](API-daemon-exposes-app-ports.md)) run outside every container;
+  the host's `/proc` counts them.
 - **Every UI uses the local API**
   ([API-ui-through-local-http-api](API-ui-through-local-http-api.md)).
 
@@ -65,7 +65,7 @@ processes from `/proc`.
 - keeping a history, and alerts;
 - the containers that build an image or install Features;
 - an export to a collector of telemetry, which
-  [OPS-serve-exports-telemetry-over-otlp](OPS-serve-exports-telemetry-over-otlp.md) decides;
+  [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) decides;
 - hosts without `/proc`.
 
 ## Latitude
@@ -109,14 +109,17 @@ These are the documents as known; the links were not opened again for this recor
 
 Tests cite this ADR with a `Verifies:` marker:
 
-- A unit test of `brood-core` (`crates/brood-core/src/docker.rs`) reads a report of the engine as
+- A unit test of `brood-core` (`crates/brood-core/src/docker.rs`,
+  `a_report_of_the_engine_reads_as_docker_stats_reads_it`) reads a report of the engine as
   `docker stats` does.
 - Unit tests of `brood-api` (`crates/brood-api/src/usage.rs`) read the limit of CPUs from
   `cpu.max`, a process from `/proc`, and the root of the cgroup namespace.
-- A test of the API (`crates/brood-api/tests/api.rs`) answers each running Workspace's count and
-  one Workspace's peaks.
+- A test of the API (`crates/brood-api/tests/api.rs`,
+  `the_usage_of_each_running_workspace_and_the_peaks_of_one_are_answered`) answers each running
+  Workspace's count and one Workspace's peaks.
 - An engine test (`crates/brood-cli/tests/workspaces.rs`) runs `brood stats` on a Workspace and
   reads its use, its peaks, and its limit of CPUs.
 
-**Not mechanically decidable:** clause 6. The UI's display and its interval are checked by the
-review of each change to the web UI.
+**Not mechanically decidable:** clause 6. No test of the page in a browser
+(`crates/brood-api/tests/page/`) covers it, so the review of each change to the web UI checks the
+UI's display and its interval.

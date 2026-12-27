@@ -137,11 +137,14 @@ These are the documents as known; the links were not opened again for this recor
 
 Unit tests of `brood-devcontainer` in `src/vscode.rs` read each part of the subset, substitute the
 variables, and refuse an unknown one and an unclosed one. They read each alias:
-`${workspaceRoot}`, `${/}`, `pwa-chrome`, and `pwa-msedge`. Tests of `brood-api` in `src/run.rs`
-and `tests/api.rs` use a Brood Server of the test's own. They run a task with its dependencies and
-a background task. They refuse an unknown and an unclosed variable before a dependency runs. They
-launch a `node-terminal` and a `cargo` configuration, and open the URL of `serverReadyAction`.
-Each cites this ADR with a `Verifies:` marker.
+`${workspaceRoot}`, `${/}`, `pwa-chrome`, and `pwa-msedge`. A unit test in `src/vars.rs` cuts a
+text into its pieces, an unclosed `${` among them, and joins them to the text again. Tests of
+`brood-api` in `src/run.rs` and `tests/api.rs` use a Brood Server of the test's own. They run a
+task with its dependencies and a background task. They refuse an unknown and an unclosed variable
+before a dependency runs. They launch a `node-terminal` and a `cargo` configuration, and open the
+URL of `serverReadyAction`. The unit tests in `crates/brood-api/src/lines.rs` cut a process's
+output into the lines that `background.endsPattern` and `serverReadyAction` match, a line split
+across chunks included. Each cites this ADR with a `Verifies:` marker.
 
 **Not mechanically decidable:** the tab `Run` of clause 7, checked by the review of each change
 to the web UI.

@@ -11,7 +11,9 @@ The UI shows the containers Brood did not start
 ([API-foreign-containers-started-stopped-removed](API-foreign-containers-started-stopped-removed.md)).
 Their volumes and networks stay out of it, and a maintainer who asks which volume fills the disk, or
 which containers share a network, switches to `docker volume ls`, `docker network ls`, and
-`docker system df`.
+`docker system df`. G-39 asks that the UI list each volume and network with the containers that use
+it and the size of each volume, and offer no control that changes it. A non-goal and a forbidden
+action of the specification keep every volume and network of the engine unchanged.
 
 Forces:
 
@@ -106,13 +108,22 @@ None.
 
 Tests cite this ADR with a `Verifies:` marker:
 
-- A test of the Docker backend reads a volume, a network, and a container's mounts and networks
-  from the engine's answers.
-- A test of the API lists through a fake Backend each volume with its size and the containers
-  that mount it. The same test marks Brood's own volumes.
-- A test of the API lists through a fake Backend each network with the containers that join it.
-- A test of the API answers every method but `GET` on the volumes and networks endpoints with
-  `405`.
+- A test of the Docker backend (`crates/brood-core/src/docker.rs`,
+  `volumes_networks_and_their_users_read_as_the_engine_answers_them`) reads a volume, a network,
+  and a container's mounts and networks from the engine's answers.
+- A test of the API (`crates/brood-api/tests/api.rs`,
+  `each_volume_is_listed_with_its_size_and_the_containers_that_mount_it`) lists through a fake
+  Backend each volume with its size and the containers that mount it. The same test marks Brood's
+  own volumes.
+- A test of the API (`each_network_is_listed_with_the_containers_that_join_it`) lists through a
+  fake Backend each network with the containers that join it.
+- A test of the API (`the_volumes_and_networks_endpoints_answer_no_method_that_could_change_one`)
+  answers every method but `GET` on the volumes and networks endpoints with `405`.
+- A test of the API
+  (`the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order`), which
+  cites API-foreign-containers-started-stopped-removed too, sorts the lists by name, and sends
+  none again where the engine answers the same entries in another order.
 
-**Not mechanically decidable:** clause 6. The UI's display is checked by the review of each change
-to the web UI.
+**Not mechanically decidable:** clause 6. No test of the page in a browser
+(`crates/brood-api/tests/page/`) covers it, so the review of each change to the web UI checks the
+UI's display.

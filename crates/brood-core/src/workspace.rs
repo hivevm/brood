@@ -112,7 +112,7 @@ pub struct Plan {
     /// Where the host's display is read from; this process's own by default.
     pub display_reader: crate::display::Reader,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
-    /// folder (ARC-host-ids-gated-per-engine §1); `None` off Linux and for root.
+    /// folder (ARC-host-ids-for-remote-user §1); `None` off Linux and for root.
     pub host_ids: Option<HostIds>,
     /// What the home's rule needs to judge the container that exists
     /// (SEC-host-paths-as-kernel-resolves §5).
@@ -1903,7 +1903,7 @@ async fn prepare_image<'a, B: Backend>(
     // The image with the Definition's Features installed, built where the engine lacks
     // it (ARC-features-fetched-and-committed).
     // A bind of a host folder under a rootful engine, or under one that keeps the host
-    // user's ID in the container (ARC-host-ids-gated-per-engine §1).
+    // user's ID in the container (ARC-host-ids-for-remote-user §1).
     let bound = plan.definition.workspace_mount.kind == crate::MountKind::Bind;
     let keep_id = bound && plan.host_ids.is_some() && backend.keep_id().await?;
     let ids = match plan.host_ids {
@@ -1955,7 +1955,7 @@ async fn prepare_image<'a, B: Backend>(
             .remove(crate::labels::COLLECTOR_PORT_LABEL);
     }
     // The host user is the remote user's UID in the container, where it took the IDs
-    // (ARC-host-ids-gated-per-engine §2).
+    // (ARC-host-ids-for-remote-user §2).
     if keep_id && derived.ids.is_some() {
         container_spec.userns = Some("keep-id".into());
     }
@@ -4530,7 +4530,7 @@ pub(crate) mod tests {
         results
     }
 
-    // Verifies: ARC-start-steps-in-one-place OPS-claude-data-kept-per-workspace
+    // Verifies: ARC-start-removal-steps-shared OPS-claude-data-kept-per-workspace
     // SEC-git-config-in-a-volume SEC-logins-host-or-none
     #[tokio::test]
     async fn each_start_says_and_calls_the_engine_in_one_order_per_source() {
@@ -4665,7 +4665,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace ARC-start-steps-in-one-place
+    // Verifies: OPS-claude-data-kept-per-workspace ARC-start-removal-steps-shared
     #[tokio::test]
     async fn a_start_whose_claude_data_is_refused_says_first_what_the_definition_asks_unacted() {
         // A Definition with a property Brood does not act on, the host's network, and a folder
@@ -5068,7 +5068,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn only_a_bind_under_a_rootful_engine_or_rootless_podman_takes_the_host_ids() {
-        // Verifies: ARC-host-ids-gated-per-engine
+        // Verifies: ARC-host-ids-for-remote-user
         let ids = Some(crate::ids::HostIds {
             uid: 1001,
             gid: 1001,
@@ -5108,7 +5108,7 @@ pub(crate) mod tests {
         assert_eq!(image_of(&rootless), "debian");
 
         // Rootless Podman keeps the host user's ID: the remote user takes it, and the container
-        // runs in the user namespace `keep-id` (ARC-host-ids-gated-per-engine).
+        // runs in the user namespace `keep-id` (ARC-host-ids-for-remote-user).
         let podman = FakeBackend {
             keep_id: true,
             ..Default::default()
@@ -8682,7 +8682,7 @@ pub(crate) mod tests {
         assert!(backend.calls.lock().unwrap().is_empty());
     }
 
-    // Verifies: ARC-workspace-paths-and-clone-targets ARC-start-removal-steps-in-core
+    // Verifies: ARC-workspace-paths-and-clone-targets ARC-start-removal-steps-shared
     #[tokio::test]
     async fn the_folder_and_the_name_a_start_records_are_those_named_gives_per_source() {
         use crate::start_steps::{Source, named};

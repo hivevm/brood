@@ -8,8 +8,8 @@
 //! Verifies: G-1 G-2 G-7 Q-1 Q-2 Q-3 Q-5 API-server-relay-and-listen-ports
 //! Verifies: SEC-servers-placed-and-pruned
 //! Verifies: API-sessions-resume-where-stopped G-18 G-19
-//! Verifies: OPS-server-embedded-in-brood
-//! Verifies: OPS-engines-gated-by-nuc G-17 G-4
+//! Verifies: OPS-release-is-one-static-archive
+//! Verifies: OPS-engine-checks-gate-each-engine G-17 G-4
 
 mod unique;
 

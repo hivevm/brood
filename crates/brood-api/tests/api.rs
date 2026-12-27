@@ -3486,7 +3486,7 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container() {
-    //! Verifies: API-workspace-stop-keeps-container G-14 ARC-start-removal-steps-in-core
+    //! Verifies: API-workspace-stop-keeps-container G-14 ARC-start-removal-steps-shared
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let state = |name: &str| {
@@ -3529,7 +3529,7 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
     assert_eq!(status, 409);
     assert_eq!(state("alpha").unwrap(), "paused");
     // A stop, a rebuild, and a removal answer with the guard's reason and their own option
-    // (ARC-start-removal-steps-in-core §4).
+    // (ARC-start-removal-steps-shared §4).
     for (method, path, does) in [
         ("POST", "/api/v1/workspaces/alpha/stop", "stops"),
         ("POST", "/api/v1/workspaces/alpha/rebuild", "rebuilds"),
@@ -6428,7 +6428,7 @@ async fn a_removal_keeps_the_data_of_claude_code_unless_asked_to_remove_it() {
 
 #[tokio::test]
 async fn a_removal_whose_data_cannot_be_removed_answers_500_with_what_is_gone() {
-    //! Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+    //! Verifies: ARC-start-removal-steps-shared OPS-claude-data-kept-per-workspace
     use std::os::unix::fs::PermissionsExt;
     let (home, data, fake) = kept_data("removal-fails", &["alpha"], &[]);
     fake.volumes.lock().unwrap().push(brood_core::VolumeEntry {
@@ -6567,7 +6567,7 @@ async fn the_folders_of_claude_codes_data_are_listed_and_one_whose_workspace_is_
 
 #[tokio::test]
 async fn a_start_asks_for_no_install_of_claude_code_where_the_api_runs_another_program() {
-    //! Verifies: ARC-start-removal-steps-in-core
+    //! Verifies: ARC-start-removal-steps-shared
     // A home of its own, whose settings leave `start.claude` at its built-in `true`.
     let home = scratch().join("home-other-program");
     std::fs::create_dir_all(&home).unwrap();

@@ -12,7 +12,7 @@
 ([ARC-workspace-paths-and-clone-targets §5](ARC-workspace-paths-and-clone-targets.md)). The
 engine's API writes no file into a volume by itself. A process in a container must do it. Brood
 reads the Definition itself
-([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)).
+([API-definition-subset-grown-by-adrs](API-definition-subset-grown-by-adrs.md)).
 It needs the clone's `devcontainer.json` before it creates the Workspace's container, since the
 image and mounts come from there.
 
@@ -55,7 +55,7 @@ subfolder of the volume into the Workspace.
    Definition's, otherwise the image's.
 8. **Record.** The label `brood.source` of a Workspace from a volume clone holds the URL. A clone on
    the host is a local folder, and its label holds the folder
-   ([ARC-workspaces-recorded-as-container-labels §1](ARC-workspaces-recorded-as-container-labels.md)).
+   ([ARC-record-labels-in-one-module §1](ARC-record-labels-in-one-module.md)).
 
 **Out of scope:**
 
@@ -102,7 +102,12 @@ None.
 
 ## Enforcement
 
-An integration test clones a small public repository into the volume and into a host folder,
-and starts both. It starts the volume clone again without a second clone, and fails on a URL
-that does not clone. Unit tests of `brood-core` and `brood-devcontainer` check the name, the
-mount, and the refused variable. Each cites this ADR with a `Verifies:` marker.
+Each of these tests cites this ADR with a `Verifies:` marker:
+
+- The engine tests in `crates/brood-cli/tests/git_sources.rs` clone a small public repository,
+  served from a local container, into the volume and into a host folder, and start both. They
+  start the volume clone again without a second clone, and fail on a URL that does not clone.
+- The unit tests of `brood-core` in `crates/brood-core/src/git.rs` and
+  `crates/brood-core/src/workspace.rs`, and those of `brood-devcontainer` in
+  `crates/brood-devcontainer/tests/volume.rs`, check the name, the mount, and the refused
+  variable.

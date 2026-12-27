@@ -1,11 +1,11 @@
 //! The structural test of the steps that stand once in brood-core: no source of brood-cli or
 //! brood-api names a part of them, so each UI calls the one module that chains them.
-//! Verifies: ARC-start-removal-steps-in-core
+//! Verifies: ARC-start-removal-steps-shared
 
 use std::path::{Path, PathBuf};
 
 /// The parts of the steps that only brood-core may call, as a UI's source would name them, with
-/// the whitespace taken out (ARC-start-removal-steps-in-core §5).
+/// the whitespace taken out (ARC-start-removal-steps-shared §5).
 const PARTS: &[&str] = &[
     // The removal of a Workspace, and of its data of Claude Code.
     "workspace::remove(",

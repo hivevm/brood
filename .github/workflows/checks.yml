@@ -11,14 +11,14 @@ name: Checks
 # the reviewer. Each rule's 'nuc explain' text, or each script's header, says what it checks.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
-# accepted ADRs give them (OPS-engines-gated-by-nuc):
+# accepted ADRs give them (OPS-engine-checks-gate-each-engine):
 #
 #   build        the checks, and the workspace's format, lint, build, and test, without an engine
 #                (OPS-rust-workspace-checked-by-nuc)
 #   integration  the tests that need an engine as well, on the runner's Docker
-#                (OPS-engines-gated-by-nuc §4)
+#                (OPS-engine-checks-gate-each-engine §4)
 #   podman, kiri Q-4's checklist as well, on the other engines Q-4 names
-#                (ARC-host-ids-gated-per-engine §8)
+#                (OPS-engine-checks-gate-each-engine §9)
 #
 # DOCKER_HOST names the engine, so the docker CLI of the check and bollard both reach it.
 # BROOD_INTEGRATION holds the options of scripts/check-integration.sh, which nuc gate hands it

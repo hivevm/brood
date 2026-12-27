@@ -1,6 +1,6 @@
 //! The remote user of a Workspace bound from a host folder takes the host user's UID and GID in
 //! the derived image, so that it writes into the folder and git takes the repository as its own
-//! (ARC-host-ids-gated-per-engine).
+//! (ARC-host-ids-for-remote-user).
 
 /// The host user's IDs, which the remote user takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,7 +98,7 @@ fi
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-host-ids-gated-per-engine
+    //! Verifies: ARC-host-ids-for-remote-user
     use super::*;
     use std::path::{Path, PathBuf};
     use std::process::Command;

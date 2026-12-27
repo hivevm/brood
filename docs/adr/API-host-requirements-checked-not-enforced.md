@@ -21,8 +21,8 @@ We will read `hostRequirements`, check its CPUs and memory against the engine, a
 without refusing the start.
 
 1. **`hostRequirements`.** `hostRequirements` is in the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md), and not among the
-   properties not acted on of its clause 14.
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md), and not among
+   the properties not acted on of its clause 14.
    - Brood reads `cpus` as a positive whole number.
    - It reads `memory` and `storage` as a number of bytes, or one with `tb`, `gb`, `mb`, or `kb`,
      each a power of 1024.

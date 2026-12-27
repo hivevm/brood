@@ -53,7 +53,7 @@ pub const HELPER_LABEL: &str = "brood.helper";
 /// The label of a derived image with the digest reference of each Feature in it
 /// (ARC-features-fetched-and-committed §7).
 pub const FEATURES_LABEL: &str = "brood.features";
-/// The label of a derived image with what of the host's IDs it keeps (ARC-host-ids-gated-per-engine
+/// The label of a derived image with what of the host's IDs it keeps (ARC-host-ids-for-remote-user
 /// §5).
 pub const IDS_KEPT_LABEL: &str = "brood.ids-kept";
 

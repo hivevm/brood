@@ -1,5 +1,5 @@
 //! Embeds the Brood Server for both musl targets where `BROOD_EMBED_SERVER_DIR` is set
-//! (OPS-server-embedded-in-brood §5). It writes `servers.rs` into `OUT_DIR`, which
+//! (OPS-release-is-one-static-archive §5). It writes `servers.rs` into `OUT_DIR`, which
 //! `place::EMBEDDED` includes: a table of each target and the bytes of
 //! `$BROOD_EMBED_SERVER_DIR/<target>/brood-server`, or an empty table where the variable is unset.
 

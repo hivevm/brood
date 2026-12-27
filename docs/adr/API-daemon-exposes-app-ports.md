@@ -4,14 +4,26 @@
 - **Date:** 2026-12-23
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`, the web UI
-- **Supersedes:** [API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)
 
 ## Context
 
-[API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md) made the `brood daemon` the
-holder of every port between host and Workspace. It serves each forward on the host's `127.0.0.1`
-alone, and refuses an `appPort` that names an address. The project opamp-fleet names
-`"appPort": "0.0.0.0:4320:4320"`, as Docker's `-p` takes it, and its start was refused.
+A Definition lists in `forwardPorts` the ports of servers in the container that the user opens on
+the host, such as a web server on port 8000. VS Code serves each on the host's `localhost`, and
+forwards the ports a process opens while the container runs, under the attributes `portsAttributes`
+gives them. G-24 asks the same of Brood, for TCP and for UDP, unless a port's `onAutoForward` is
+`ignore` or the Workspace runs on the host's own network. G-25 asks that the forwards stay served
+by a `brood daemon` while `brood` is gone, until the Workspace stops or the daemon is stopped.
+
+`appPort` is the older way to name a port the host reaches. A Definition that names it starts in
+VS Code and Docker, and Brood reads it like `forwardPorts`. The project opamp-fleet names
+`"appPort": "0.0.0.0:4320:4320"`, as Docker's `-p` takes it. G-26 asks that a port of `appPort` with
+a host address be served on that address, a Git URL's only where the user allows it. A user of the
+web UI reaches a forward at its address on the host.
+
+The other direction exists too. A process in the Workspace reaches a port of the host's loopback
+that its Definition or the user names (G-27). The Brood Server listens on the container's loopback
+for it, by the call `Listen`
+([SEC-host-ports-allowed-per-start §1](SEC-host-ports-allowed-per-start.md)).
 
 On 2026-12-23 the maintainer set the principle this ADR follows. A Workspace is a sandbox towards
 the host: it gets the host's folders, ports, and the like only where Brood is told to allow them.
@@ -20,19 +32,29 @@ possible.
 
 Forces:
 
-- **One holder.** The daemon holds every forward; the engine publishes nothing. An exposed port
-  must not bring the engine's `-p` back, which is fixed at the create and contends between
-  Workspaces.
+- **The tunnel is the only way in.** Every byte between host and container goes through the Exec
+  Tunnel. gRPC carries many streams on the tunnel's one HTTP/2 connection.
+- **A host port lives as long as the process that holds it.** `brood up` ends once the Workspace
+  runs. `brood forward` and `brood serve` end when the user stops them. Only a process of its own
+  outlives them.
+- **One holder.** Where `brood serve`, `brood forward`, and a daemon each held forwards, they
+  contended. Two held the same ports, and one went a port up. One took over ports that a daemon
+  started again then needed. The maintainer chose the daemon as the only holder on 2026-12-07. The
+  engine publishes nothing. An exposed port must not bring the engine's `-p` back, which is fixed
+  at the create and contends between Workspaces.
+- **A port the user names for one run.** `brood forward --host-port` reaches a host port while the
+  user works, without a change to the Definition. It contends with nothing: the daemon holds the
+  ports of the label `brood.host-ports`, and the command the ports it names.
+- **What counts as a listener.** A UDP port in the container's ephemeral range is a client's socket,
+  such as a resolver's. A Workspace on the host's own network has its ports on the host already, and
+  a holder there would find its own listeners and forward them again.
+- **No service of the system.** The maintainer declined to install a service of systemd or launchd;
+  the daemon starts on demand.
 - **The inward direction stays shut.** An exposed port carries connections from outside into the
   container. It gives the Workspace nothing of the host.
 - **A Git URL's Definition.** The specification forbids opening a port of the host because a Git
   URL's `devcontainer.json` asks for it, without the user's instruction. An exposed port is such a
   port.
-- **The specification.** G-24 serves the ports of `forwardPorts` and the ports found on the host's
-  loopback. `appPort` is not part of G-24, so the specification does not change.
-- **The rest stands.** The forces of the ADR this one supersedes hold as they were: the tunnel as
-  the only way in, a host port that lives as long as its holder, one holder, the ports a user names
-  for one run, what counts as a listener, and no service of the system.
 
 ## Decision
 
@@ -40,7 +62,7 @@ We will hold every port between host and Workspace in the `brood daemon`, with
 `brood forward --host-port` beside it, and expose an `appPort` on the host address it names.
 
 1. **Subset.** These join the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md):
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md):
    - `forwardPorts`, as a list of port numbers from 1 to 65535. A string such as `"db:5432"` must be
      refused by name.
    - `portsAttributes`, keyed by a port number or a range `<from>-<to>`. Of each entry, Brood must
@@ -63,7 +85,7 @@ We will hold every port between host and Workspace in the `brood daemon`, with
      and to `::1` where that is refused.
    - The Brood Server listens on no port for a forward.
    - It listens on the container's loopback only for a `Listen`
-     ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
+     ([SEC-host-ports-allowed-per-start §1](SEC-host-ports-allowed-per-start.md)).
 5. **Which ports.**
    - The ports of `forwardPorts` are forwarded once the Workspace runs.
    - A port found by `WatchPorts` is forwarded unless its `onAutoForward` is `ignore`.
@@ -89,7 +111,7 @@ We will hold every port between host and Workspace in the `brood daemon`, with
 9. **The holders.**
    - The daemon alone holds forwards.
    - The daemon holds the host ports that the label `brood.host-ports` names
-     ([SEC-host-ports-refuse-the-engine §3](SEC-host-ports-refuse-the-engine.md)).
+     ([SEC-host-ports-allowed-per-start §3](SEC-host-ports-allowed-per-start.md)).
    - `brood forward --host-port` alone holds host ports beside the daemon. It holds the ports it
      names while it runs.
    - The daemon finds the running Workspaces by their labels every few seconds. It holds the
@@ -117,7 +139,7 @@ We will hold every port between host and Workspace in the `brood daemon`, with
 12. **No system service.** Brood must not install a service of systemd, launchd, or any other
     service manager.
 13. **`appPort`.** `appPort` joins the subset of
-    [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md).
+    [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md).
     - It is a port, a string of a port, a string `<host>:<container>`, a string
       `<address>:<host>:<container>`, or a list of these.
     - Each port is forwarded as one of `forwardPorts`.
@@ -156,7 +178,7 @@ We will hold every port between host and Workspace in the `brood daemon`, with
 - ports of another network namespace than the container's;
 - a daemon that starts at login;
 - holding anything but forwards and the host ports of
-  [SEC-host-ports-refuse-the-engine](SEC-host-ports-refuse-the-engine.md);
+  [SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md);
 - opening the browser for a port, which
   [API-host-browser-opened-on-request](API-host-browser-opened-on-request.md) decides.
 
@@ -169,7 +191,7 @@ None.
 - **The Brood Server listens on no port** — an earlier decision kept the server off every port. It
   did not stand: a Workspace reaches a host port through a listener on the container's loopback,
   opened for each `Listen`
-  ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
+  ([SEC-host-ports-allowed-per-start §1](SEC-host-ports-allowed-per-start.md)).
 - **The daemon the only holder, `brood forward` holding none** — an earlier decision gave the daemon
   every port. It did not stand: a host port the user names with `brood forward --host-port` lives
   for one run, and the daemon holds only the host ports a Definition names.
@@ -208,8 +230,15 @@ None.
 - **UDP as raw datagrams without a source** — an answer cannot find the host's client.
 - **Publish `appPort` through the engine** — `-p` is fixed when the container is created, and fails
   for a port another Workspace publishes. The daemon already holds every forward.
-- **Keep refusing an address in `appPort`** — a Definition that VS Code and Docker start would fail
-  in Brood, and the user could not expose a Workspace's port beyond the host's loopback.
+- **Every forward on the host's loopback, an address in `appPort` refused** — an earlier decision
+  held every port in the daemon as this one does, and read `appPort` as a port, a string of a port,
+  `<host>:<container>`, or a list of these. It served every forward on the host's `127.0.0.1` alone.
+  It did not stand: the start of opamp-fleet, whose `appPort` names `0.0.0.0`, was refused. A
+  Definition that VS Code and Docker start failed in Brood, and the user could not expose a
+  Workspace's port beyond the host's loopback, which the maintainer's principle of 2026-12-23
+  allows.
+- **Keep refusing `appPort` altogether** — a Definition that VS Code starts would fail in Brood,
+  though `forwardPorts` serves the same need.
 - **Accept the address and serve on the loopback all the same** — the Definition starts, but its
   port stays out of reach where it asks to be reached. The maintainer wants the exposure.
 - **An address for `forwardPorts` and for found ports, or an option of `brood forward`** — the
@@ -247,8 +276,9 @@ None.
   <https://specifications.freedesktop.org/basedir-spec/latest/>.
 - Docker, the address of a published port in `-p <address>:<host>:<container>` —
   <https://docs.docker.com/engine/network/port-publishing/>.
-- The specification, *Threats & Forbidden Actions*: no port of the host opened for a Git URL's
-  `devcontainer.json` without the user's instruction ([SPECIFICATION](../SPECIFICATION.md)).
+- The specification, G-24 to G-27, and *Threats & Forbidden Actions*: no port of the host opened
+  for a Git URL's `devcontainer.json` without the user's instruction
+  ([SPECIFICATION](../SPECIFICATION.md)).
 
 ## Consequences
 
@@ -296,7 +326,10 @@ Tests cite this ADR with a `Verifies:` marker:
   - the label `brood.exposed` of a local folder's start, and of a Git URL's with and without
     `--allow-exposure`;
   - the phase `not-applied` of a Git URL's address left out;
-  - the refusal of an existing container of a Git URL whose label exposes, without the option.
+  - the refusal of an existing container of a Git URL whose label exposes, without the option;
+  - a start that names the exposure the container lacks.
+- A test of `brood-core` (`crates/brood-core/src/rebuild.rs`) finds a rebuild without options
+  keeping the exposure of the old container.
 - Tests of `brood-cli` (`crates/brood-cli/src/daemon.rs`, `crates/brood-cli/tests/daemon.rs`) check:
   - the socket directory's owner and mode, and its refusal;
   - the lock that keeps one daemon;

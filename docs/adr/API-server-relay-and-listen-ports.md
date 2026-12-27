@@ -14,7 +14,7 @@ directions, and code generation for Rust through tonic and prost. It runs over a
 stream that carries HTTP/2.
 
 The Brood Server listens on the container's loopback at each port a client's `Listen` names
-([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)), and on no other
+([SEC-host-ports-allowed-per-start §1](SEC-host-ports-allowed-per-start.md)), and on no other
 port (clause 3).
 
 Forces:
@@ -59,7 +59,7 @@ We will run one Brood Server per Workspace behind a relay, and stop it by a byte
      take an exclusive lock in that directory before it listens.
 3. **Ports and host sockets.**
    - The Brood Server may listen on a network port only at a port a client's `Listen` names
-     ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
+     ([SEC-host-ports-allowed-per-start §1](SEC-host-ports-allowed-per-start.md)).
    - It must listen there only on the container's `127.0.0.1` and `::1`, and only while that
      `Listen` runs.
    - It must not listen on any other network port or address.
@@ -145,7 +145,7 @@ None.
   solve.
 - **A host daemon of Brood that holds tunnels and Sessions** — a second process on the host for
   what the Workspace holds already. The brood daemon that exists holds forwards and host ports
-  alone ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)).
+  alone ([API-daemon-exposes-app-ports](API-daemon-exposes-app-ports.md)).
 - **One Brood Server per version, side by side** — the new client would start a new server and
   leave the old one's Sessions out of sight, which G-19 rules out.
 - **A gRPC call that stops the server** — a server of another protocol, the very case of a
@@ -194,8 +194,9 @@ None.
 - Negative / trade-offs:
   - One more process lives in each Workspace for as long as it runs.
   - Any process in the Workspace may connect to a port a client's `Listen` names, and reaches
-    the host's port behind it. SEC-host-ports-refuse-the-engine decides which ports a client
-    names.
+    the host's port behind it.
+    [SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md) decides which ports
+    a client names.
   - Any process of the remote user in the Workspace may connect to the socket. It gains no power
     it lacks: it runs as that user already, and Claude Code there may ptrace the same processes.
   - The running server may be older than the client until the user restarts it. A protocol
@@ -239,4 +240,4 @@ Tests cite this ADR with a `Verifies:` marker:
 The engine tests of the restart run on Docker, Podman, and Kiri.
 
 The listener of a `Listen` on the container's loopback, and its end with the call, are checked by
-the tests that SEC-host-ports-refuse-the-engine names.
+the tests that [SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md) names.

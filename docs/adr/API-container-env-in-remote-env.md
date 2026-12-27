@@ -7,7 +7,7 @@
 
 ## Context
 
-[API-subset-grown-by-accepted-adrs §4](API-subset-grown-by-accepted-adrs.md)
+[API-definition-subset-grown-by-adrs §4](API-definition-subset-grown-by-adrs.md)
 substitutes four variables and refuses every other one by name. A Definition of the maintainer
 extends the `PATH` of the image with a variable outside these four:
 
@@ -43,7 +43,7 @@ time Brood starts its Brood Server.
 
 1. **Where.** `${containerEnv:<name>}` and `${containerEnv:<name>:<default>}` may stand in a value
    of `remoteEnv`. This use is in the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md),
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md),
    and narrows the refusal of its clause 4. Brood must refuse the variable in any other property,
    by name. Brood must refuse a `${containerEnv}` without a name by name too. The default runs to
    the closing brace, colons included, as with `${localEnv:...}`.

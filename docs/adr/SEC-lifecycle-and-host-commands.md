@@ -35,7 +35,7 @@ local folder or on request.
 
 1. **Subset.** `initializeCommand`, `onCreateCommand`, `postCreateCommand`, and
    `postStartCommand` are in the subset of
-   [API-subset-grown-by-accepted-adrs §3](API-subset-grown-by-accepted-adrs.md).
+   [API-definition-subset-grown-by-adrs §3](API-definition-subset-grown-by-adrs.md).
    `updateContentCommand`, `postAttachCommand`, and `waitFor` stay refused.
 2. **Forms.** A string runs through `/bin/sh -c`, and an array runs as written without a shell.
    An object runs its entries in parallel, each a string or an array. Each command in the
@@ -104,9 +104,14 @@ None.
 
 ## Enforcement
 
-The unit tests of `brood-devcontainer` in `tests/lifecycle.rs` read the three forms and refuse
-the commands of clause 1 that stay refused. The unit tests of `brood-core` in `src/workspace.rs`
-run the host command for a local folder and refuse it for a Git URL without the request. The
-integration test in `crates/brood-cli/tests/workspaces.rs`, run in CI, runs each
-kind of command, a failing one included, and starts a stopped Workspace again. Each cites this
-ADR with a `Verifies:` marker.
+Each test below cites this ADR with a `Verifies:` marker.
+
+- The unit tests of `brood-devcontainer` in `crates/brood-devcontainer/tests/lifecycle.rs` read the
+  three forms and refuse the commands of clause 1 that stay refused.
+- The unit tests of `brood-core` in `crates/brood-core/src/workspace.rs` run the host command for a
+  local folder and refuse it for a Git URL without the request. They refuse it too at a start by
+  the folder of a Git URL's clone.
+- The integration test in `crates/brood-cli/tests/workspaces.rs`, run in CI, runs each kind of
+  command, a failing one included, and starts a stopped Workspace again.
+- A test of the page in `crates/brood-api/tests/page/` shows the command of a Git URL's start
+  refused for it.

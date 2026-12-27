@@ -5,7 +5,7 @@
 //! Verifies: ARC-workspace-paths-and-clone-targets ARC-record-labels-in-one-module
 //! Verifies: API-definition-subset-grown-by-adrs ARC-features-fetched-and-committed
 //! Verifies: SEC-lifecycle-and-host-commands G-11 API-daemon-exposes-app-ports
-//! Verifies: ARC-host-ids-gated-per-engine Q-4
+//! Verifies: ARC-host-ids-for-remote-user Q-4
 //! Verifies: ARC-images-built-from-dockerfile G-10 API-run-args-named-or-refused
 
 mod unique;

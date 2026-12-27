@@ -4,7 +4,6 @@
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the command `brood serve`, the brood daemon, the settings `telemetry.*` and `claude.*`, the telemetry endpoint of the API, the section *Telemetry* of the settings in the web UI, every command that creates a Workspace
-- **Supersedes:** [OPS-telemetry-to-one-collector](OPS-telemetry-to-one-collector.md), [OPS-telemetry-export-status-shown](OPS-telemetry-export-status-shown.md)
 
 ## Context
 
@@ -12,30 +11,18 @@ A maintainer who runs `brood serve` as a service watches it with the tools of Op
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
 backends. Claude Code and other software in a Workspace send their own telemetry, once the
 `OTEL_*` variables of their environment say where. G-41 asks that `brood serve` send to the
-collector its flag, a variable, or the settings name, take up a change of the settings while it
-runs, show whether each signal arrives, and serve on while the collector is out of reach. G-42 asks
-that each new container send to the same collector, one on the host's loopback included. G-41 asks
-that a change of the telemetry settings hold for a running `brood serve` within seconds.
+collector its flag, a variable, or the settings name, and that `OTEL_SDK_DISABLED=true` turn the
+export off. It asks that `brood serve` take up a change of the settings within 10 seconds while it
+runs, show whether each signal arrives, and serve on while the collector is out of reach. G-42
+asks that each new container send to the same collector, one on the host's loopback included.
 
-Two accepted ADRs and a part of a third decided this.
-[OPS-telemetry-to-one-collector](OPS-telemetry-to-one-collector.md) named one collector, one
-protocol, one choice of signals, and one interval for `brood serve` and the Workspaces alike.
-[OPS-telemetry-export-status-shown](OPS-telemetry-export-status-shown.md) showed whether the export
-arrives. The ADR of the settings had `brood serve` take up a change of the collector while it runs.
-The design revision of 2026-12-22 found that they had grown into one decision, and that they
-disagreed:
-
-- The ADR of the settings has `brood serve` take up a change of `telemetry.otlp` alone. The code
-  takes up every key of telemetry.
-- The ADR of the settings has a change of the file leave the export alone where `--otlp` names the
-  collector. The code holds the collector fixed then, and still follows the protocol, the signals,
-  and the interval of the file.
-
-On 2026-12-22 the maintainer decided on two ADRs: this one for telemetry, and
-[API-settings-file-of-named-keys](API-settings-file-of-named-keys.md) for the file and its keys.
-This ADR states the decision on telemetry whole, by the code as it stands. It changes nothing the
-code does. Clauses 1 to 12 keep their numbers, so that a citation of them moves by its identifier
-alone.
+Brood counts what a Workspace uses ([API-workspace-usage](API-workspace-usage.md)). The engine
+streams each container's standard output and error. A process Session keeps its output and takes
+watchers ([API-sessions-resume-where-stopped](API-sessions-resume-where-stopped.md)). The web UI
+and every client reach Brood through the local API
+([API-ui-through-local-http-api](API-ui-through-local-http-api.md)), which `brood serve` answers.
+[API-settings-file-with-program-keys](API-settings-file-with-program-keys.md) decides the file of
+the settings and its keys. This ADR decides what the keys of the telemetry do.
 
 Forces:
 
@@ -45,14 +32,17 @@ Forces:
   host's `127.0.0.1` alone is out of reach of them all.
 - **The host's loopback is reached already.** A Workspace reaches a port of the host's loopback
   through the Brood Server, which listens on that port of the container's loopback
-  ([SEC-host-ports-refuse-the-engine](SEC-host-ports-refuse-the-engine.md)). The brood daemon holds
-  these ports ([API-forwards-held-by-one-daemon §9](API-forwards-held-by-one-daemon.md)).
+  ([SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md)). The brood daemon
+  holds these ports ([API-daemon-exposes-app-ports §9](API-daemon-exposes-app-ports.md)).
 - **gRPC costs little.** `tonic` is in the build for the protocol of the Brood Server
-  ([OPS-rust-workspace-without-protoc](OPS-rust-workspace-without-protoc.md)). The crate
+  ([OPS-rust-workspace-checked-by-nuc](OPS-rust-workspace-checked-by-nuc.md)). The crate
   `opentelemetry-otlp` sends over gRPC with its feature `grpc-tonic`, and as JSON with `http-json`.
   `brood serve` runs a Tokio runtime, which the gRPC client needs.
 - **A collector listens on one port per protocol**, by convention 4318 for OTLP/HTTP and 4317 for
   gRPC. One address therefore goes with one protocol.
+- **Two families of names.** The specification of OpenTelemetry defines most of the `OTEL_*`
+  variables. `OTEL_LOGS_EXPORT_INTERVAL` and `OTEL_METRICS_INCLUDE_REPOSITORY` are Claude Code's
+  own, although they begin alike.
 - **A container's environment is fixed when it is created.** A rebuild is one command
   ([API-workspace-rebuilt-from-its-definition](API-workspace-rebuilt-from-its-definition.md)).
 - **A Definition may set the same variables**, for a collector of the project.
@@ -101,7 +91,7 @@ settings while `brood serve` runs, and show whether each signal arrives.
      this table.
    - Only the flag and the variables of clause 1 name the collector.
    - A key `telemetry.workspaces.*` in the file is a key Brood does not know
-     ([API-settings-file-of-named-keys §6](API-settings-file-of-named-keys.md)).
+     ([API-settings-file-with-program-keys §6](API-settings-file-with-program-keys.md)).
 3. **`brood serve` sends by them, and follows them.**
    - It sends each signal whose setting is `true`, and no other.
    - Over `http/protobuf` and `http/json`, each signal goes to its path, such as `<url>/v1/traces`.
@@ -175,14 +165,14 @@ settings while `brood serve` runs, and show whether each signal arrives.
      4318 for the others.
    - Brood records that port in the container's label `brood.collector-port`.
    - The brood daemon must hold the port of that label while the Workspace runs. It holds it as
-     [SEC-host-ports-refuse-the-engine](SEC-host-ports-refuse-the-engine.md) holds a port, by
-     its clauses 1, 2, 5, and 6. Its clauses 3 and 4 do not apply. The port holds for every
+     [SEC-host-ports-allowed-per-start](SEC-host-ports-allowed-per-start.md) holds a port, by
+     its clauses 1, 2, 6, and 7. Its clauses 3, 4, and 5 do not apply. The port holds for every
      Workspace, a Git URL's included, and no start is refused for it.
    - A Workspace on the host's own network gets no label: its `localhost` is the host's.
    - A Workspace whose Definition or image sets `OTEL_EXPORTER_OTLP_ENDPOINT` itself gets no
      label. Its own collector may listen on that port in the container.
    - The brood daemon dials `127.0.0.1:<port>` of the host for each connection
-     ([SEC-host-ports-refuse-the-engine §2](SEC-host-ports-refuse-the-engine.md)). A collector
+     ([SEC-host-ports-allowed-per-start §2](SEC-host-ports-allowed-per-start.md)). A collector
      that listens on `::1` or on another address of `127.0.0.0/8` alone is out of reach of the
      containers.
    - Where the collector's host is any other, the container gets the URL as it stands.
@@ -225,8 +215,31 @@ variables. They need no ADR.
 
 ## Alternatives considered
 
-- **Keep the three records** — nothing to write. A reader holds three ADRs for one decision, and
-  two of them disagree on what a change of the file moves.
+- **`brood serve` alone sends, over OTLP/HTTP with protobuf** — an earlier decision, of
+  2026-12-07. `--otlp`, `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_EXPORTER_OTLP_<SIGNAL>_ENDPOINT`
+  named the collector. `brood serve` refused any `OTEL_EXPORTER_OTLP_PROTOCOL` other than
+  `http/protobuf`. No `OTEL_*` variable was passed into a Workspace, whose software a Definition
+  set up. The interval of the metrics followed the SDK. It did not stand: what Claude Code does is
+  known to itself alone, and each Definition would have had to name the collector. On 2026-12-20
+  the maintainer asked for the variables in the settings, set in the containers only while
+  telemetry is on.
+- **Two halves, one for `brood serve` and one for the containers** — an earlier decision, of
+  2026-12-20. `brood serve` sent to `telemetry.otlp` over OTLP/HTTP with protobuf alone. The
+  containers got a second address, `telemetry.workspaces.endpoint`, and a protocol, switches for
+  each signal, and an interval of 10 seconds of their own. It did not stand: on 2026-12-21 the
+  maintainer found the section *Telemetry* doubled, two addresses of what is mostly the same
+  collector, and the signals named twice. The address of the containers was right where the
+  collector listens on the bridge, and a collector on the host's `127.0.0.1` stayed out of reach of
+  the containers.
+- **One collector for both, with the status and the take-up of a change decided apart** — two
+  earlier decisions, of 2026-12-20 and 2026-12-21. One named one collector, one protocol, one
+  choice of signals, and one interval, as clauses 1 to 12 do. The other showed whether the export
+  arrives, as clauses 13 to 16 do. The ADR of the settings had `brood serve` take up a change of
+  `telemetry.otlp` alone, and left the export alone where `--otlp` named the collector. They did
+  not stand apart: the design revision of 2026-12-22 found that they had grown into one decision,
+  and that they disagreed with the code. The code took up every key of the telemetry, and under
+  `--otlp` held the collector fixed and still followed the protocol, the signals, and the interval
+  of the file. On 2026-12-22 the maintainer chose one ADR for telemetry, by the code as it stood.
 - **One ADR for telemetry and the settings together** — one record to read. The maintainer chose
   two on 2026-12-22: the file and its keys concern every start, telemetry only the export and the
   containers' variables.
@@ -235,16 +248,14 @@ variables. They need no ADR.
   of the dialog would otherwise do nothing with no word why.
 - **End the old export before the new one begins** — no overlap. The last export of the old one
   can take 2 seconds, and the new one would wait for it.
-- **Two addresses** — the address of the containers was right where the collector listens on the
-  bridge. It doubled the section, and a collector on the host's `127.0.0.1` stayed out of reach of
-  the containers.
 - **`localhost` replaced by the engine's name of the host** — `host.containers.internal` of Podman,
   or `host.docker.internal` with a `host-gateway` entry of Docker. It needs no daemon. It differs
   by engine and by network, and reaches no collector that listens on `127.0.0.1` alone.
-- **The address taken from the engine's network** — the same guess, and rejected before for it.
+- **The address taken from the engine's network** — one field less. It guesses where the collector
+  listens, and Podman, Docker, and a network of one's own each differ.
 - **The port held as one of `hostPorts`** — the label `brood.host-ports` makes a start refuse an
-  existing container whose ports changed, and a Git URL holds them only with `--allow-host-ports`.
-  The collector is the host user's own choice, so its own label keeps it apart.
+  existing container whose ports changed, and a Git URL holds them only where its start allows
+  them. The collector is the host user's own choice, so its own label keeps it apart.
 - **Signals switched per side** — the maintainer asked for one choice that holds for both.
 - **`http/protobuf` alone** — no choice. A collector that takes gRPC alone could not be named, and
   the build already holds `tonic`.
@@ -256,12 +267,23 @@ variables. They need no ADR.
   one base URL, and the maintainer asked for less to set.
 - **The interval of `brood serve` left to the SDK** — 60 seconds, against 10 seconds in the
   containers before. One setting holds both, at the default of the OpenTelemetry specification.
+- **The `OTEL_*` variables alone** — a service manager sets variables, and a maintainer at a
+  terminal types a flag. The maintainer chose both.
+- **OTLP encoded by Brood itself** — the protocol and its retries written again, where the SDK
+  carries them.
+- **The collector's own receivers of the engine** — they need the engine's socket. They know no
+  Workspace, no Session, and nothing of Brood.
+- **The variables at each process Brood starts, not in the container** — a change holds without a
+  rebuild. A process that another one starts by `docker exec`, or a Feature's service, misses them,
+  and the maintainer asked for variables of the container.
+- **`OTEL_LOGS_EXPORT_INTERVAL` beside the interval of the metrics** — both intervals at one place.
+  Only Claude Code reads it, so other software would ignore a setting that claims to hold for all.
 - **Free text for any variable** — fewer keys. It could hold a token, which
-  [API-settings-file-of-named-keys §5](API-settings-file-of-named-keys.md) forbids.
+  [API-settings-file-with-program-keys §5](API-settings-file-with-program-keys.md) forbids.
 - **Git URLs left out** — the code of a stranger would not learn the address. The telemetry of
   exactly these Workspaces would miss, and the collector takes data without a token in any case.
 - **The output of terminals** — a terminal echoes what is typed, passwords included. The
-  maintainer declined it before.
+  maintainer declined it.
 - **Print the first failure of `brood serve`** — no endpoint. Whoever uses the web UI does not see
   the terminal, and the export is kept quiet.
 - **A button that sends a test** — an answer at once. It tells of one moment, and the exports
@@ -281,6 +303,8 @@ are as known; their links were not opened again for this record.
 - OpenTelemetry, *OTLP Exporter Configuration*, the variables and their defaults, among them the
   ports 4317 and 4318 and the interval of 60 seconds —
   <https://opentelemetry.io/docs/specs/otel/protocol/exporter/>.
+- OpenTelemetry, *Semantic conventions for container metrics* and *for process metrics* —
+  <https://opentelemetry.io/docs/specs/semconv/system/>.
 - Claude Code, *Monitoring*, the variables Claude Code reads —
   <https://code.claude.com/docs/en/monitoring-usage>.
 - `crates/brood-api/src/telemetry.rs` and `crates/brood-core/src/settings.rs`, read on 2026-12-22
@@ -289,6 +313,9 @@ are as known; their links were not opened again for this record.
 ## Consequences
 
 - Positive: one record holds what G-41 and G-42 ask of telemetry.
+- Positive: a maintainer sees Brood and its Workspaces in the backends that watch the rest of the
+  maintainer's systems, Claude Code's costs, tools, and waits included.
+- Positive: a collector down or missing costs nothing but the data of that time.
 - Positive: the section *Telemetry* holds one address and one line per signal, with its status.
 - Positive: a collector on the host's `127.0.0.1` reaches the Workspaces, with Podman as with
   Docker.
@@ -311,57 +338,71 @@ are as known; their links were not opened again for this record.
 - Negative / trade-offs: Claude Code names the account of its login and the repository. Any process
   in a Workspace can send false data to the collector. A Workspace keeps the old values until a
   rebuild. The output of a process Session reaches the collector, with any secret it prints.
+- Negative / trade-offs: while telemetry is on, other software in the container that reads
+  `OTEL_*` sends there too.
+- Negative / trade-offs: a process Session shorter than about 2 seconds is not sent, unless the
+  API ran it. A `brood serve` that restarts misses what was printed while it was down.
 - Follow-ups: `https`, where a collector asks for it.
-- Follow-ups: at the acceptance, the citations of the superseded ADRs move by a map. Clauses 1 to
-  12 keep their numbers. The clauses 1, 2, 3, and 5 of the status move to clauses 13, 14, 15,
-  and 16. Its clause 4 is split: that no failure prints a line or fails a request is clause 4,
-  and that the status never goes to the collector is clause 16. A citation of it goes to clause 4.
 
 ## Enforcement
 
-Each test cites this ADR with a `Verifies:` marker, once the citations of the ADRs it supersedes
-move to it. Those of `brood serve` cite G-41 too, and those of a container's variables G-42.
+Each test below cites this ADR with a `Verifies:` marker. Those of `brood serve` cite G-41 too,
+and those of a container's variables G-42.
 
-- Unit tests of `brood-api` in `crates/brood-api/src/telemetry.rs` read the collector from the
-  flag, the variable, and the setting. They refuse a URL of another scheme, and ignore the
-  variables per signal. They find the protocol, the signals, and the interval unchanged by the
-  variables of the host. They build an exporter for each protocol, and send only the signals
-  switched on.
-- A unit test there finds that no export begins once `brood serve` ends, and that each pause of
-  the logs is known.
-- A test of the API in `crates/brood-api/tests/api.rs` starts `brood serve` with the fake Backend
-  against a collector of the test's own. That collector receives a span of a request, the metrics
-  of a running Workspace, and a line of its container's log.
-- Tests there name a collector, change it, and take it back while `brood serve` runs. Each
-  collector receives what came in its time, and every request in between is answered. A switch
-  turned off in the file stops its signal. With a faulty file, the old export stays. With
-  `--otlp`, the collector stays.
-- These tests wait up to 20 seconds for a change to arrive. They do not decide the bound of 10
-  seconds of clause 3, only that a change holds within seconds.
-- Tests there find each line of a Workspace's log once across pauses of the logs:
-  - `a_line_written_in_each_of_two_pauses_within_seconds_arrives_once`;
-  - `no_line_written_across_a_short_pause_arrives_twice`;
-  - `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`;
-  - `a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives`.
-- A test with a collector out of reach finds every request of the API answered.
-- A test of the API finds each signal as arrived at a collector of its own. It finds a failure with
-  a reason at one that refuses and at one out of reach. It finds no user or password in the
-  answer, and finds it empty without a collector.
-- Unit tests of `brood-core` in `crates/brood-core/src/settings.rs` and
-  `crates/brood-core/src/workspace.rs` create a container with telemetry on and off. They compare
-  the whole of its variables with the settings. They find these and the list of the settings
-  unchanged by the variables of the host. They check the address and the label for a collector on
-  the loopback, on the host's network, and elsewhere, and that a Definition's variable wins.
-- A test of the daemon holds the label's port for a running Workspace.
-- Tests of the page in `crates/brood-api/tests/page/mod.rs` find each key in its section, and the
-  four states of a signal on the line of its switch.
+- In `crates/brood-api/src/telemetry.rs`, the module `tests` cites it for each of its tests:
+  - `the_flag_names_the_collector_before_the_variable_and_the_variable_before_the_file`,
+    `nothing_named_or_disabled_sends_nothing`, and `another_scheme_is_refused_by_name`, for
+    clause 1;
+  - `the_settings_choose_the_protocol_the_signals_and_the_interval`, which finds them unchanged by
+    the variables of the host;
+  - `each_protocol_sends_as_it_names`, `only_the_signals_switched_on_are_sent`, and
+    `grpc_is_refused_outside_a_runtime_rather_than_failing_later`, for clause 3;
+  - `no_export_begins_once_it_is_shut_down_and_each_pause_of_the_logs_is_known`.
+- In `crates/brood-api/src/lines.rs`, the module `tests` cuts the engine's stream into lines.
+- In `crates/brood-api/tests/api.rs`, each test starts `brood serve` with the fake Backend against
+  a collector of the test's own:
+  - `serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector`,
+    `a_session_watched_for_the_export_keeps_its_exit_for_its_client`, and
+    `a_headless_prompt_whose_client_left_is_sent_on`, for clauses 5 to 7;
+  - `a_collector_out_of_reach_leaves_every_request_answered`, for clause 4;
+  - `a_change_of_the_collector_holds_while_serve_runs` and
+    `a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds`, for clause 3. Each
+    collector receives what came in its time, and every request in between is answered. A switch
+    turned off in the file stops its signal. With a faulty file, the old export stays. With
+    `--otlp`, the collector stays.
+  - `a_line_written_in_each_of_two_pauses_within_seconds_arrives_once`,
+    `no_line_written_across_a_short_pause_arrives_twice`,
+    `a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again`,
+    `a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives`, and
+    `a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once`, which find each line of
+    a Workspace's log once across pauses of the logs;
+  - `a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times`, which finds no
+    time of the engine in what is sent;
+  - `the_api_tells_whether_each_signal_reaches_the_collector`, for clauses 13 and 14. It finds a
+    failure with a reason at a collector that refuses and at one out of reach. It finds no user or
+    password in the answer, and the answer empty without a collector;
+  - `the_next_container_gets_the_telemetrys_variables_once_it_is_on`, for clause 8;
+  - `the_holder_holds_the_collectors_port_as_a_host_port`, a test of the daemon, for clause 9.
+- The tests of clause 3 wait up to 20 seconds for a change to arrive. They do not decide the bound
+  of 10 seconds, only that a change holds within seconds.
+- In `crates/brood-core/src/settings.rs`:
+  - `a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on`, which compares the whole
+    of a container's variables with the settings;
+  - `no_variable_of_the_host_sets_the_protocol_the_signals_or_claude_codes_keys`;
+  - `the_collector_is_named_by_the_flag_the_variable_and_the_file_and_only_over_http`;
+  - `a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost`, for clause 9;
+  - `the_telemetry_takes_no_secret_and_no_wrong_value`.
+- In `crates/brood-core/src/workspace.rs`:
+  - `a_new_container_gets_the_telemetrys_variables_but_those_its_definition_sets`;
+  - `the_collectors_port_is_labelled_where_the_container_reaches_it_by_brood`.
+- `the_time_of_a_followed_line_is_read_as_the_engines_write_it`, in `crates/brood-core/src/lib.rs`,
+  decides how the engine's time of a line is read.
+- In `crates/brood-api/tests/page/mod.rs`:
+  - `the_telemetry_of_the_workspaces_is_set_apart_from_that_of_claude_code`, for clause 10;
+  - `the_telemetry_section_tells_whether_each_signal_arrives`, for clause 15.
+- In `crates/brood-cli/tests/settings.rs`, `settings_are_listed_set_and_taken_back` cites it for
+  `claude.telemetryLogInterval`.
 
-The unit test `the_time_of_a_followed_line_is_read_as_the_engines_write_it` in
-`crates/brood-core/src/lib.rs` decides how the engine's time of a line is read.
-
-**Not mechanically decidable:** two parts of clause 3 have no test that decides them.
-
-- That Brood cuts the engine's time off each part the engine gives before it sends it. The tests
-  of a pause match a part of the body, which holds with the time left on.
-- That a follower goes on from the start of the pause, in whole seconds, where the engine gives no
-  time. The tests of a pause give each line its time, and no test pauses a log without times.
+**Not mechanically decidable:** that a follower goes on from the start of the pause, in whole
+seconds, where the engine gives no time. The tests of a pause give each line its time, and no test
+pauses a log without times.

@@ -18,8 +18,9 @@ Workspaces share a path, their agents share memory and their names collide in `b
 A source from a Git URL is cloned into the volume `dc-projects`, one subfolder per Workspace
 (G-6), by a helper container
 ([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). The user may name a host
-folder instead, with `--into`, to open the checkout on the host too. Removing a Workspace keeps
-its clone (G-16).
+folder instead, with `--into`, in the web UI's start, or by the setting `start.cloneInto`
+([API-settings-file-with-program-keys](API-settings-file-with-program-keys.md)), to open the
+checkout on the host too. Removing a Workspace keeps its clone (G-16).
 
 ## Decision
 
@@ -80,9 +81,16 @@ None.
 
 Each of these tests cites this ADR with a `Verifies:` marker:
 
-- A unit test of `brood-core` in `crates/brood-core/src/workspace.rs` derives the names of
-  clauses 2 and 3 and refuses a duplicate.
-- The engine test in `crates/brood-cli/tests/workspaces.rs` starts Workspaces from local folders
+- The unit tests of `brood-core` in `crates/brood-core/src/workspace.rs` derive the names of
+  clauses 2 and 3, check the characters of clause 6, and refuse a duplicate.
+  `the_folder_and_the_name_a_start_records_are_those_named_gives_per_source` there checks the
+  folder and the name a start records for each kind of source.
+- Unit tests in `crates/brood-core/src/git.rs` check where a clone into a host folder lies when
+  the folder is named through a link.
+- The tests of the start's preview in `crates/brood-api/tests/api.rs` and
+  `crates/brood-api/tests/page/mod.rs` check that the API and the web UI name the folder and the
+  clone target of clause 5 as a start records them.
+- The engine tests in `crates/brood-cli/tests/workspaces.rs` start Workspaces from local folders
   at their paths.
-- The engine test in `crates/brood-cli/tests/git_sources.rs` clones a Git URL into the volume and
+- The engine tests in `crates/brood-cli/tests/git_sources.rs` clone a Git URL into the volume and
   into a host folder.

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 #
 # Integration tests against a real container engine (OPS-rust-workspace-checked-by-nuc §5,
-# OPS-engines-gated-by-nuc §4).
+# OPS-engine-checks-gate-each-engine §4).
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of
 # another protocol version with its --protocol-mismatch. It points the tests at the two builds
-# through BROOD_SERVER_DIR (OPS-server-embedded-in-brood §6) and BROOD_MISMATCH_SERVER_DIR,
+# through BROOD_SERVER_DIR (OPS-release-is-one-static-archive §6) and BROOD_MISMATCH_SERVER_DIR,
 # and runs the tests marked #[ignore], all but the idle test of the Exec Tunnel:
 #
 #   BROOD_EMBED_SERVER_DIR=target/brood-server \
@@ -15,7 +15,7 @@
 # until the next round of CI.
 #
 # The tests build brood with both servers embedded, as a release does, and BROOD_SERVER_DIR still
-# wins at run time (OPS-server-embedded-in-brood §5, §6). So the ignored unit test of place.rs
+# wins at run time (OPS-release-is-one-static-archive §5, §6). So the ignored unit test of place.rs
 # finds both embedded with no directory beside them.
 #
 # With --idle it runs that test alone, which idles ten minutes (Q-3). The workflow idle-tunnel.yml
@@ -35,8 +35,8 @@
 # (SEC-git-config-in-a-volume); and a mount whose source is `..` after a link into the home, which
 # binds no folder of the home (SEC-host-paths-as-kernel-resolves §2). Its output shows the
 # checklist's lines. The jobs podman and kiri of checks.yml run it on rootful and rootless Podman
-# and on Kiri, which DOCKER_HOST names (ARC-host-ids-gated-per-engine §8); it needs no server of
-# another protocol version.
+# and on Kiri, which DOCKER_HOST names (OPS-engine-checks-gate-each-engine §9); it needs no server
+# of another protocol version.
 #
 # The checklist's last step reads the security options of 'docker info', as brood-core's Backend
 # reads them (SEC-selinux-off-and-no-relabel §1). Docker names them in .SecurityOptions, where one
@@ -47,12 +47,13 @@
 # fail to write. Where none is, the step says it skipped. No runner of checks.yml enforces SELinux
 # today, so the step runs where the maintainer runs the checklist on such a host.
 #
-# The Dev Container has no engine (OPS-engines-gated-by-nuc §3). Where `docker info`
+# The Dev Container has no engine (OPS-engine-checks-gate-each-engine §3). Where `docker info`
 # fails, the check passes and says it skipped, unless --require-engine is given, as the job
 # 'integration' of checks.yml gives it.
 #
 # BROOD_INTEGRATION=<options> holds options as well, read before those of the command line. The gate
-# step of a CI job sets it in its env:, and nuc gate hands it on (OPS-engines-gated-by-nuc §9).
+# step of a CI job sets it in its env:, and nuc gate hands it on
+# (OPS-engine-checks-gate-each-engine §10).
 #
 # Usage:
 #     scripts/check-integration.sh [--root <dir>] [--require-engine] [--idle | --checklist]

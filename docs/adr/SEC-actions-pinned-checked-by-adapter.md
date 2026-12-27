@@ -4,7 +4,6 @@
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `.github/workflows/`, `.github/dependabot.yml`, `.github/scripts/check-action-refs.sh`, `.github/scripts/test-check-action-refs.sh`, the table of that check in `nuc.toml`
-- **Supersedes:** [SEC-release-actions-pinned-by-sha](SEC-release-actions-pinned-by-sha.md)
 
 ## Context
 
@@ -13,20 +12,14 @@ tag can be moved to other code. The moved code then runs with the rights of the 
 it. A commit SHA cannot be moved.
 
 The release workflow
-([OPS-releases-on-version-path-tags](OPS-releases-on-version-path-tags.md)) holds the rights to
-write the repository's contents, publish a release, and attest provenance. A moved tag there would
-run with those rights. The other workflows hold `contents: read`, hold no secret, and publish
-nothing. For them a major tag keeps the actions current at one pull request per major.
+([OPS-release-is-one-static-archive](OPS-release-is-one-static-archive.md)) holds the
+rights to write the repository's contents, publish a release, and attest provenance. A moved tag
+there would run with those rights. The other workflows hold `contents: read`, hold no secret, and
+publish nothing. For them a major tag keeps the actions current at one pull request per major.
 
-SEC-release-actions-pinned-by-sha decided this and cited NUC-host-is-an-adapter §2 for where the
-check stands. The template release v0.16.0 changed that clause in meaning. The adapter is now the
-host's directory, its scripts under `.github/scripts/`. The template's sensor became
-`nuc sense action-refs`. A check of the adapter is a `[[check]]` table
-([NUC-host-is-an-adapter §3](NUC-host-is-an-adapter.md)).
-
-The release's notes ask a project to supersede an ADR that cites such a clause
-(NUC-decisions-are-proposed-then-accepted §6). So this ADR restates the decision whole, its clauses
-under the same numbers. Only the place of the check and its Enforcement change.
+The GitHub adapter is the host's directory, its scripts under `.github/scripts/`. The template's
+sensor of action references is `nuc sense action-refs`. A check of the adapter is a `[[check]]`
+table of `nuc.toml` ([NUC-host-is-an-adapter §3](NUC-host-is-an-adapter.md)).
 
 ## Decision
 
@@ -51,8 +44,12 @@ None.
 
 ## Alternatives considered
 
-- **Keep SEC-release-actions-pinned-by-sha as it reads** — no new record. It names the check under
-  `scripts/host/github/`, which v0.16.0 no longer reads. It cites a clause that changed in meaning.
+- **The check under `scripts/host/github/`** — an earlier decision, with every clause as here but
+  the place of the check: `scripts/check-all.sh` found the check in that folder of the adapter, and
+  the check ran the template's `scripts/host/github/sensor-action-refs.sh`. It did not stand: the
+  template release v0.16.0 made the adapter the host's directory, whose scripts lie under
+  `.github/scripts/`, and the sensor `nuc sense action-refs`. A check of the adapter became a
+  `[[check]]` table, as clause 4 names it.
 - **Major tags everywhere** — as the template ships them. In the release workflow a moved tag would
   run in the part that holds the rights to publish.
 - **Commit SHAs everywhere** — every workflow's update becomes a pull request per release of each
@@ -73,7 +70,7 @@ None.
 
 - Positive: the actions of the part that publishes are the code their SHAs name. That part runs
   no build, so no code of the dependencies runs with its rights
-  ([OPS-releases-on-version-path-tags §7](OPS-releases-on-version-path-tags.md)).
+  ([OPS-release-is-one-static-archive §14](OPS-release-is-one-static-archive.md)).
 - Negative / trade-offs: two forms side by side, which the check keeps apart by file.
 - Negative / trade-offs: the check needs `nuc` on the PATH, since it calls the template's sensor.
 - Follow-ups: none.
@@ -83,4 +80,4 @@ None.
 `.github/scripts/check-action-refs.sh` fails as clause 4 says. It runs `nuc sense action-refs`
 once per form, each on a temporary repository. It exits 2 where `nuc` cannot read one. `nuc gate`
 runs it by its table, locally and in CI. `.github/scripts/test-check-action-refs.sh` tests it. The
-check's self-test cites this ADR with a `Verifies:` marker from its acceptance on.
+check and its self-test cite this ADR with a `Verifies:` marker.

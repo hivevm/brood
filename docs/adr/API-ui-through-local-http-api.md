@@ -18,7 +18,7 @@ Forces:
   has no build step of the JavaScript ecosystem.
 - **What a UI reaches.** Whoever reaches such a server drives the container engine, which is root
   on the host, and the logins the Workspaces share
-  ([SEC-logins-chosen-per-workspace](SEC-logins-chosen-per-workspace.md)).
+  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md)).
 - **A browser is the client.** Any page the user opens may send requests to the loopback, and a
   rebound DNS name may point at it.
 
@@ -87,7 +87,7 @@ a client of that API alone.
 
 ## Enforcement
 
-The tests of `brood-api` cite this ADR with a `Verifies:` marker:
+These tests cite this ADR with a `Verifies:` marker:
 
 - `crates/brood-api/tests/api.rs` calls every endpoint without the token, from a foreign
   `Origin`, and with a foreign `Host`, and expects 401. It checks that the server listens on the
@@ -95,6 +95,12 @@ The tests of `brood-api` cite this ADR with a `Verifies:` marker:
 - `crates/brood-api/tests/engine.rs` opens a terminal of a real Workspace through the API.
 - `crates/brood-api/tests/phases.rs` finds each phase of a start in the table of `docs/API.md`
   and named in the UI.
+- `crates/brood-api/tests/page/mod.rs` drives the web UI in a browser against a fake engine. Its
+  start form shows what the API says of a source and waits for that answer, a start submitted
+  again goes by the last submit, and its menu names the version of `brood serve`.
+- The unit tests of `brood serve` in `crates/brood-cli/src/main.rs` listen on the loopback at the
+  port of the last start, at another where that is taken, and where the kept port cannot be read
+  or written. A port the user gives that is taken is refused (clause 4).
 
 **Not mechanically decidable:** that a UI uses only endpoints `docs/API.md` describes (clauses 1
 and 3). The review of each change to a UI or to the API checks it.

@@ -1093,7 +1093,7 @@ fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_re
     assert!(!data.join(&names[0]).exists());
 }
 
-// Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+// Verifies: ARC-start-removal-steps-shared OPS-claude-data-kept-per-workspace
 #[test]
 #[ignore = "needs a container engine"]
 fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() {
@@ -1129,7 +1129,7 @@ fn a_removal_whose_data_cannot_be_removed_ends_non_zero_and_says_what_is_gone() 
     assert_eq!(status, Some(0), "{stderr}");
 }
 
-// Verifies: ARC-start-removal-steps-in-core
+// Verifies: ARC-start-removal-steps-shared
 #[test]
 #[ignore = "needs a container engine"]
 fn a_paused_workspace_is_neither_stopped_nor_rebuilt_nor_removed_without_force() {

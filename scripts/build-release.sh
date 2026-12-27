@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 #
-# Builds the release archive of Brood for Linux (OPS-releases-with-one-binary §3–§5). It builds
-# the Brood Server for both musl targets through scripts/build-server.sh first, then brood static
-# for x86_64-unknown-linux-musl with both servers embedded through BROOD_EMBED_SERVER_DIR
-# (OPS-server-embedded-in-brood §5, §8). It packs brood, the licences, and the README, and no
+# Builds the release archive of Brood for Linux (OPS-release-is-one-static-archive §10–§12). It
+# builds the Brood Server for both musl targets through scripts/build-server.sh first, then brood
+# static for x86_64-unknown-linux-musl with both servers embedded through BROOD_EMBED_SERVER_DIR
+# (OPS-release-is-one-static-archive §5, §10). It packs brood, the licences, and the README, and no
 # folder brood-server/, in one folder brood-<version>/, as
 #
 #   target/dist/brood-<version>-x86_64-unknown-linux-musl.tar.gz
 #   target/dist/SHA256SUMS
 #
 # With --check-tag it only checks the version of a tag and builds nothing
-# (OPS-releases-with-one-binary §1, §2): it must have the form X.Y.Z, equal the workspace's version
-# in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on
+# (OPS-release-is-one-static-archive §8, §9): it must have the form X.Y.Z, equal the workspace's
+# version in Cargo.toml, and name a tag version/<version> on the commit checked out, which lies on
 # origin/main. The release workflow runs it first, then scripts/check-build.sh, then this script
 # without the flag, which checks the form and Cargo.toml again.
 #

@@ -8,25 +8,26 @@
 ## Context
 
 A Workspace runs on after `brood serve` ends, by design: its Brood Server holds its Sessions
-(G-18). `brood rm` removes the container, and with it
-everything installed in it by hand (G-16). A maintainer who only wants the CPU and the memory back
-needs a stop that keeps both (G-14).
+(G-18). `brood rm` removes the container, and with it everything installed in it by hand (G-16).
+A maintainer who only wants the CPU and the memory back needs a stop that keeps both (G-14).
 
 On 2026-12-17 the maintainer asked for a command that stops a Workspace, and for a button in the web
 UI. `brood up` starts a stopped container again.
 
 Forces:
 
-- **A stop ends every Session.** G-16 asks before a removal that would, and a stop loses the same
-  running work.
+- **A stop ends every Session.** G-14 and G-16 ask first where Sessions run, since a stop loses the
+  same running work as a removal.
 - **The Sessions of some Workspaces cannot be listed.** The Brood Server of a paused container
   does not answer, and one that hangs does not either. One that is gone took its Sessions with it:
   Brood starts a new one, which lists none.
 - **The Backend's stop exists** for foreign containers
   ([API-foreign-containers-started-stopped-removed §2](API-foreign-containers-started-stopped-removed.md)).
-- **No criterion of the specification names the stop of a Workspace.** G-16 names its removal.
 - **A start from the UI carries no permission.** A Git URL's `initializeCommand` and host ports
   need a flag of `brood up`, which the user gives after reading the definition.
+- **The guard stands once.** The question whether Sessions run is asked by `ending` of
+  `brood-core` for the CLI and the API alike
+  ([ARC-start-removal-steps-shared §4](ARC-start-removal-steps-shared.md)).
 
 ## Decision
 
@@ -87,23 +88,26 @@ Known and not opened again for this record:
 
 - Positive: a user frees the CPU and memory of a Workspace and keeps what was installed in it.
 - Positive: the stop and the removal ask in the same way, in the CLI, the API, and the UI.
-- Negative / trade-offs: a client that removed a paused Workspace without `force` now gets `409`.
+- Negative / trade-offs: a client that removed a paused Workspace without `force` gets `409`.
 - Negative / trade-offs: the UI cannot start a Git URL's Workspace that has an
   `initializeCommand`. The user runs `brood up` for it.
 - The quality goals stay as they are. Q-1 is untouched, since no Workspace reaches more than
   before.
-- Follow-ups: a criterion of the specification for the stop of a Workspace.
 
 ## Enforcement
 
 Tests cite this ADR with a `Verifies:` marker:
 
-- Tests of the API (`crates/brood-api/tests/api.rs`) stop a Workspace with a Session only with
-  `force` and find its container kept. They cover one that is paused, stopped, or unknown, and one
-  whose Brood Server stays silent.
-- A test of `brood-core` stops a running Workspace alone and finds its container kept.
-- A test against an engine (`crates/brood-cli/tests/git_sources.rs`) finds `brood stop` refused
-  without a terminal while a Session runs.
+- `a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container`, in
+  `crates/brood-api/tests/api.rs`, stops a Workspace with a Session only with `force` and finds
+  its container kept. It covers one that is paused, stopped, or unknown, and one whose Brood
+  Server stays silent.
+- `stop_stops_a_running_workspace_alone_and_keeps_its_container`, in
+  `crates/brood-core/src/workspace.rs`, stops a running Workspace alone and finds its container
+  kept.
+- The engine tests of `crates/brood-cli/tests/git_sources.rs` find `brood stop` refused without a
+  terminal while a Session runs.
 
-**Not mechanically decidable:** the web UI's part of clauses 3, 4, and 8. The repository has no test
-of the web UI in a browser, so the review of each change to the web UI checks them.
+**Not mechanically decidable:** the web UI's part of clauses 3, 4, and 8. No test of the page in
+`crates/brood-api/tests/page/` covers them yet, so the review of each change to the web UI checks
+them.

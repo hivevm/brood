@@ -1,5 +1,5 @@
 //! The placement of the Brood Server into a container and the start of its Exec Tunnel
-//! (SEC-servers-placed-and-pruned, OPS-server-embedded-in-brood).
+//! (SEC-servers-placed-and-pruned, OPS-release-is-one-static-archive).
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -258,12 +258,12 @@ pub fn target_for(architecture: &str) -> Result<&'static str, CoreError> {
 }
 
 /// Each target and its Brood Server as embedded at the build: both where
-/// `BROOD_EMBED_SERVER_DIR` was set, none otherwise (OPS-server-embedded-in-brood §5).
+/// `BROOD_EMBED_SERVER_DIR` was set, none otherwise (OPS-release-is-one-static-archive §5).
 const EMBEDDED: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/servers.rs"));
 
 /// Where `brood` takes the Brood Server of a target from, the first that holds it
-/// (OPS-server-embedded-in-brood §6): a directory named at run time, the binaries embedded at the
-/// build, and the directory beside `brood`.
+/// (OPS-release-is-one-static-archive §6): a directory named at run time, the binaries embedded at
+/// the build, and the directory beside `brood`.
 #[derive(Clone)]
 pub struct Servers {
     named: Option<PathBuf>,
@@ -281,8 +281,8 @@ impl Servers {
         }
     }
 
-    /// The binary for `target`, from the first place that holds it; where none does, an error
-    /// that names each path tried and says that none is embedded (OPS-server-embedded-in-brood §7).
+    /// The binary for `target`, from the first place that holds it; where none does, an error that
+    /// names each path tried and says that none is embedded (OPS-release-is-one-static-archive §7).
     pub(crate) fn binary(&self, target: &str) -> Result<Cow<'static, [u8]>, CoreError> {
         let mut tried = Vec::new();
         if let Some(bytes) = read(self.named.as_deref(), target, &mut tried)? {
@@ -299,7 +299,7 @@ impl Servers {
 }
 
 /// The Brood Servers of this `brood`: `BROOD_SERVER_DIR` where it is set, the binaries embedded,
-/// and the folder `brood-server` beside the running binary (OPS-server-embedded-in-brood §6).
+/// and the folder `brood-server` beside the running binary (OPS-release-is-one-static-archive §6).
 pub fn servers() -> Result<Servers, CoreError> {
     let exe = std::env::current_exe().map_err(CoreError::Io)?;
     Ok(Servers {
@@ -414,7 +414,7 @@ fn directory(builder: &mut tar::Builder<Vec<u8>>, path: &str, mode: u32) -> Resu
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-servers-placed-and-pruned OPS-server-embedded-in-brood
+    //! Verifies: SEC-servers-placed-and-pruned OPS-release-is-one-static-archive
     //! Verifies: ARC-backends-open-to-new-operations
     //! Verifies: API-server-relay-and-listen-ports
     //! Verifies: API-definition-subset-grown-by-adrs

@@ -80,7 +80,7 @@ remove the folders of old ones by `brood-server prune`, run as root in the conta
 **Out of scope:**
 
 - where the client finds the binaries it carries, which
-  [OPS-server-built-static-beside-brood](OPS-server-built-static-beside-brood.md) decides;
+  [OPS-release-is-one-static-archive](OPS-release-is-one-static-archive.md) decides;
 - an owner of `/opt/brood` other than root;
 - the folders in a container Brood no longer starts;
 - the images that Brood derives, and the clones.

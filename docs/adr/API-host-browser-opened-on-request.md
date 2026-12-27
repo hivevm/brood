@@ -10,7 +10,7 @@
 In VS Code, a port whose `onAutoForward` is `openBrowser` or `openPreview` opens in the host's
 browser once it is forwarded. A launch configuration opens it too, once its program's output names
 an address. G-29 asks both of Brood. The daemon serves the ports
-([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)), and
+([API-daemon-exposes-app-ports](API-daemon-exposes-app-ports.md)), and
 [API-vscode-runs-with-aliases §5](API-vscode-runs-with-aliases.md) decides when a program's output
 asks.
 

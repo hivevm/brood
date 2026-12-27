@@ -1,5 +1,5 @@
 //! The guard of running Sessions before a Workspace ends by a stop, a rebuild, or a removal, for
-//! every UI alike (ARC-start-removal-steps-in-core §4).
+//! every UI alike (ARC-start-removal-steps-shared §4).
 
 use std::fmt;
 use std::future::Future;
@@ -35,7 +35,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-start-removal-steps-in-core
+    //! Verifies: ARC-start-removal-steps-shared
     use super::*;
 
     fn workspace(state: &str) -> Workspace {

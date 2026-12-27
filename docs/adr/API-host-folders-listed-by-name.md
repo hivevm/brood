@@ -21,6 +21,9 @@ Forces:
 - **Names reveal something.** A list of folders tells which projects and which users a host holds.
   Whoever holds the token can already start any folder of the host, and read it in the Workspace.
 - **A read may hang.** A folder on a network mount that does not answer blocks whoever reads it.
+  [API-host-folder-reads-bounded](API-host-folder-reads-bounded.md) bounds every read of a host
+  folder, the listing's included, caps how many run at once, and answers a read the cap refuses
+  with `504` as well (Q-6).
 
 On 2026-12-15 the maintainer chose a dialog in the web UI, every folder Brood's user may read, no
 creation of folders, and the volume for a clone without a folder, as before.
@@ -90,18 +93,45 @@ None.
 - Negative / trade-offs: where `brood serve` runs in a container itself, the list shows that
   container's folders and not the host's.
 - Negative / trade-offs: a read that hangs keeps a thread after its `504`, until the mount answers.
+  The cap of [API-host-folder-reads-bounded §3](API-host-folder-reads-bounded.md) bounds how many.
 - Follow-ups: marking the folders that hold a Definition.
 
 ## Enforcement
 
-Tests of `crates/brood-api/tests/api.rs` cite this ADR with a `Verifies:` marker:
+Tests cite this ADR with a `Verifies:` marker.
 
-- A test lists a temporary folder and finds its folders sorted, a hidden one and a link to a folder
-  included, and no file.
-- A test without `path` gets the home that the server was given.
-- A test gets `400` for a relative path, and `404` for a missing one and for a file.
-- A test finds that the endpoint answers no method that changes a folder.
+Tests of `crates/brood-api/tests/api.rs`:
 
-**Not mechanically decidable:** clause 6, the `403`, and the `504`. The repository runs no test in a
-browser. A test that runs as root may read every folder, and none can make a mount hang. The review
-of a change to the endpoint or the form checks them.
+- `the_folders_of_the_host_are_listed_by_name_without_a_file` lists a temporary folder and finds
+  its folders sorted, a hidden one and a link to a folder included, and no file. It gets `400` for
+  a relative path, and `404` for a missing one and for a file.
+- `the_folders_of_the_home_are_listed_where_no_path_is_given` gets the home that the server was
+  given.
+- `an_empty_or_relative_home_is_no_home_to_list`, which cites
+  SEC-host-paths-as-kernel-resolves too, gets `404` where the home is empty or relative.
+- `the_host_folders_endpoint_answers_no_method_that_could_change_one` finds that the endpoint
+  answers no method that changes a folder.
+
+Unit tests of `crates/brood-api/src/host_folders.rs`:
+
+- `links_that_hang_are_left_out_and_every_other_folder_is_listed` and
+  `many_links_that_take_their_time_are_all_listed` follow the links of a listed folder.
+- `each_failure_of_a_read_has_its_status` answers a missing path and a file with `404`, and a
+  folder the user may not read with `403`.
+- `a_held_folder_is_listed_with_504_under_the_bound_of_its_hold` and
+  `a_listing_while_the_bounded_reads_are_all_pending_is_refused_at_once`, which cite
+  API-host-folder-reads-bounded too, answer `504` for a folder that does not answer and for a read
+  the cap refuses.
+
+A test of `bounded` (`crates/brood-core/src/bounded.rs`, `a_read_that_hangs_is_given_up`) gives up
+a read that hangs.
+
+A test of the page in a headless browser (`crates/brood-api/tests/page/mod.rs`,
+`the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders`), which cites
+API-settings-file-with-program-keys too, opens the chooser beside the settings' folder for clones
+at the folder typed, and takes the folder chosen as if it were typed.
+
+**Not mechanically decidable:** the rest of clause 6, and the `403` of a real folder. No test of the
+page covers the button of the start form, the opening at the home, or the hidden names left out
+and counted. A test that runs as root may read every folder. The review of a change to the endpoint
+or the form checks them.

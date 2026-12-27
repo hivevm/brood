@@ -4,81 +4,79 @@
 - **Date:** 2026-12-26
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, the start and the rebuild of a Workspace through the API, the start preview of the API, the clone of a Git URL into a host folder, and the host's `curl` that loads the copies of Claude Code and `gh`
-- **Supersedes:** [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md)
 
 ## Context
 
-[SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md) refuses each mount of a
-Definition into the home but named folders. Its clause 2 compares paths "with `..` removed and
-every symbolic link resolved". It names no order of the two.
+A Workspace's Definition can mount any path of the host. The host user's home holds what reaches
+other Workspaces:
 
-The code read the clause in two ways:
+- the cache of verified copies of Claude Code and `gh`, which
+  [OPS-programs-current-from-host-copies §6](OPS-programs-current-from-host-copies.md) keeps from
+  a Workspace, and from which every other Workspace is installed;
+- the host's `curl` on `PATH`, which may lie in a folder of the home such as `~/bin` or
+  `~/.local/bin`, and which loads those copies;
+- the folder `brood` of the host user's configuration, with the settings, the trusted sources, and
+  `clones.json`;
+- the state folder `brood`, with the display cookies of other Workspaces
+  ([SEC-host-display-for-workspace](SEC-host-display-for-workspace.md));
+- the login folders, which each Workspace under that login reads.
 
-- `claude::resolved` drops each `..` by its text first, then resolves the links of what exists.
-- `git::host_parent` follows each link where it stands, so a `..` after a link leaves its target.
-- Commit 1f7a9799 kept the two rules apart, and no ADR said why.
+A Workspace that writes one of them chooses what another installs or runs, `gh` as root included.
+On 2026-12-22 the maintainer decided to refuse every way into the home but named ones, for every
+choice of logins, and to refuse the start of a container that has another until it is rebuilt. On
+2026-12-23 the maintainer added that a `HOME` that names no absolute path counts as unset, and that
+the home's rule alone keeps a Definition from a login's folder out of the home. Release 0.9.1
+removed the checks of the logins that the home's rule made redundant, and refused a Feature's mount
+of a host path.
 
-A source `<folder>/l/..`, with `l` a link into the home, names the Workspace folder by its text. The
-kernel names the folder that holds the link's target, in the home. The plan one-place-per-concept
-asked each engine of CI what it binds:
+A rule that compares paths must also say how it reads one. A path such as `<folder>/l/..`, with `l`
+a link into the home, names the Workspace folder by its text. The kernel names the folder that
+holds the link's target, in the home. The engine test
+`a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home` of
+`crates/brood-cli/tests/workspaces.rs` asked each engine of CI what it binds:
 
 - Kiri 0.3.0 bound the home's folder, as the kernel resolves the source.
 - Docker and Podman bound the Workspace folder, as the text names it.
 
-So the home's rule let the home pass on Kiri. On 2026-12-26 the maintainer decided the fix: the
-home's rule judges each source by its text and as the kernel resolves it. It refuses where either
-refuses. A login's folder stays left out only where both readings name it. Commit a6001800 holds
-this in `crates/brood-core/src/home.rs`, beside `resolved`.
+The home's rule had read each source by its text, so it let the home pass on Kiri. Other checks
+each read a host path by a reading of their own: the engine's socket, the paths a Git URL's
+Workspace asks for, the place of other repositories' clones, Brood's own folders, the host's
+`curl`, the folder of a clone into a host folder, and the start preview. Each such copy cost fixes
+in more than one place; the commits 97074bff and 431d64a4 are two of them. A backlog entry named a
+new clone folder after a link and dots, and a fix closed it.
 
-Other checks still read a host path by one reading of their own:
+On 2026-12-26 the maintainer decided these points, and commit a6001800 began them:
 
-- the engine's socket, by `resolved`;
-- the paths a Git URL's Workspace asks for, by `resolved`;
-- the place of other repositories' clones, by `resolved`;
-- Brood's own folders, the home, the data folder of Claude Code, and the host's `curl`, by
-  `resolved`;
-- the folder of a clone into a host folder, and the start preview, by `host_parent`.
-
-Each such copy has cost fixes in more than one place. The commits 97074bff and 431d64a4 are two of
-them. A backlog entry named a new clone folder after a link and dots, and a fix closed it.
-
-[API-host-folder-reads-bounded](API-host-folder-reads-bounded.md) bounds a start's reads of its
-folder by one budget. Its *Out of scope* leaves out the reads of a start's checks. These checks
-resolve each source outside the budget, so a folder that hangs holds the start.
-
-On 2026-12-26 the maintainer also decided these points:
-
-- This ADR states SEC-home-reached-by-named-folders whole, and widens its clause 2 to every host
-  path.
-- A source that an engine binds is judged by both readings.
-- A path that Brood opens itself is read as the kernel resolves it alone.
-- The checks of a start read within the budget of API-host-folder-reads-bounded.
+- The home's rule judges each source by its text and as the kernel resolves it, and refuses where
+  either refuses. A login's folder stays left out only where both readings name it.
+- Every host path is read by the same rule. A source that an engine binds is judged by both
+  readings. A path that Brood opens itself is read as the kernel resolves it alone.
+- One module, `crates/brood-core/src/paths.rs`, holds both readings: `as_the_kernel` and
+  `by_its_text`. Every other module calls it, `git::host_parent` among them.
+- The checks of a start read within the budget of
+  [API-host-folder-reads-bounded §2](API-host-folder-reads-bounded.md). Without that, a folder
+  that hangs holds the start.
 - A relative or empty `HOME` or XDG variable counts as unset for every folder found from it.
 
-Every clause keeps its number. Clause 2 changes and gains the one module. Clause 7 names its file's
-reading. *Out of scope* drops the reads of a start's checks and names a mount's target. Nothing else
-of the decision changes.
+Forces:
 
-The forces of the old ADR carry over:
-
-- **One Workspace is not trusted with another's files.** The specification's threats say so. G-30
-  installs from the copies into every Workspace.
-- **The Definition of a local folder is the user's own.** An agent in the Workspace may write it. So
-  a mount of the home there is no proof that the user chose it.
+- **One Workspace is not trusted with another's files.** The specification's threats say so,
+  beyond what the user configured to share. G-30 installs from the copies into every Workspace.
+- **The Definition of a local folder is the user's own.** An agent in the Workspace may write it.
+  So a mount of the home there is no proof that the user chose it.
 - **What a Workspace needs of the home is short.** It needs its own folder, the logins Brood gives,
-  and git's configuration. Brood brings git's configuration in a volume of its own.
+  and git's configuration. Brood mounts the logins itself, and brings git's configuration in a
+  volume of its own ([SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md)).
 - **git's configuration folder may hold secrets.** git's `store` helper keeps passwords in
   `~/.config/git/credentials`, in plain text.
 - **A container keeps its mounts.** A start of a container that exists changes none of them
-  ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)).
+  ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)). A container created before the
+  home's rule may mount the home.
 - **Refusals stand before the engine**
   ([SEC-host-access-asked-each-start §5](SEC-host-access-asked-each-start.md)).
 - **G-9 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
-
-Three forces are new:
-
-- **An engine may bind either reading.** Ticket 01's engine test found both among the engines of
-  CI. A new engine or version may change sides.
+- **An engine may bind either reading.** The engine test found both among the engines of CI. A new
+  engine or version may change sides.
 - **Brood itself goes where the kernel goes.** A clone, a read, and a run of `curl` all follow the
   kernel.
 - **One copy of a rule is fixed once.** A review cannot see the copy it is not shown.
@@ -225,31 +223,61 @@ None.
 
 ## Alternatives considered
 
-- **The text's reading alone** — what `claude::resolved` did for the home's rule until ticket 01.
-  Kiri binds what the kernel resolves, so `<folder>/l/..` reached the home on Kiri.
+- **Refuse the home with paths compared by their text** — an earlier decision held clauses 1 and
+  3 to 8 as they stand. Its clause 2 compared paths "with `..` removed and every symbolic link
+  resolved", and named no order of the two. Its `curl` counted a relative `HOME` as a folder. The
+  code read the clause in two ways, and the home's rule removed each `..` by its text first. It did
+  not stand: Kiri binds what the kernel resolves, so `<folder>/l/..` reached the home on Kiri.
+- **Refuse the home, with only an unset or empty `HOME` counted as none** — the first decision on
+  the home held the refusal as clauses 1 to 8 do. It took a relative `HOME` for a folder, named
+  Brood's own folders out of the home but not the logins', and left a Definition's way to a login
+  to a check of the logins. It did not stand: the home's rule runs before the logins and refused
+  first every mount they would refuse, so release 0.9.1 removed that check. Out of the home, the
+  home's rule alone then kept a Definition from a login's folder, and a relative `HOME` named a
+  folder nobody chose.
 - **The kernel's reading alone, also for a bound source** — Docker and Podman bind the text's
   reading. A source whose text names the home and whose kernel reading names the Workspace folder
   would pass.
 - **Rewrite each bound source to the kernel's reading** — the engine would then bind one path, and
   one reading would do. It changes what a Definition binds on Docker and Podman. A user who reads
   the engine's inspect output finds another source than the Definition's.
-- **The two readings in each module that judges a path** — what the code has. Each new check picks
+- **The two readings in each module that judges a path** — what the code had. Each new check picks
   its own, and a fix of one misses the others.
 - **Revise ARC-workspace-paths-and-clone-targets in place of this ADR** — that ADR decides where a
   Workspace lies, not what of the host it reaches. The maintainer named the home's ADR.
 - **Leave the checks of a start outside the budget** — a folder that hangs holds the start, and the
   bound of a start's folder promises less than it says.
-- **Leave it as it is** — the home's rule holds on every engine since ticket 01. The other checks
-  keep their own readings, and the next copy drifts unseen.
+- **Leave the home open** — nothing breaks. A Workspace under the host's logins with the home
+  mounted chooses what every other Workspace installs, `gh` as root included.
+- **Move the cache out of the home** — the cache would lie where no Workspace mounts. No folder of
+  the host is out of reach of a Definition that may mount `/`. The settings, the display cookies,
+  and the `curl` on `PATH` stay open.
+- **Distrust the sum in the cache** — check each copy only against its release. It closes the
+  offline way alone. Without network no copy could be installed, and a planted `curl` names its own
+  sum.
+- **Refuse only the home itself, and the folders that hold it** — `~` and `/home` fail, `~/bin` and
+  `~/.config` pass. A Workspace then writes a `curl` on `PATH`, or the settings, through a folder
+  below the home.
+- **Refuse only under the host's logins** — a Workspace without them that writes `~/.local/bin`
+  still plants a `curl`, and one that writes `~/.config` changes the trusted sources.
+- **git's configuration mounted read-only by the Definition** — a first draft of the home's rule
+  let it pass. The folder `git` may hold `credentials` in plain text. Brood brings a copy of its own
+  instead ([SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md)).
+- **Keep a container that exists as it is, and only name its mount** — nothing stops. A container
+  from before the rule goes on reaching the cache, so the gap stays open until it is removed.
+- **A list of folders of the home that are refused** — `~/.ssh`, `~/.aws`, and the cache. Each new
+  tool adds a folder that the list lacks.
 
 ## Sources / Prior art
 
-- [SEC-home-reached-by-named-folders](SEC-home-reached-by-named-folders.md), whose decision this
-  record states whole, and its sources.
+- [OPS-programs-current-from-host-copies](OPS-programs-current-from-host-copies.md), its clause 6,
+  for the cache of the copies.
 - [API-host-folder-reads-bounded](API-host-folder-reads-bounded.md), its clauses 2 and 4 and its
   *Out of scope*.
 - [SEC-host-access-asked-each-start §4](SEC-host-access-asked-each-start.md), which mounts the
-  resolved path it compared.
+  resolved path it compared, and
+  [SEC-host-access-asked-each-start §5](SEC-host-access-asked-each-start.md) for refusals before
+  the engine.
 - [SEC-engine-socket-kept-out §1](SEC-engine-socket-kept-out.md), which compares the socket with
   its links resolved.
 - The engine test `a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home` of
@@ -259,14 +287,31 @@ None.
   431d64a4.
 - The code read on 2026-12-26: `resolved` and `unfollowed` in `crates/brood-core/src/claude.rs`,
   `as_the_kernel` in `crates/brood-core/src/home.rs`, and `host_parent` in
-  `crates/brood-core/src/git.rs`.
+  `crates/brood-core/src/git.rs`. Today `crates/brood-core/src/paths.rs` holds `as_the_kernel`,
+  `by_its_text`, and `unfollowed`.
+- The code read on 2026-12-24, at release 0.9.1, with the commits of
+  `git log version/0.9.0..version/0.9.1`.
 - POSIX.1-2017, *Pathname Resolution*: each link is followed where it stands, and `..` names the
   parent of what resolved so far. Recalled, not read again for this record.
 - The Linux `path_resolution(7)` manual page, which says the same of the kernel. Recalled, not read
   again for this record.
+- The Dev Container specification's `mounts` and `workspaceMount`:
+  <https://containers.dev/implementors/json_reference/>.
+- The XDG Base Directory Specification, for the folders of configuration, cache, and state:
+  <https://specifications.freedesktop.org/basedir-spec/latest/>.
+- git's lookup of its global configuration, `~/.gitconfig` and `$XDG_CONFIG_HOME/git/config`:
+  <https://git-scm.com/docs/git-config#FILES>.
+- git's `store` helper, which keeps credentials in `$XDG_CONFIG_HOME/git/credentials` or
+  `~/.git-credentials`: <https://git-scm.com/docs/git-credential-store>.
 
 ## Consequences
 
+- Positive: no mount of a Definition changes the copy from which another Workspace is installed,
+  whatever its logins.
+- Positive: no mount of a Definition reaches Brood's settings, trusted sources, or display cookies.
+- Positive: one rule for every choice of logins and every source. A reader need not ask which
+  logins a Workspace has to know what of the home it reaches.
+- Positive: a planted `curl` in a folder of the home loads nothing.
 - Positive: the home's rule holds on every engine, whichever reading it binds.
 - Positive: every check of a start reads a host path by the same two readings. A fix of the rule is
   made once.
@@ -275,6 +320,28 @@ None.
 - Positive: a folder that hangs gives a start's checks up within the start's budget (G-5, G-6).
 - Positive: a relative `HOME` names no folder anywhere. Nothing works out a relative folder from
   it.
+- Negative / trade-offs: each mount of `~/.ssh`, `~/.aws`, `~/.kube`, `~/.m2`, `~/.npm`,
+  `~/.cargo`, `~/.gitconfig`, or a cache in the home stops the start. The user drops the mount or
+  moves the folder out of the home. Brood's own copy of git's configuration takes the place of
+  `~/.gitconfig`.
+- Negative / trade-offs: a container created with such a mount no longer starts. The user rebuilds
+  it, and its Definition then has to drop the mount. What lies only in that container is lost.
+- Negative / trade-offs: a Workspace loses the host's SSH keys and cloud credentials by mount. An
+  agent then pushes over HTTPS with the login of `gh`, or the user gives a key some other way.
+- Negative / trade-offs: a shared build cache in the home, such as Maven's, is loaded anew in each
+  Workspace, or kept in a volume.
+- Negative / trade-offs: a project kept directly in the home, as `brood up ~`, does not start. Nor
+  does one kept in `~/.config`, which holds Brood's own folder.
+- Negative / trade-offs: a host whose only `curl` lies in the home gets no copy online. Claude Code
+  then comes from the installer, and `gh` is named missing.
+- Negative / trade-offs: Brood's own writable mounts of clause 4 still reach other Workspaces.
+  `gh`'s `hosts.yml` is shared, with its `api_host`. Through it a Workspace can redirect each later
+  token of the host's `gh` and its extensions, and of the other Workspaces'. It can also change the
+  login that the others use. Claude Code's `.claude.json` and `history.jsonl` are shared too. A
+  Workspace can enter an MCP server in `.claude.json`, a command that the host and every other
+  Workspace with that login then start. The maintainer accepted both.
+- Negative / trade-offs: the specification trusts a local folder's Definition as the user's own.
+  This refuses part of what it says, by name, so the user still decides by changing it.
 - Negative / trade-offs: a source whose two readings differ is refused more often. A Definition
   that binds `<folder>/l/..` with `l` out of the home may stop starting.
 - Negative / trade-offs: the checks of the engine's socket, the clones' place, and the paths a Git
@@ -283,43 +350,56 @@ None.
   file of its port.
 - Negative / trade-offs: each read of the kernel's reading reads the host once per part. A start
   with many mounts reads more, within its budget.
-- Negative / trade-offs: the consequences of SEC-home-reached-by-named-folders carry over. Brood's
-  own writable mounts of clause 4 still reach other Workspaces.
 - Follow-ups: a way to give a Workspace a folder of the home on purpose, such as a named permission
   for one start, if users ask for one.
 
 ## Enforcement
 
-Its new tests cite it by `Verifies:` already. The tests of the ADR it supersedes move their markers
-to it at its acceptance. The tests of SEC-home-reached-by-named-folders carry over.
+Tests cite this ADR with a `Verifies:` marker:
 
 - A table of cases at the seam of `crates/brood-core/src/paths.rs` decides both readings.
   - It holds `<folder>/l/..` with `l` a link, a missing part with a `..` after it, and a relative
     path.
-- One table of cases judges `<folder>/l/..` by the home's rule, as a clone target, and as the start
-  preview's folder.
+- One table of cases there judges `<folder>/l/..` by the home's rule, as a clone target, and as the
+  start preview's folder.
   - The home's rule refuses it. The clone target and the preview name the folder the kernel
     resolves.
-- The unit tests of `crates/brood-core/src/home.rs` refuse a source by either reading.
-  - They refuse `<folder>/l/..` with `l` into the home, and `~/x/l/..` with `l` out of the home.
-  - They let a login's folder pass only where both readings name it.
-- A unit test per check of a start decides its reading. The engine's socket and the clones' place
-  refuse by either reading. A Git URL asks for the path the kernel resolves.
+- The unit tests of `crates/brood-core/src/home.rs` cover clauses 1 to 4 and 8:
+  - a bind of each of `~`, `/home`, `/`, `~/bin`, `~/.ssh`, and `~/.m2`, refused with its reason;
+  - such a mount in `workspaceMount`, and a volume of an absolute path;
+  - a source refused by either reading: `<folder>/l/..` with `l` into the home, and `~/x/l/..`
+    with `l` out of the home;
+  - a source that is no absolute path, and a missing, empty, or relative `HOME`;
+  - the Workspace folder, a mount in it, and each of Brood's own mounts, which pass;
+  - a login's folder, which passes as left out only where both readings name it;
+  - a Workspace folder that is the home, holds it, or meets Brood's own folders, refused.
+- A unit test per check of a start decides its reading. The engine's socket
+  (`crates/brood-core/src/socket.rs`) and the clones' place refuse by either reading. A Git URL
+  asks for the path the kernel resolves (`crates/brood-core/src/host_access.rs`).
 - A unit test per rule refuses a login's mount. The socket's and the clones' rules refuse it where
   a start is checked, the home's rule before the create.
-- A test of a start per source, a rebuild included, gives a login's mount that only the last check
-  refuses, and finds no container created.
+- The tests of `crates/brood-core/src/workspace.rs` and `crates/brood-core/src/rebuild.rs` cover:
+  - a start per source, a rebuild included, whose login's mount only the last check refuses, with
+    no container created;
+  - a mount of the home refused from every source under every choice of logins;
+  - a container that binds the home refused from every source until rebuilt, and made anew by a
+    rebuild without that mount.
+- A test of `crates/brood-core/src/mount_rules.rs` holds a folder that a check reads, and finds the
+  start given up within the bound.
 - A table of cases at the seam of `crates/brood-core/src/xdg.rs` gives none for a relative or
   empty variable.
-- A unit test of the display under a relative `HOME` finds the refusal that names `HOME`.
-- A unit test of the host's `curl` under a relative `HOME` finds none taken.
-- A test of `brood serve` under a relative `HOME` finds no file of its port.
-- A unit test of a start holds a folder that a check reads, and finds the start given up within
-  the bound.
+- The unit tests of `crates/brood-core/src/display.rs` find, under a relative `HOME`, no state
+  folder and the refusal that names `HOME`, and no Wayland under a relative runtime folder.
+- The unit tests of `crates/brood-core/src/host_copy.rs` take no `curl` from a folder of `PATH` in
+  the home. They find the fallbacks of the copies then. They take none under a relative `HOME`.
+- A test of `brood serve` (`crates/brood-cli/src/main.rs`) under a relative `HOME` finds no file of
+  its port.
+- Tests of the API (`crates/brood-api/tests/api.rs`) find the refusal of a start as an answer with
+  the message and no field `logins`. They find that an empty or relative `HOME` lists no home.
 - The engine test `a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home` finds no
   engine of CI binding the home.
-- A structural test finds `std::fs::canonicalize` in no source of `brood-core` but `paths.rs` and
-  the read of a build context.
+- A structural test of `crates/brood-core/src/paths.rs` finds `std::fs::canonicalize` in no source
+  of `brood-core` but `paths.rs` and the read of a build context.
 
 **Not mechanically decidable:** that a path a new check compares goes through `paths.rs` by the
 right reading. The structural test sees a call of `canonicalize`, not a comparison by its text. The

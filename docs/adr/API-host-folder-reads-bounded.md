@@ -10,11 +10,13 @@
 A folder of the host may stop answering, such as one on a network mount that hangs. Whoever reads
 it then blocks until it answers, and a thread that reads it cannot be stopped. Brood reads the
 host's folders in several places: the listing of the host's folders, the start preview, the
-disks read, and the start, the rebuild, and the clone into a host folder (G-5, G-6, G-36).
+disks read, and the start, the rebuild, and the clone into a host folder (G-5, G-6, G-36). Q-6
+asks that each of these but the disks read give up a folder that does not answer within 10
+seconds, and that `brood serve` run at most 16 reads of folders at once.
 
 [API-host-folders-listed-by-name §5](API-host-folders-listed-by-name.md) decides a bound of 10
-seconds for the listing alone, and its `504`. Since 0.10.1 the start, the rebuild, and the start
-preview take the same bound over in code, and no ADR decides it for them. Patch 0.10.2 widened it.
+seconds for the listing alone, and its `504`. In 0.10.1 the start, the rebuild, and the start
+preview took the same bound over in code, which no ADR decided for them. Patch 0.10.2 widened it.
 The maintainer decided for that patch, on 2026-12-24:
 
 - a start's reads of its folder share one budget of 10 seconds;
@@ -24,8 +26,8 @@ The maintainer decided for that patch, on 2026-12-24:
   reads through the same function.
 
 Since then the listing also answers `504` where the cap refuses a read. The listing's ADR names
-`504` only for a folder that does not answer within 10 seconds. Its *Enforcement* calls that `504`
-not mechanically decidable, while a test now holds a folder's read and decides it.
+`504` only for a folder that does not answer within 10 seconds; this ADR adds the `504` of the cap.
+A test holds a folder's read and decides both.
 
 Forces:
 
@@ -105,8 +107,7 @@ None.
   for the threads of its pool, so a folder that hangs keeps `brood serve` from stopping.
 - **A successor of API-host-folders-listed-by-name that restates it with the cap's `504`** — it
   would carry two decisions, the listing and the reads. This record adds the cap's `504` to that
-  ADR's own, which it does not contradict. The listing ADR's *Enforcement* on the `504` goes stale
-  and waits for a normalization or a successor of its own.
+  ADR's own, which it does not contradict.
 
 ## Sources / Prior art
 
@@ -139,27 +140,30 @@ None.
 - Negative / trade-offs: the bound is fixed. A slow mount that answers after 11 seconds fails
   every start of it.
 - Negative / trade-offs: the checks of a start still read its folder outside the budget.
-- Follow-ups: the reads of a start's checks within the budget; the *Enforcement* of the listing's
-  ADR on its `504`.
+- Follow-ups: the reads of a start's checks within the budget.
 
 ## Enforcement
 
-Tests cite this ADR with a `Verifies:` marker once it is accepted:
+Tests cite this ADR with a `Verifies:` marker:
 
 - The tests of `bounded` in `crates/brood-core/src/bounded.rs`:
-  - a read that hangs is given up;
+  - a read that hangs is given up, and fails with the folder and the bound;
   - the reads of a budget share it, and a pause between them spends none of it;
-  - a read beyond the cap is refused at once;
+  - a read beyond the cap is refused at once, and is not called;
   - reads that run count before they are given up;
   - a read that answers late frees its place, and so does one that panics;
+  - a hold lets the reads it was told answer and holds the later ones;
   - a held folder is given up under its bound, and no other folder is.
 - The tests in `crates/brood-core/src/workspace.rs` and `crates/brood-core/src/rebuild.rs`. A
   start, a clone into a host folder, and a rebuild give their folder up at any read after the
-  first.
+  first. A recorded clone that does not answer is not told to be started as a local folder. A
+  folder named by its text keeps the name of its link and has no folder. The tests of
+  `crates/brood-core/src/mount_rules.rs` cite this ADR too.
 - The tests of `crates/brood-api/tests/api.rs` of a held folder. A start and a clone into it fail
-  within the bound, and its start preview gets `504`.
-- The test of `crates/brood-api/src/host_folders.rs`. A listing is refused at once while the
-  bounded reads are all pending.
+  within the bound, and its start preview gets `504`. A preview names a relative folder by its
+  text without a read.
+- The tests of `crates/brood-api/src/host_folders.rs`. A held folder is listed with `504` under
+  the bound of its hold, and a listing is refused at once while the bounded reads are all pending.
 
 **Not mechanically decidable:** clause 5, the disks read's entry of clause 4, clause 6, and that
 every read of a host folder goes through `bounded`. No test sees a read that bypasses it. The

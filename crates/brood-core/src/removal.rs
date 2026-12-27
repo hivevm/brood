@@ -1,6 +1,6 @@
 //! The removal of a Workspace with its container, git's volume, and its folder of Claude Code's
 //! data with that folder's volume; and the removal of a kept folder whose Workspace is gone. Every
-//! UI calls these, and none chains the parts itself (ARC-start-removal-steps-in-core §1, §5).
+//! UI calls these, and none chains the parts itself (ARC-start-removal-steps-shared §1, §5).
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -210,7 +210,7 @@ pub async fn kept<B: Backend>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: ARC-start-removal-steps-in-core OPS-claude-data-kept-per-workspace
+    //! Verifies: ARC-start-removal-steps-shared OPS-claude-data-kept-per-workspace
     //! Verifies: SEC-git-config-in-a-volume
     use std::collections::HashMap;
     use std::os::unix::fs::PermissionsExt;
