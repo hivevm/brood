@@ -1,7 +1,7 @@
 //! The terminal of the API against a real container, through the Docker Backend and the Brood
 //! Server placed in it. Run by scripts/check-integration.sh, which builds the server binaries and
 //! sets BROOD_SERVER_DIR.
-//! Verifies: G-10 API-ui-through-local-http-api
+//! Verifies: G-36 API-ui-through-local-http-api
 
 #[path = "../../brood-cli/tests/unique/mod.rs"]
 mod unique;

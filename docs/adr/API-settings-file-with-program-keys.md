@@ -8,9 +8,9 @@
 
 ## Context
 
-G-37 asks that a setting changed by the CLI or in the UI hold for the next start by either, that an
-option given at the start win over it, and that a change of the telemetry settings hold for a
-running `brood serve` within seconds. `brood up` and the API's start run the same steps, and a UI
+G-40 asks that a setting changed by the CLI or in the UI hold for the next start by either, and that
+an option given at the start win over it. G-41 asks that a change of the telemetry settings hold for
+a running `brood serve` within seconds. `brood up` and the API's start run the same steps, and a UI
 has the API alone ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the
 user's defaults lie in one file on the host that both read and write.
 
@@ -44,10 +44,10 @@ An accepted ADR is immutable
 this ADR restates the decision whole. Clauses 1 to 10 keep their numbers, also where their text
 changes, so that a citation of a clause moves by its identifier alone. Clause 11 is new.
 
-G-34 still names a profile as a source of a login. The proposed
-[SEC-logins-given-from-host](SEC-logins-given-from-host.md) hands the human a draft of G-34 without
-profiles. No criterion names git's configuration or the place of Claude Code's data yet. G-3 and
-G-4 start a Workspace from a local folder and from a Git URL. G-39 gives a new container the
+G-30 still names a profile as a source of a login. The proposed
+[SEC-logins-given-from-host](SEC-logins-given-from-host.md) hands the human a draft of G-30 without
+profiles. No criterion names git's configuration or the place of Claude Code's data yet. G-5 and
+G-6 start a Workspace from a local folder and from a Git URL. G-42 gives a new container the
 variables of the telemetry, which the keys `telemetry.*` and `claude.telemetry*` set.
 
 ## Decision
@@ -209,7 +209,7 @@ None.
 - **Read the file as `brood serve` starts** — an earlier decision, with one export for each run. It
   did not stand: the user saw no data of Brood and no reason for it.
 - **Take up only a change made through the API** — nothing to look at in between. A change by
-  `brood settings` would still wait, against G-37.
+  `brood settings` would still wait, against G-40.
 - **Watch the file by `inotify`** — no delay, but a dependency or code for one platform. A look
   every few seconds costs one read of a small file.
 - **The browser's storage for all** — nothing on the host to keep, but the CLI does not see it, and

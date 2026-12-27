@@ -983,7 +983,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
 const LEFT_WAIT: Duration = Duration::from_secs(2);
 
 /// What runs on once `brood serve` ended, and the command that ends each: the Workspaces with their
-/// Sessions (G-12), and the daemon with the forwards (G-19).
+/// Sessions (G-18), and the daemon with the forwards (G-25).
 async fn left_running() -> Vec<String> {
     let workspaces = async {
         let backend = DockerBackend::connect().ok()?;
@@ -1139,7 +1139,7 @@ async fn show_forwards(
     }
 }
 
-/// Ends the Session `id` by a signal to its process group (G-15).
+/// Ends the Session `id` by a signal to its process group (G-22).
 async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     let number = session::signal_number(signal)?;
     let (_, mut connection) = session::connect(given).await?;
@@ -1148,7 +1148,7 @@ async fn kill(id: u64, given: Option<&str>, signal: &str) -> Done {
     Ok(())
 }
 
-/// Removes the Workspace `name`, after asking where Sessions run in it (G-14), and its folder of
+/// Removes the Workspace `name`, after asking where Sessions run in it (G-16), and its folder of
 /// Claude Code's data where `claude_data`, or the answer on a terminal, says so; the folder goes
 /// after the container (OPS-claude-data-kept-per-workspace §10).
 async fn rm(name: &str, force: bool, claude_data: Option<ClaudeData>) -> Done {

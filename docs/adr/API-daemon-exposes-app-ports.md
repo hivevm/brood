@@ -28,8 +28,8 @@ Forces:
 - **A Git URL's Definition.** The specification forbids opening a port of the host because a Git
   URL's `devcontainer.json` asks for it, without the user's instruction. An exposed port is such a
   port.
-- **The specification.** G-18 serves the ports of `forwardPorts` and the ports found on the host's
-  loopback. `appPort` is not part of G-18, so the specification does not change.
+- **The specification.** G-24 serves the ports of `forwardPorts` and the ports found on the host's
+  loopback. `appPort` is not part of G-24, so the specification does not change.
 - **The rest stands.** The forces of the ADR this one supersedes hold as they were: the tunnel as
   the only way in, a host port that lives as long as its holder, one holder, the ports a user names
   for one run, what counts as a listener, and no service of the system.
@@ -174,14 +174,14 @@ None.
   every port. It did not stand: a host port the user names with `brood forward --host-port` lives
   for one run, and the daemon holds only the host ports a Definition names.
 - **The daemon holds forwards alone, and no host port** — the same decision left host ports out of
-  scope. It did not stand once a Workspace reached the host's loopback (G-25).
+  scope. It did not stand once a Workspace reached the host's loopback (G-27).
 - **`brood forward --host-port` hands its ports to the daemon** — the daemon would hold a port past
   the command that named it. The user names such a port for one run, and the daemon has no record of
   it but the label, which `brood up` writes.
 - **Forwards held in the foreground by `brood forward` or `brood serve`** — an earlier decision
   served the TCP ports of `forwardPorts` alone, each at the same host port or with an error, while
-  one of these commands ran. A forward ended with the command, which G-19 rules out. It found no
-  port a process opened (G-18).
+  one of these commands ran. A forward ended with the command, which G-25 rules out. It found no
+  port a process opened (G-24).
 - **Three holders** — the next decisions added found ports, the attributes, and UDP, and a
   `brood daemon` beside `brood forward` and `brood serve`, each of which held forwards where no
   daemon ran. The reviews of PR #35 found them contending three times. The maintainer chose one

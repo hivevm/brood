@@ -10,7 +10,7 @@
 `hostRequirements` in `devcontainer.json` states what a Definition needs of the host: `cpus`,
 `memory`, `storage`, and `gpu`. Every project of the maintainer with a Dev Container asks for 2
 CPUs, 8 GB of memory, and 32 GB of storage. `brood up` names a shortfall of CPUs or memory and
-starts the Workspace (G-23).
+starts the Workspace (G-12).
 
 The engine's resources bound a container, not the host's. The engine answers what it offers, `NCPU`
 and `MemTotal`. For an engine in a virtual machine these are the virtual machine's.

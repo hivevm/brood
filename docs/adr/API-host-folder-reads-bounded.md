@@ -10,7 +10,7 @@
 A folder of the host may stop answering, such as one on a network mount that hangs. Whoever reads
 it then blocks until it answers, and a thread that reads it cannot be stopped. Brood reads the
 host's folders in several places: the listing of the host's folders, the start preview, the
-disks read, and the start, the rebuild, and the clone into a host folder (G-3, G-4, G-10).
+disks read, and the start, the rebuild, and the clone into a host folder (G-5, G-6, G-36).
 
 [API-host-folders-listed-by-name §5](API-host-folders-listed-by-name.md) decides a bound of 10
 seconds for the listing alone, and its `504`. Since 0.10.1 the start, the rebuild, and the start
@@ -127,7 +127,7 @@ None.
 ## Consequences
 
 - Positive: no bounded read of a host folder holds a start, a listing, or the start preview for
-  more than 10 seconds (G-3, G-4, G-10).
+  more than 10 seconds (G-5, G-6, G-36).
 - Positive: a folder that hangs leaves at most 16 bounded reads behind in a process, however often
   the start form asks. The threads that follow a listed folder's links are bounded in time by
   API-host-folders-listed-by-name §2, not by the cap.

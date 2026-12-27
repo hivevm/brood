@@ -7,7 +7,7 @@
 
 ## Context
 
-The chat of the web UI keeps one Claude Code running for its conversation (G-35). It passes each
+The chat of the web UI keeps one Claude Code running for its conversation (G-34). It passes each
 prompt to it, shows its answers and the tools it uses, and passes on each permission it asks for.
 The same conversation goes on at a terminal or on another device, by Claude Code's Remote Control.
 On 2026-12-19 the maintainer asked that the chat and the remote side share one content, in step.

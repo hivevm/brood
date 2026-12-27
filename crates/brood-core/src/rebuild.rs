@@ -262,7 +262,7 @@ mod tests {
             .collect()
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition G-15
     #[tokio::test]
     async fn the_old_container_goes_once_the_changed_definition_is_there() {
         let (alpha, env) = source("order", IMAGE);
@@ -296,7 +296,7 @@ mod tests {
         assert!(!created[1].labels.contains_key(NAME_LABEL));
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition G-15
     #[tokio::test]
     async fn a_refused_definition_and_a_failed_build_leave_the_old_container() {
         let (alpha, env) = source("refused", IMAGE);
@@ -334,7 +334,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-15
     #[tokio::test]
     async fn a_git_urls_clone_in_a_folder_needs_its_permissions_again() {
         let (alpha, env) = source("clone", IMAGE);
@@ -371,7 +371,7 @@ mod tests {
         assert!(error.to_string().contains("other.git"), "{error}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-ports-allowed-per-start G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-ports-allowed-per-start G-15
     #[tokio::test]
     async fn a_git_urls_rebuild_reaches_host_ports_only_with_their_permission() {
         let (alpha, env) = source("clone-ports", IMAGE);
@@ -403,7 +403,7 @@ mod tests {
         again(&backend, &env, request, false).await.unwrap();
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition G-15
     #[tokio::test]
     async fn what_the_engine_takes_no_container_for_leaves_the_old_one() {
         let (alpha, env) = source("no-create", IMAGE);
@@ -419,7 +419,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: SEC-host-access-asked-each-start API-workspace-rebuilt-from-its-definition G-15
     #[tokio::test]
     async fn a_clone_on_the_host_is_replaced_only_while_its_old_container_holds_still() {
         // Alone, with a create the engine refuses, and with an engine that cannot pause.
@@ -489,7 +489,7 @@ mod tests {
     const DATA: &str = r#"{ "image": "debian",
         "mounts": [ "source=/brood-none/data,target=/data,type=bind" ] }"#;
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-15
     #[tokio::test]
     async fn a_clone_the_record_lacks_is_a_git_urls_by_its_containers_label() {
         for (case, label, refused) in [
@@ -519,7 +519,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-access-asked-each-start G-15
     #[tokio::test]
     async fn a_clone_brood_marked_or_recorded_is_a_git_urls_at_a_rebuild() {
         // A label that says otherwise, where the clone bears Brood's mark; and no label, where the
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(calls(&backend), ["pull debian"]);
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-15
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -653,7 +653,7 @@ mod tests {
         assert_eq!(label(&backend), Logins::HOST.to_string());
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition G-15
     // Verifies: ARC-record-labels-in-one-module SEC-git-config-in-a-volume
     // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
     #[tokio::test]
@@ -743,7 +743,7 @@ mod tests {
         assert_eq!(new.collector_port, collector_port);
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace G-34 G-38
+    // Verifies: OPS-claude-data-kept-per-workspace G-30 G-15
     #[tokio::test]
     async fn a_login_withheld_from_root_comes_back_by_a_rebuild_with_logins_host() {
         let (alpha, env) = source("root", r#"{ "image": "debian" }"#);
@@ -815,7 +815,7 @@ mod tests {
         assert_eq!(label(&backend), "host");
     }
 
-    // Verifies: OPS-claude-data-kept-per-workspace API-workspace-rebuilt-from-its-definition G-38
+    // Verifies: OPS-claude-data-kept-per-workspace API-workspace-rebuilt-from-its-definition G-15
     #[tokio::test]
     async fn a_rebuild_that_newly_withholds_the_login_makes_claudes_volume_before_the_trial() {
         let (alpha, env) = source("claude-volume", IMAGE);
@@ -863,7 +863,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(alpha.parent().unwrap());
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-38
+    // Verifies: SEC-git-config-in-a-volume G-15
     #[tokio::test]
     async fn the_git_configuration_carries_over_and_an_option_wins() {
         use crate::git_config::Git;
@@ -909,7 +909,7 @@ mod tests {
         assert_eq!(label(&backend), "none");
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-38
+    // Verifies: SEC-git-config-in-a-volume G-15
     #[tokio::test]
     async fn a_rebuild_writes_the_volume_once_the_old_container_is_gone_and_none_removes_it() {
         use crate::git_config::Git;
@@ -979,7 +979,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-38
+    // Verifies: SEC-git-config-in-a-volume G-15
     #[tokio::test]
     async fn a_container_from_before_the_volume_starts_with_its_copy_and_a_rebuild_moves_it() {
         use crate::git_config::{HOST_TARGET, PROFILE_TARGET};
@@ -1069,7 +1069,7 @@ mod tests {
         assert_eq!(backend.git_writes.lock().unwrap().len(), writes + 1);
     }
 
-    // Verifies: SEC-git-config-in-a-volume G-38
+    // Verifies: SEC-git-config-in-a-volume G-15
     #[tokio::test]
     async fn a_git_profile_carries_over_and_one_that_is_gone_is_made_anew_only_by_a_choice() {
         use crate::git_config::Git;
@@ -1170,7 +1170,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves G-38
+    // Verifies: SEC-host-paths-as-kernel-resolves G-15
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
         let (alpha, env) = source("held", IMAGE);
@@ -1224,7 +1224,7 @@ mod tests {
         assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-15
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {
         let (alpha, env) = source("display", IMAGE);
@@ -1241,7 +1241,7 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-38
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-15
     #[tokio::test]
     async fn the_display_an_image_names_is_no_display_of_the_old_container() {
         let (alpha, env) = source("display-of-image", IMAGE);

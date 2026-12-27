@@ -1,5 +1,5 @@
 //! A Definition read from a folder, as `brood up` reads it.
-//! Verifies: API-definition-subset-grown-by-adrs G-3 G-11
+//! Verifies: API-definition-subset-grown-by-adrs G-5 G-9
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -241,7 +241,7 @@ fn a_workspace_folder_that_names_itself_is_refused_as_such() {
 
 #[test]
 fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let defined = folder(
         "ports",
         &[(
@@ -306,7 +306,7 @@ fn ports_attributes_are_read_by_port_and_range_and_refuse_an_unknown_key_by_name
 
 #[test]
 fn a_build_names_its_dockerfile_and_context_beside_the_definition() {
-    //! Verifies: ARC-images-built-from-dockerfile G-21
+    //! Verifies: ARC-images-built-from-dockerfile G-10
     let beside = folder(
         "build",
         &[(
@@ -335,7 +335,7 @@ fn a_build_names_its_dockerfile_and_context_beside_the_definition() {
 
 #[test]
 fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names() {
-    //! Verifies: ARC-images-built-from-dockerfile G-11
+    //! Verifies: ARC-images-built-from-dockerfile G-9
     let refused = |case: &str, text: &str| {
         let folder = folder(case, &[(".devcontainer.json", text)]);
         read(&folder, &env).unwrap_err().to_string()
@@ -370,7 +370,7 @@ fn a_build_is_refused_beside_an_image_with_an_unknown_key_or_by_its_older_names(
 
 #[test]
 fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
-    //! Verifies: API-run-args-named-or-refused G-21
+    //! Verifies: API-run-args-named-or-refused G-10
     let folder = folder(
         "run-args",
         &[(
@@ -401,7 +401,7 @@ fn run_args_of_the_list_are_read_in_both_forms_with_variables() {
 
 #[test]
 fn each_security_opt_is_read_in_both_forms_and_named_as_not_acted_on() {
-    //! Verifies: API-run-args-named-or-refused G-11
+    //! Verifies: API-run-args-named-or-refused G-9
     let with = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -451,7 +451,7 @@ fn each_security_opt_is_read_in_both_forms_and_named_as_not_acted_on() {
 
 #[test]
 fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
-    //! Verifies: API-run-args-named-or-refused G-11
+    //! Verifies: API-run-args-named-or-refused G-9
     let refused = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -484,7 +484,7 @@ fn a_run_arg_outside_the_list_or_a_bad_value_is_refused_by_name() {
 
 #[test]
 fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
-    //! Verifies: API-run-args-named-or-refused G-11 G-21
+    //! Verifies: API-run-args-named-or-refused G-9 G-10
     let read_tmpfs = |case: &str, options: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": ["--tmpfs", "/tmp:{options}"] }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -519,7 +519,7 @@ fn the_flags_of_a_tmpfs_are_read_as_written_and_a_contradiction_is_refused() {
 
 #[test]
 fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
-    //! Verifies: API-run-args-named-or-refused G-23 G-21
+    //! Verifies: API-run-args-named-or-refused G-12 G-10
     let read_args = |case: &str, args: &str| {
         let text = format!(r#"{{ "image": "debian", "runArgs": {args} }}"#);
         let folder = folder(case, &[(".devcontainer.json", text.as_str())]);
@@ -567,7 +567,7 @@ fn the_limits_of_memory_and_cpus_are_read_and_a_bad_one_is_refused() {
 
 #[test]
 fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
-    //! Verifies: API-run-args-named-or-refused G-21
+    //! Verifies: API-run-args-named-or-refused G-10
     let tmpfs = folder(
         "tmpfs-mode",
         &[(
@@ -605,7 +605,7 @@ fn a_tmpfs_mount_takes_its_mode_and_size_and_another_mount_refuses_them() {
 
 #[test]
 fn a_build_reads_its_arguments_and_target_with_variables() {
-    //! Verifies: ARC-images-built-from-dockerfile G-21
+    //! Verifies: ARC-images-built-from-dockerfile G-10
     let with = folder(
         "build-args",
         &[(

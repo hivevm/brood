@@ -161,7 +161,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_servers_own_listener_of_listen_is_no_port_of_the_workspace() {
-        //! Verifies: SEC-host-ports-allowed-per-start G-25
+        //! Verifies: SEC-host-ports-allowed-per-start G-27
         let dir = std::env::temp_dir().join(format!("brood-proc-own-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();
@@ -182,7 +182,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_listener_a_listen_call_opens_is_never_reported() {
-        //! Verifies: SEC-host-ports-allowed-per-start G-25
+        //! Verifies: SEC-host-ports-allowed-per-start G-27
         let pending = std::sync::Arc::new(crate::forward::Pending::default());
         // A port below the ephemeral range, which the system gives to nobody else by default. The
         // socket that finds it never listens: a child another test forks holds a copy of it until
@@ -221,7 +221,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_port_of_the_workspaces_stays_found_while_a_listen_call_fails_to_bind_it() {
-        //! Verifies: SEC-host-ports-allowed-per-start G-25
+        //! Verifies: SEC-host-ports-allowed-per-start G-27
         let dir = std::env::temp_dir().join(format!("brood-proc-bind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();
@@ -245,7 +245,7 @@ mod tests {
 
     #[test]
     fn the_tables_of_a_folder_are_read_by_transport() {
-        //! Verifies: API-daemon-exposes-app-ports G-18
+        //! Verifies: API-daemon-exposes-app-ports G-24
         let dir = std::env::temp_dir().join(format!("brood-proc-net-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("tcp"), TCP).unwrap();

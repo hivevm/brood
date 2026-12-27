@@ -125,7 +125,7 @@ fn size(text: &str) -> Result<u64, String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-host-requirements-checked-not-enforced G-23
+    //! Verifies: API-host-requirements-checked-not-enforced G-12
     use super::*;
 
     #[test]

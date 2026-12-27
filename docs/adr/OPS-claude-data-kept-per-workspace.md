@@ -82,8 +82,8 @@ Forces:
   mounts pass. The binds of this ADR are Brood's own, and the data folder is a named folder of
   Brood's.
 
-The specification has criteria that touch Claude Code: G-8 starts it, G-34 gives its login, G-35
-chats with it, and G-36 lists a folder's conversations. G-14 removes a Workspace and keeps its
+The specification has criteria that touch Claude Code: G-33 starts it, G-30 gives its login, G-34
+chats with it, and G-35 lists a folder's conversations. G-16 removes a Workspace and keeps its
 clone. No criterion covers where Claude Code's data lies, or what a removal does with it. That is a
 follow-up for the human, a change of the specification
 ([NUC-documents-are-fixed §2](NUC-documents-are-fixed.md)).
@@ -315,7 +315,7 @@ None.
   auto memory of a container the user only meant to recreate. The second lets the folders grow
   without a word. Asking costs one question.
 - **Copy the Workspace's own folder of `projects/` on the rebuild of an old Workspace** — the
-  overlay hides the host's `projects/`, so its conversations leave G-36's list after the rebuild.
+  overlay hides the host's `projects/`, so its conversations leave G-35's list after the rebuild.
   A copy of the one folder of its path would keep them. Rejected: the maintainer decided on
   2026-12-22 that the Workspaces of an older Brood need not work on. The conversations are not
   lost; they stay in the host's folder, where the host's Claude Code still reaches them. The copy
@@ -371,7 +371,7 @@ None.
 - Positive: a process in a Workspace can no longer change the user's settings, hooks, skills, or
   plugins for the host and the others. Neither can it change a hook script, a status line script,
   or a file that `CLAUDE.md` imports, where it lies in the host's folder.
-- Positive: `claude agents --json` sees the sessions of its own Workspace alone, so G-36's states
+- Positive: `claude agents --json` sees the sessions of its own Workspace alone, so G-35's states
   come right.
 - Positive: the data lies on the disk the user names, and its size can be listed and removed.
 - Positive: a Workspace without the login binds no host path for Claude Code. A Git URL's

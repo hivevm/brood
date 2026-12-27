@@ -7,7 +7,7 @@
 
 ## Context
 
-The web UI shows what each container uses (G-29, G-31). Two numbers of the engine give that a
+The web UI shows what each container uses (G-37, G-38). Two numbers of the engine give that a
 measure: how many CPUs it offers, and how much space its disks have left. No goal of the
 specification names either.
 

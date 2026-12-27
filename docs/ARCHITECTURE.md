@@ -429,7 +429,7 @@ every connection shares
    Claude Code so, in the Workspace's folder, which the engine reports as the container's
    working directory.
 
-The files and processes services ride the same tunnel (G-7):
+The files and processes services ride the same tunnel (G-4):
 
 1. A path is absolute and holds no `..`. The server refuses any other path before it touches the
    file system. Reads, writes, and listings run on tokio's blocking threads; a file crosses in

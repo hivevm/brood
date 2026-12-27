@@ -14,10 +14,10 @@ and in the UI:
 - it installs Claude Code where the Workspace lacks it
   ([OPS-claude-kept-on-host](OPS-claude-kept-on-host.md));
 - it runs the create commands, marks them done, and runs the start commands
-  ([SEC-lifecycle-and-host-commands §3, §6](SEC-lifecycle-and-host-commands.md), G-22).
+  ([SEC-lifecycle-and-host-commands §3, §6](SEC-lifecycle-and-host-commands.md), G-11).
 
-`brood up` starts a Workspace from the CLI (G-3), and the start stream of the local API starts
-one from the UI (G-10). A copy of these steps in each would let a change, such as one to the
+`brood up` starts a Workspace from the CLI (G-5), and the start stream of the local API starts
+one from the UI (G-36). A copy of these steps in each would let a change, such as one to the
 lifecycle commands or to the install of Claude Code, reach one UI and miss the other. The steps
 need `brood-core` and `brood-client`. `brood-core` must not depend on `brood-client`, and
 `brood-api` and `brood-cli` depend on both

@@ -13,7 +13,7 @@ once in a new container, and `postStartCommand` at each start. Each takes three 
 run by a shell, an array run without one, and an object whose entries run in parallel. NUC
 projects use them; Brood's own definition makes a folder with `initializeCommand` and sets git
 hooks with `postStartCommand`. `brood up` runs them and reports the output of each as it comes
-(G-22).
+(G-11).
 
 `initializeCommand` is code of a repository that runs on the user's machine, outside every
 container. A local folder is trusted as the user's own. Whoever writes there, an agent in its

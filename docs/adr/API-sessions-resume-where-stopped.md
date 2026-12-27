@@ -12,12 +12,12 @@ The Brood Server keeps running when its client goes
 nothing: a terminal or a process that belongs to the call that started it receives `SIGHUP` when
 the call drops. The specification asks more of a Session:
 
-- it keeps running when its client detaches or its Exec Tunnel ends, without a signal (G-12);
+- it keeps running when its client detaches or its Exec Tunnel ends, without a signal (G-18);
 - a later client lists it and attaches to it again, and receives its output since the last
-  attach, up to a bound (G-13);
-- a client ends it by its id, without attaching (G-15);
-- a client watches it without typing and without taking it over (G-16);
-- a client whose tunnel breaks attaches to it again within 30 seconds, or detaches (G-17).
+  attach, up to a bound (G-19);
+- a client ends it by its id, without attaching (G-22);
+- a client watches it without typing and without taking it over (G-20);
+- a client whose tunnel breaks attaches to it again within 30 seconds, or detaches (G-21).
 
 Forces:
 
@@ -117,10 +117,10 @@ None.
 ## Alternatives considered
 
 - **Sessions bound to their call** — a terminal or process ended with the call that started it,
-  and received `SIGHUP` when the call dropped. G-12 rules that out.
+  and received `SIGHUP` when the call dropped. G-18 rules that out.
 - **One client attached at a time, and no other** — an earlier decision let one client attach,
   with a takeover, and no client watch. It ended no Session by its id, fixed the detach keys at
-  Ctrl-P Ctrl-Q, and detached at once on a broken tunnel. G-15, G-16, and G-17 asked for each of
+  Ctrl-P Ctrl-Q, and detached at once on a broken tunnel. G-22, G-20, and G-21 asked for each of
   these, so the next decision added watchers, the end by id, the user's detach keys, and the
   reattach.
 - **A reattach that receives the kept output again, and waits out its own old attach** — that

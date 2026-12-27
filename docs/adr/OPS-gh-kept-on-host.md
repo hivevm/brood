@@ -23,7 +23,7 @@ Forces:
 - **The Feature is slow.** A Definition with `github-cli` runs its `install.sh` into an image of its
   own, once for each set of Features.
 - **A Feature may be needed by another.** A Feature names those it needs in `dependsOn`.
-- **A Definition is the user's text.** What runs then differs from what it says, and G-11 asks that
+- **A Definition is the user's text.** What runs then differs from what it says, and G-9 asks that
   Brood name what it does not act on.
 
 ## Decision

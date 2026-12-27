@@ -54,7 +54,7 @@ source=/home/<user>/.claude,target=/home/vscode/.claude,type=bind,z
 ```
 
 Podman's `--mount` takes `z` and `Z` as short forms of `relabel=shared` and `relabel=private`.
-Docker's `--mount` takes none of the four. Brood refuses a mount option it does not read (G-11).
+Docker's `--mount` takes none of the four. Brood refuses a mount option it does not read (G-9).
 
 Forces:
 
@@ -169,7 +169,7 @@ None.
   line is noise. The reading of the file would then depend on the engine, and a later move to
   another host would change what the same file reports.
 - **Accept every unknown mount option** — it ends this kind of report for good. An option that
-  changes what the container sees, such as a volume's subpath, would be lost unseen (G-11).
+  changes what the container sees, such as a volume's subpath, would be lost unseen (G-9).
 
 ## Sources / Prior art
 

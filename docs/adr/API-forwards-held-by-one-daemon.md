@@ -10,8 +10,8 @@
 A Definition lists in `forwardPorts` the ports of servers in the container that the user opens on
 the host, such as a web server on port 8000. VS Code serves each on the host's `localhost`, and
 forwards the ports a process opens while the container runs, under the attributes `portsAttributes`
-gives them. G-18 asks the same of Brood, for TCP and for UDP, unless a port's `onAutoForward` is
-`ignore` or the Workspace runs on the host's own network. G-19 asks that the forwards stay served
+gives them. G-24 asks the same of Brood, for TCP and for UDP, unless a port's `onAutoForward` is
+`ignore` or the Workspace runs on the host's own network. G-25 asks that the forwards stay served
 while `brood` is gone, until the Workspace stops or the user stops them.
 
 `appPort` is the older way to name a port the host reaches. The specification publishes it on the
@@ -19,7 +19,7 @@ host. A Definition that names it starts in VS Code, and the maintainer asked tha
 `forwardPorts`. A user of the web UI reaches a forward at its address on the host.
 
 The other direction exists too. A process in the Workspace reaches a port of the host's loopback
-that its Definition or the user names (G-25). The Brood Server listens on the container's loopback
+that its Definition or the user names (G-27). The Brood Server listens on the container's loopback
 for it, by the call `Listen`
 ([SEC-host-ports-refuse-the-engine §1](SEC-host-ports-refuse-the-engine.md)).
 
@@ -157,14 +157,14 @@ None.
   every port. It did not stand: a host port the user names with `brood forward --host-port` lives
   for one run, and the daemon holds only the host ports a Definition names.
 - **The daemon holds forwards alone, and no host port** — the same decision left host ports out of
-  scope. It did not stand once a Workspace reached the host's loopback (G-25).
+  scope. It did not stand once a Workspace reached the host's loopback (G-27).
 - **`brood forward --host-port` hands its ports to the daemon** — the daemon would hold a port past
   the command that named it. The user names such a port for one run, and the daemon has no record of
   it but the label, which `brood up` writes.
 - **Forwards held in the foreground by `brood forward` or `brood serve`** — an earlier decision
   served the TCP ports of `forwardPorts` alone, each at the same host port or with an error, while
-  one of these commands ran. A forward ended with the command, which G-19 rules out. It found no
-  port a process opened (G-18).
+  one of these commands ran. A forward ended with the command, which G-25 rules out. It found no
+  port a process opened (G-24).
 - **Three holders** — the next decisions added found ports, the attributes, and UDP, and a
   `brood daemon` beside `brood forward` and `brood serve`, each of which held forwards where no
   daemon ran. The reviews of PR #35 found them contending three times. The maintainer chose one

@@ -924,7 +924,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-runs-with-aliases G-28
+    //! Verifies: API-vscode-runs-with-aliases G-23
     use super::*;
 
     #[test]

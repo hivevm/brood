@@ -29,7 +29,7 @@ changes. Clause 18 is new. *Consequences* gives the map of each clause that chan
 
 Forces:
 
-- **Claude Code and `gh` run in each Workspace** (G-8, G-34). The host's own folders for both are
+- **Claude Code and `gh` run in each Workspace** (G-33, G-30). The host's own folders for both are
   `~/.claude` and `~/.config/gh`. They hold the user's full access to Claude and GitHub, and the
   settings and transcripts of every project beside it.
 - **A login is a file every process can read.** Whatever runs in a Workspace with a login, an agent
@@ -534,7 +534,7 @@ What moves with this ADR:
   [SEC-home-mounted-by-named-folders](SEC-home-mounted-by-named-folders.md) keeps the home from
   every Workspace, and [SEC-git-config-given-read-only](SEC-git-config-given-read-only.md) decides
   git apart from GitHub.
-- Follow-up, a draft of the specification for the human: G-34 says "from the host or from a
+- Follow-up, a draft of the specification for the human: G-30 says "from the host or from a
   profile, a source for each program". It would say "from the host or none, for each program", and
   name the default of `gh` by its remote.
 - Follow-up: the glossary's entry *Profile* goes, by the change that accepts this ADR.

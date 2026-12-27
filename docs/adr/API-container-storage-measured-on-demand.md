@@ -12,8 +12,8 @@ of each volume. It does not show what a container itself holds on the disk. A ma
 fills up switches to `docker ps -s`. Builds and package installs in a Workspace or a Dev Container
 write many gigabytes there, and a stopped container keeps them.
 
-No goal of the specification names this storage. G-29 names the memory, G-31 the CPU and the memory
-of a foreign container, and G-32 the size of a volume.
+No goal of the specification names this storage. G-37 names the memory, G-38 the CPU and the memory
+of a foreign container, and G-39 the size of a volume.
 
 Forces:
 

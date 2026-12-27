@@ -984,7 +984,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_broken_tunnel_attaches_again_and_the_output_comes_once() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1040,7 +1040,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_terminal_attaches_again_after_a_broken_tunnel() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let terminal = connection
@@ -1083,7 +1083,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_tunnel_that_does_not_open_again_leaves_with_1_once_the_time_is_up() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1165,7 +1165,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_client_that_writes_during_the_tries_keeps_the_session() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1191,7 +1191,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_reattach_takes_back_its_own_attach_at_once() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         connection.set_identity("this-run");
@@ -1247,7 +1247,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_session_gone_during_the_tries_is_named_so() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1287,7 +1287,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn sigterm_ends_the_tries_with_143() {
-        //! Verifies: API-sessions-resume-where-stopped G-17
+        //! Verifies: API-sessions-resume-where-stopped G-21
         let server = server();
         let (mut connection, served) = connect_to(&server).await;
         let process = connection
@@ -1460,7 +1460,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_watcher_types_nothing_and_its_detach_keys_leave_with_0() {
-        //! Verifies: API-sessions-resume-where-stopped G-16
+        //! Verifies: API-sessions-resume-where-stopped G-20
         let server = server();
         let (mut connection, _served) = connect_to(&server).await;
         // The shell's first line decides its status: 5 if the watcher's line reached it.

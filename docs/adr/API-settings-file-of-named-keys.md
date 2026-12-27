@@ -8,7 +8,7 @@
 
 ## Context
 
-G-37 asks that a setting changed by the CLI or in the UI hold for the next start by either, that an
+G-40 asks that a setting changed by the CLI or in the UI hold for the next start by either, that an
 option given at the start win over it, and that a change of the telemetry settings hold for a
 running `brood serve` within seconds. `brood up` and the API's start run the same steps, and a UI
 has the API alone ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the
@@ -132,7 +132,7 @@ None.
 - **Read the file as `brood serve` starts** — an earlier decision, with one export for each run. It
   did not stand: the user saw no data of Brood and no reason for it.
 - **Take up only a change made through the API** — nothing to look at in between. A change by
-  `brood settings` would still wait, against G-37.
+  `brood settings` would still wait, against G-40.
 - **Watch the file by `inotify`** — no delay, but a dependency or code for one platform. A look
   every few seconds costs one read of a small file.
 - **The browser's storage for all** — nothing on the host to keep, but the CLI does not see it, and

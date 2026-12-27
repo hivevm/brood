@@ -9,7 +9,7 @@
 ## Context
 
 `brood ls` lists the Workspaces with their name, source, and state. `brood use` makes one current
-for the commands that follow (G-5). The UI shows every Workspace (G-10). Brood therefore needs to
+for the commands that follow (G-8). The UI shows every Workspace (G-36). Brood therefore needs to
 know which containers are Workspaces, and which one the user chose.
 
 Brood creates each Workspace's container itself
@@ -34,7 +34,7 @@ reader landed in the module that needed it. The tree now shows the cost:
 
 A later change of a label must therefore find every copy, and a missed copy reads the record
 differently from the others. Then `brood ls` and the UI can show one Workspace with different
-choices (G-5, G-10).
+choices (G-8, G-36).
 
 Every existing container carries the labels of an older release. Brood cannot change a
 container's labels once it is created. So a change of a key or a value would orphan the

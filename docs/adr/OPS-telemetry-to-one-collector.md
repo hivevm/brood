@@ -10,7 +10,7 @@
 
 A maintainer who runs `brood serve` as a service watches it with the tools of OpenTelemetry. A
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
-backends (G-30). Claude Code and other software in a Workspace send their own telemetry, once the
+backends (G-41). Claude Code and other software in a Workspace send their own telemetry, once the
 `OTEL_*` variables of their environment say where.
 
 OPS-telemetry-of-serve-and-workspaces decided this in two halves. `brood serve` sent to the address
@@ -256,4 +256,4 @@ variables of the host. They check the address and the label for a collector on t
 the host's network, and elsewhere, and that a Definition's variable wins. A test of the
 daemon holds the label's port for a running Workspace. A page test finds each key in its section,
 with the status on each signal's line. Each test cites this ADR with a `Verifies:` marker, and those
-of `brood serve` cite G-30 too.
+of `brood serve` cite G-41 too.

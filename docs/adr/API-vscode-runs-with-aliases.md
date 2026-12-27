@@ -12,8 +12,8 @@ The maintainer's projects keep how they build and start in `.vscode/tasks.json` 
 Vite server in the background. It then starts the program, and opens the host's browser once the
 output names its address (`serverReadyAction`). Outside VS Code a user types each command again.
 Brood runs a Workspace's task or launch configuration as a process Session, without a debugger,
-from the command line and the UI (G-28). It opens the host's browser where the output matches
-`serverReadyAction` (G-27).
+from the command line and the UI (G-23). It opens the host's browser where the output matches
+`serverReadyAction` (G-29).
 
 Most of the projects' launch configurations debug a Rust program built by `cargo`, through the
 CodeLLDB extension's `cargo` key. Others run a command in a terminal (`node-terminal`), or open a

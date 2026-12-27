@@ -8,9 +8,9 @@
 
 ## Context
 
-Claude Code runs in each Workspace (G-8), and agents there use `gh`. The host's own folders for both
+Claude Code runs in each Workspace (G-33), and agents there use `gh`. The host's own folders for both
 are `~/.claude` and `~/.config/gh`. They hold the user's full access to Claude and GitHub, and the
-settings and transcripts of every project beside it. G-34 asks that the user choose for each new
+settings and transcripts of every project beside it. G-30 asks that the user choose for each new
 Workspace which logins it gets.
 
 Forces:

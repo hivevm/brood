@@ -11,10 +11,10 @@
 A maintainer who runs `brood serve` as a service watches it with the tools of OpenTelemetry. A
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
 backends. Claude Code and other software in a Workspace send their own telemetry, once the
-`OTEL_*` variables of their environment say where. G-30 asks that `brood serve` send to the
+`OTEL_*` variables of their environment say where. G-41 asks that `brood serve` send to the
 collector its flag, a variable, or the settings name, take up a change of the settings while it
-runs, show whether each signal arrives, and serve on while the collector is out of reach. G-39 asks
-that each new container send to the same collector, one on the host's loopback included. G-37 asks
+runs, show whether each signal arrives, and serve on while the collector is out of reach. G-42 asks
+that each new container send to the same collector, one on the host's loopback included. G-41 asks
 that a change of the telemetry settings hold for a running `brood serve` within seconds.
 
 Two accepted ADRs and a part of a third decided this.
@@ -288,7 +288,7 @@ are as known; their links were not opened again for this record.
 
 ## Consequences
 
-- Positive: one record holds what G-30 and G-39 ask of telemetry.
+- Positive: one record holds what G-41 and G-42 ask of telemetry.
 - Positive: the section *Telemetry* holds one address and one line per signal, with its status.
 - Positive: a collector on the host's `127.0.0.1` reaches the Workspaces, with Podman as with
   Docker.
@@ -320,7 +320,7 @@ are as known; their links were not opened again for this record.
 ## Enforcement
 
 Each test cites this ADR with a `Verifies:` marker, once the citations of the ADRs it supersedes
-move to it. Those of `brood serve` cite G-30 too, and those of a container's variables G-39.
+move to it. Those of `brood serve` cite G-41 too, and those of a container's variables G-42.
 
 - Unit tests of `brood-api` in `crates/brood-api/src/telemetry.rs` read the collector from the
   flag, the variable, and the setting. They refuse a URL of another scheme, and ignore the

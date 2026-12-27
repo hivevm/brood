@@ -8,7 +8,7 @@
 ## Context
 
 Beside the Workspaces, an engine runs containers Brood did not start, such as a database of a
-Compose stack or a Dev Container that VS Code started. G-31 asks that the UI list them with their
+Compose stack or a Dev Container that VS Code started. G-38 asks that the UI list them with their
 use and their logs, and start, stop, or remove one when the user confirms it. A maintainer who sees
 there that a database hangs, or that an old container lies around, then needs no `docker stop` and
 no `docker rm`.

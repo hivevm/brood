@@ -657,7 +657,7 @@ pub fn unclosed_variable(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-runs-with-aliases G-28
+    //! Verifies: API-vscode-runs-with-aliases G-23
     use super::*;
 
     const TASKS: &str = r#"{

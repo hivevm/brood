@@ -38,7 +38,7 @@ and stated the decision whole. It changed nothing the code did.
 
 Forces:
 
-- **Claude Code and `gh` run in each Workspace** (G-8, G-9, G-34). An image often lacks them, and
+- **Claude Code and `gh` run in each Workspace** (G-33, G-7, G-30). An image often lacks them, and
   agents in a Workspace use both.
 - **A download in each Workspace is slow.** Anthropic's installer loads the channel `latest` first,
   whatever channel it is given: measured on 2026-12-17, 450 MB and 27 s for `stable`, against
@@ -62,7 +62,7 @@ Forces:
   not change the copy from which another Workspace is installed. A Workspace that the user gave
   the whole home under the host's logins was the one exception, until the home's rule refused
   each mount of the home.
-- **A Definition is the user's text.** What runs then differs from what it says, and G-11 asks that
+- **A Definition is the user's text.** What runs then differs from what it says, and G-9 asks that
   Brood name what it does not act on.
 - **A third program is not in sight.** The maintainer decided on 2026-12-22 that one may come in by
   the same clauses, but by a decision of its own: each program has its own release folder, its own

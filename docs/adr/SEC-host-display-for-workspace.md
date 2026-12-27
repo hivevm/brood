@@ -8,7 +8,7 @@
 ## Context
 
 A graphical program in a Workspace, such as a Tauri application opening its window through
-WebKitGTK, needs a display. G-26 asks that it show its windows on the host's display where the
+WebKitGTK, needs a display. G-28 asks that it show its windows on the host's display where the
 user, or a local folder's `devcontainer.json`, asks for it, and that a Workspace get no display
 otherwise.
 

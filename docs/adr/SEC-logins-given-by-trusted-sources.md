@@ -8,7 +8,7 @@
 ## Context
 
 The user chooses each new Workspace's logins, and a Git URL's gets none unless the user says
-otherwise ([SEC-logins-chosen-per-workspace §2](SEC-logins-chosen-per-workspace.md), G-34). A NUC
+otherwise ([SEC-logins-chosen-per-workspace §2](SEC-logins-chosen-per-workspace.md), G-30). A NUC
 project binds `~/.claude` in its Definition. Started by its Git URL, it is refused until the user
 repeats the start with `--logins host`. On 2026-12-18 and 2026-12-19 this met the maintainer with
 two repositories of their own, once in the volume and once with `--into`. A question that returns

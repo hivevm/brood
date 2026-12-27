@@ -77,8 +77,8 @@ The maintainer decided on 2026-12-22:
 - Brood sets `gpg.format` beside `user.signingKey`. Without it, `git commit -S` with an SSH key
   looks for GPG. Signing stays off unless the user turns it on.
 
-No criterion of [`docs/SPECIFICATION.md`](../SPECIFICATION.md) names git's configuration yet. G-34
-names the logins of Claude Code and `gh`, and G-37 the settings. G-3 and G-4 start a Workspace from
+No criterion of [`docs/SPECIFICATION.md`](../SPECIFICATION.md) names git's configuration yet. G-30
+names the logins of Claude Code and `gh`, and G-40 the settings. G-5 and G-6 start a Workspace from
 a local folder and a Git URL.
 
 ## Decision

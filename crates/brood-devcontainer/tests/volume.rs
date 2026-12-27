@@ -1,5 +1,5 @@
 //! A Definition of a clone in a volume, which no host folder holds.
-//! Verifies: ARC-git-urls-cloned-by-helper G-4
+//! Verifies: ARC-git-urls-cloned-by-helper G-6
 
 use std::path::Path;
 

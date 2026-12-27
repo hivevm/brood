@@ -179,7 +179,7 @@ pub fn process_json(usage: &ProcessUsage) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-workspace-usage G-29
+    //! Verifies: API-workspace-usage G-37
     use super::*;
 
     #[test]

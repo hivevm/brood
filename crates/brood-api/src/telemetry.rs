@@ -1218,7 +1218,7 @@ async fn connect<S: Served>(
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: OPS-one-collector-shown-per-signal G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
     use super::*;
 
     // Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys
@@ -1263,7 +1263,7 @@ mod tests {
         kept
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[test]
     fn the_flag_names_the_collector_before_the_variable_and_the_variable_before_the_file() {
         let file = kept("named", r#"{ "telemetry.otlp": "http://file:4318" }"#);
@@ -1290,7 +1290,7 @@ mod tests {
         assert_eq!(c.metrics.as_deref(), Some("http://file:4318/v1/metrics"));
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[test]
     fn the_settings_choose_the_protocol_the_signals_and_the_interval() {
         let file = kept(
@@ -1318,7 +1318,7 @@ mod tests {
         assert_eq!(collector(&file, None, &vars).unwrap(), Some(c));
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[test]
     fn nothing_named_or_disabled_sends_nothing() {
         let none = Kept::default();
@@ -1333,7 +1333,7 @@ mod tests {
         );
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[test]
     fn another_scheme_is_refused_by_name() {
         let none = Kept::default();
@@ -1378,7 +1378,7 @@ mod tests {
         String::from_utf8_lossy(&bytes[..read]).to_ascii_lowercase()
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[tokio::test(flavor = "multi_thread")]
     async fn each_protocol_sends_as_it_names() {
         let sent = first_bytes_of("http/protobuf").await;
@@ -1395,7 +1395,7 @@ mod tests {
         assert!(sent.starts_with("pri * http/2.0"), "{sent}");
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-30
+    // Verifies: OPS-one-collector-shown-per-signal G-41
     #[tokio::test]
     async fn only_the_signals_switched_on_are_sent() {
         let file = kept(

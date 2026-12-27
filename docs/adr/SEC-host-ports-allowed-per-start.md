@@ -49,7 +49,7 @@ start. The probe against the engine holds whoever allowed the port.
 The rest of the context is that of the old ADR, carried over unchanged.
 
 A test in a Workspace may drive a program on the host, such as a Chrome measured through its
-DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-25 asks that
+DevTools port on the host's `127.0.0.1`. The container does not reach that address. G-27 asks that
 a process in the Workspace reach a port of the host's loopback, which a local folder's Definition
 or the user names, at the same port of the container's loopback, through the Exec Tunnel.
 

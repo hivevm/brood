@@ -80,7 +80,7 @@ impl std::error::Error for Failed {}
 
 /// Removes the Workspace `name`: its container with all it runs, then its volume of git's
 /// configuration without a question, then, where `remove_data` asks for it, its folder of Claude
-/// Code's data and that folder's volume. Its clone or host folder stays (G-14). `env` gives the
+/// Code's data and that folder's volume. Its clone or host folder stays (G-16). `env` gives the
 /// host's variables, which name the file of the current Workspace; a Workspace that was current is
 /// no longer.
 ///

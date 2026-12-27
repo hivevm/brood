@@ -1,4 +1,4 @@
-//! The files service: reads, writes, and lists paths in the container (G-7).
+//! The files service: reads, writes, and lists paths in the container (G-4).
 //!
 //! The file system calls run on tokio's blocking threads, which need no driver
 //! (API-server-relay-and-listen-ports §3).

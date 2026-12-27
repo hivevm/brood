@@ -7,7 +7,7 @@
 
 ## Context
 
-G-37 asks that a setting changed by the CLI or in the UI hold for the next start by either.
+G-40 asks that a setting changed by the CLI or in the UI hold for the next start by either.
 `brood up` and the API's start run the same steps, and a UI has the API alone
 ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the user's defaults lie
 in one file on the host that both read and write. A default gives no login to a Git URL, since a

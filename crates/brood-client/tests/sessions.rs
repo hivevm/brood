@@ -1,7 +1,7 @@
 //! Terminal Sessions in one process, after the test pattern of `handshake.rs`: several
 //! connections to one Brood Server's service, each joined by an in-memory duplex stream, and a
 //! real pseudo-terminal and shell of the user who runs the test.
-//! Verifies: API-sessions-resume-where-stopped G-12 G-13
+//! Verifies: API-sessions-resume-where-stopped G-18 G-19
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -234,7 +234,7 @@ async fn a_second_client_takes_the_session_over_and_the_first_is_told() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reattach_takes_back_only_an_attach_of_its_own_identity() {
-    //! Verifies: API-sessions-resume-where-stopped G-17
+    //! Verifies: API-sessions-resume-where-stopped G-21
     let server = server();
     let mut a = connect(&server).await;
     a.set_identity("run-a");
@@ -268,7 +268,7 @@ async fn a_reattach_takes_back_only_an_attach_of_its_own_identity() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_reattach_of_another_identity_is_refused() {
-    //! Verifies: API-sessions-resume-where-stopped G-17
+    //! Verifies: API-sessions-resume-where-stopped G-21
     let server = server();
     let mut a = connect(&server).await;
     a.set_identity("run-a");
@@ -538,7 +538,7 @@ async fn the_end_of_the_server_ends_its_sessions() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_ends_by_its_id_without_an_attach() {
-    //! Verifies: API-sessions-resume-where-stopped G-15
+    //! Verifies: API-sessions-resume-where-stopped G-22
     let server = server();
     let mut connection = connect(&server).await;
     let ran = process(
@@ -571,7 +571,7 @@ async fn a_session_ends_by_its_id_without_an_attach() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_interactive_shell_outlives_sigterm_and_ends_by_sighup() {
     //! The web UI ends a login shell with SIGHUP, since SIGTERM leaves it running.
-    //! Verifies: API-sessions-resume-where-stopped G-15
+    //! Verifies: API-sessions-resume-where-stopped G-22
     let server = server();
     let mut connection = connect(&server).await;
     let command = ["sh".to_string(), "-i".to_string()];
@@ -603,7 +603,7 @@ async fn an_interactive_shell_outlives_sigterm_and_ends_by_sighup() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
-    //! Verifies: API-sessions-resume-where-stopped G-16
+    //! Verifies: API-sessions-resume-where-stopped G-20
     let server = server();
     let mut writer_connection = connect(&server).await;
     let mut writer = writer_connection
@@ -647,7 +647,7 @@ async fn a_watcher_sees_what_the_writer_sees_and_cannot_type() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
-    //! Verifies: API-sessions-resume-where-stopped G-16
+    //! Verifies: API-sessions-resume-where-stopped G-20
     let server = server();
     let mut writer_connection = connect(&server).await;
     let mut ran = process(
@@ -687,7 +687,7 @@ async fn a_watcher_that_falls_behind_loses_its_attach_and_the_writer_goes_on() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reattach_receives_the_kept_output_without_the_bytes_it_had() {
-    //! Verifies: API-sessions-resume-where-stopped G-17
+    //! Verifies: API-sessions-resume-where-stopped G-21
     let server = server();
     let mut connection = connect(&server).await;
     // Of 3,000,000 bytes the server keeps the last 1 MiB. A client that had 2,500,000 receives

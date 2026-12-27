@@ -524,7 +524,7 @@ mod tests {
 
     #[test]
     fn one_moment_of_own_finds_a_port_its_listen_call_binds_or_listens_on() {
-        //! Verifies: SEC-host-ports-allowed-per-start G-25
+        //! Verifies: SEC-host-ports-allowed-per-start G-27
         let pending = Arc::new(Pending::default());
         // Calls bind, then listen as `listen_call` does, and the last few listen on: each call
         // from `ended` to below `started` binds or listens at each moment.

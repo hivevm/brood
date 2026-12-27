@@ -67,7 +67,7 @@ pub async fn open_tunnel<B: Backend>(
 }
 
 /// Runs `brood-server prune` as root, which removes the folders of old Brood Servers no process
-/// runs from, once a binary was placed or a server started (G-20). A failure, as in an image whose
+/// runs from, once a binary was placed or a server started (G-3). A failure, as in an image whose
 /// root is out of reach, is named on standard error and fails nothing.
 async fn prune<B: Backend>(backend: &B, container: &str, path: &str) {
     let command = vec![path.to_string(), "prune".into()];
@@ -501,7 +501,7 @@ mod tests {
             execs[1].0,
             vec![format!("/{expected}"), "relay".into(), "--wait".into()]
         );
-        // Once the server answers, the folders of old servers go, as root (G-20).
+        // Once the server answers, the folders of old servers go, as root (G-3).
         let runs = backend.runs.lock().unwrap();
         let prune: Vec<_> = runs
             .iter()
@@ -514,7 +514,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_prune_that_fails_fails_no_tunnel_and_a_placed_running_server_prunes_nothing() {
-        //! Verifies: G-20 SEC-servers-placed-and-pruned
+        //! Verifies: G-3 SEC-servers-placed-and-pruned
         let failing = backend("amd64", Some("vscode"));
         failing.relay_answers.lock().unwrap().push_back(0);
         // The root of the image is out of reach, as a rootless engine may have it.
@@ -728,7 +728,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-container-env-in-remote-env G-24
+    // Verifies: API-container-env-in-remote-env G-13
     #[tokio::test]
     async fn the_remote_environment_reads_the_containers_own() {
         let mut backend = backend("amd64", None);
@@ -757,7 +757,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-container-env-in-remote-env G-24
+    // Verifies: API-container-env-in-remote-env G-13
     #[tokio::test]
     async fn a_container_env_variable_is_refused_where_the_engine_names_no_environment() {
         let mut backend = backend("amd64", None);

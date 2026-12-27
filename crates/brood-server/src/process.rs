@@ -1,5 +1,5 @@
 //! The processes service: a command without a terminal, its output streamed, its exit status
-//! reported, and signals to its process group (G-7).
+//! reported, and signals to its process group (G-4).
 //!
 //! As the terminal does, the command runs under `std::process` and its pipes are served by plain
 //! threads, so the service needs no process driver of tokio. A command with `session` is a

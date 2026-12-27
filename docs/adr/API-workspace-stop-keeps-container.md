@@ -8,23 +8,23 @@
 ## Context
 
 A Workspace runs on after `brood serve` ends, by design: its Brood Server holds its Sessions
-(G-12). `brood rm` removes the container, and with it
-everything installed in it by hand (G-14). A maintainer who only wants the CPU and the memory back
-needs a stop that keeps both (G-33).
+(G-18). `brood rm` removes the container, and with it
+everything installed in it by hand (G-16). A maintainer who only wants the CPU and the memory back
+needs a stop that keeps both (G-14).
 
 On 2026-12-17 the maintainer asked for a command that stops a Workspace, and for a button in the web
 UI. `brood up` starts a stopped container again.
 
 Forces:
 
-- **A stop ends every Session.** G-14 asks before a removal that would, and a stop loses the same
+- **A stop ends every Session.** G-16 asks before a removal that would, and a stop loses the same
   running work.
 - **The Sessions of some Workspaces cannot be listed.** The Brood Server of a paused container
   does not answer, and one that hangs does not either. One that is gone took its Sessions with it:
   Brood starts a new one, which lists none.
 - **The Backend's stop exists** for foreign containers
   ([API-foreign-containers-started-stopped-removed §2](API-foreign-containers-started-stopped-removed.md)).
-- **No criterion of the specification names the stop of a Workspace.** G-14 names its removal.
+- **No criterion of the specification names the stop of a Workspace.** G-16 names its removal.
 - **A start from the UI carries no permission.** A Git URL's `initializeCommand` and host ports
   need a flag of `brood up`, which the user gives after reading the definition.
 
@@ -67,7 +67,7 @@ None.
 - **Leaving it to `docker stop`** — no interface to keep. The user looks up the container's name,
   and nothing asks about the Sessions that end.
 - **Stopping every Workspace when `brood serve` ends** — nothing would look left behind. It would
-  end Sessions that G-12 keeps.
+  end Sessions that G-18 keeps.
 - **Stopping without a question** — nothing is lost for good on disk. A build or an agent at work
   is.
 - **Stopping a paused Workspace at once** — its Sessions stand still. They are still there, and

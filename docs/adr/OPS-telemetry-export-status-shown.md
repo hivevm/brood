@@ -9,7 +9,7 @@
 
 `brood serve` drops what does not reach the collector, and prints nothing
 ([OPS-telemetry-of-serve-and-workspaces §3](OPS-telemetry-of-serve-and-workspaces.md)). So a wrong
-address, a collector that is down, and an export that is off all look alike: no data (G-30). On
+address, a collector that is down, and an export that is off all look alike: no data (G-41). On
 2026-12-20 the maintainer asked to see whether the export runs.
 
 The exporter of each signal returns an error for each batch that fails. Until now, Brood ignores it.

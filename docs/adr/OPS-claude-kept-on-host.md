@@ -7,7 +7,7 @@
 
 ## Context
 
-Claude Code runs in each Workspace, and `brood up` installs it where it is missing (G-8, G-9). Where
+Claude Code runs in each Workspace, and `brood up` installs it where it is missing (G-33, G-7). Where
 Anthropic's installer, `https://claude.ai/install.sh`, runs in each Workspace, each one downloads
 everything again, and the user waits for it.
 

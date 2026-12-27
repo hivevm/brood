@@ -8,7 +8,7 @@
 ## Context
 
 A maintainer who sizes a Dev Container asks what it uses: its CPU, its memory, its processes, and
-the most of each while an agent compiles. G-29 asks `brood stats` and the UI to show each running
+the most of each while an agent compiles. G-37 asks `brood stats` and the UI to show each running
 Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what Brood's
 own processes use.
 

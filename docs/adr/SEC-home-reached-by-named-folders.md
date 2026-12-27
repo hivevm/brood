@@ -57,7 +57,7 @@ each Workspace under that login reads. Closing the cache alone leaves these open
 Forces:
 
 - **One Workspace is not trusted with another's files.** The specification's threats say so, beyond
-  what the user configured to share. G-34 and G-8 install from the copies into every Workspace.
+  what the user configured to share. G-30 and G-33 install from the copies into every Workspace.
 - **The Definition of a local folder is the user's own.** The specification trusts it, and an agent
   in the Workspace may write it. So a mount of the home in a local folder's Definition is not
   proof that the user chose it.
@@ -73,7 +73,7 @@ Forces:
 - **Refusals stand before the engine.** The logins, the cache, and a Git URL's host paths are all
   refused before any call to the engine
   ([SEC-host-access-asked-each-start §5](SEC-host-access-asked-each-start.md)).
-- **G-11 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
+- **G-9 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
 
 The maintainer decided on 2026-12-22 to refuse every way into the home but two named ones, for
 every choice of logins, and to refuse the start of a container that has another until it is

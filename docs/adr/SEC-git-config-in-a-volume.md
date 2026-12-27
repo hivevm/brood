@@ -107,8 +107,8 @@ The human decided on 2026-12-23 (ticket 06 of the design revision of that day):
   volume.
 - `brood rm` removes the volume with the Workspace, without asking.
 
-No criterion of [`docs/SPECIFICATION.md`](../SPECIFICATION.md) names git's configuration yet. G-34
-names the logins of Claude Code and `gh`, and G-37 the settings. G-3 and G-4 start a Workspace from
+No criterion of [`docs/SPECIFICATION.md`](../SPECIFICATION.md) names git's configuration yet. G-30
+names the logins of Claude Code and `gh`, and G-40 the settings. G-5 and G-6 start a Workspace from
 a local folder and a Git URL. Q-4 asks that `brood` work with Docker and Podman on Linux hosts,
 Fedora's SELinux among them.
 

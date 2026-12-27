@@ -7,7 +7,7 @@
 
 ## Context
 
-`brood up <git-url>` clones a repository and starts it as a Workspace (G-4), into the volume
+`brood up <git-url>` clones a repository and starts it as a Workspace (G-6), into the volume
 `dc-projects` or into a host folder the user names
 ([ARC-workspace-paths-and-clone-targets §5](ARC-workspace-paths-and-clone-targets.md)). The
 engine's API writes no file into a volume by itself. A process in a container must do it. Brood

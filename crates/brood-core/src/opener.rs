@@ -78,7 +78,7 @@ fn open_with(program: &str, url: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-host-browser-opened-on-request G-27
+    //! Verifies: API-host-browser-opened-on-request G-29
     use super::*;
 
     #[test]

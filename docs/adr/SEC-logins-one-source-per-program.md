@@ -17,7 +17,7 @@ the code:
 - The second one defines a trusted entry's choice, in its clauses 2, 4, and 5, by the grammar of an
   ADR superseded twice since. That grammar has no source for each program. The code reads an
   entry's choice as it reads `--logins`, so an entry such as `host:claude,work:gh` passes.
-- The first one's title says that no start dialog asks for the logins, while G-34 lets the user
+- The first one's title says that no start dialog asks for the logins, while G-30 lets the user
   choose "in the settings or at the start". This ADR reads "at the start" as the call's option:
   `brood up --logins`, `brood rebuild --logins`, and the API's `logins` choose for one start. The
   web UI's start form shows the logins and chooses none, as the code does.
@@ -29,7 +29,7 @@ of the first ADR, and the clauses of the second follow from clause 14 on.
 
 Forces:
 
-- **Claude Code and `gh` run in each Workspace** (G-8, G-34). The host's own folders for both are
+- **Claude Code and `gh` run in each Workspace** (G-33, G-30). The host's own folders for both are
   `~/.claude` and `~/.config/gh`. They hold the user's full access to Claude and GitHub, and the
   settings and transcripts of every project beside it.
 - **A login is a file every process can read.** Whatever runs in a Workspace with a login, an agent

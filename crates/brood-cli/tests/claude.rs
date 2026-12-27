@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-8 SEC-logins-host-or-none OPS-programs-current-from-host-copies
+//! Verifies: G-30 G-33 SEC-logins-host-or-none OPS-programs-current-from-host-copies
 
 mod unique;
 
@@ -763,7 +763,7 @@ fn up_refuses_a_choice_of_git_or_a_definition_that_sets_its_system_level_before_
     assert!(said.contains("container engine"), "{said}");
 }
 
-// Verifies: SEC-git-config-in-a-volume G-40
+// Verifies: SEC-git-config-in-a-volume G-31
 #[test]
 #[ignore = "needs a container engine"]
 fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_alone() {
@@ -844,7 +844,7 @@ fn git_reads_the_hosts_configuration_read_only_at_the_system_level_and_asks_gh_a
     );
 }
 
-// Verifies: SEC-git-config-in-a-volume G-40
+// Verifies: SEC-git-config-in-a-volume G-31
 #[test]
 #[ignore = "needs a container engine"]
 fn a_git_profile_gives_its_identity_over_the_hosts_and_a_change_reaches_the_next_start() {
@@ -1035,7 +1035,7 @@ fn a_write_by_rename_in_projects_lies_in_the_workspaces_folder_and_the_settings_
     assert_eq!(status, Some(0), "{stderr}");
 }
 
-// Verifies: OPS-claude-data-kept-per-workspace
+// Verifies: OPS-claude-data-kept-per-workspace G-32
 #[test]
 #[ignore = "needs a container engine"]
 fn a_removal_keeps_claude_codes_data_off_a_terminal_and_claude_data_lists_and_removes_it() {

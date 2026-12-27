@@ -10,7 +10,7 @@
 
 A maintainer who runs `brood serve` as a service watches it with the tools of OpenTelemetry. A
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
-backends (G-30). What a Workspace's container uses and prints is known to the engine.
+backends (G-41). What a Workspace's container uses and prints is known to the engine.
 
 Brood counts what a Workspace uses
 ([API-workspace-usage](API-workspace-usage.md)). The engine streams each container's standard
@@ -227,4 +227,4 @@ Unit tests of `brood-core` create a container with telemetry on and off, and wit
 address. They compare the whole of its variables with the settings. They check each flag, and that a
 Definition's variable wins. A test of the API reads and changes the keys, and a page test finds each
 in its section. Each test cites this ADR with a `Verifies:` marker, and those of `brood serve` cite
-G-30 too.
+G-41 too.

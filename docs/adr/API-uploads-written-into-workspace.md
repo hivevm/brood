@@ -8,7 +8,7 @@
 ## Context
 
 A user of the web UI's Claude chat wants to show Claude Code a file of their own, such as a
-screenshot (G-8, G-10). Claude Code reads files in the Workspace, and the browser holds the file on
+screenshot (G-33, G-36). Claude Code reads files in the Workspace, and the browser holds the file on
 the host. The API reads files of a Workspace and writes none.
 
 Forces:

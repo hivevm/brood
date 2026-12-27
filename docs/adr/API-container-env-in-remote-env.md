@@ -34,7 +34,7 @@ label's `remoteEnv` only from a container Brood created. Another tool may leave 
 Brood does not resolve, such as `${devcontainerId}`.
 
 The processes the Brood Server starts see the variable's value in the container's environment,
-or its default (G-24).
+or its default (G-13).
 
 ## Decision
 

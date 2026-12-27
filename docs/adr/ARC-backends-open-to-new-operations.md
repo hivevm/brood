@@ -7,7 +7,7 @@
 
 ## Context
 
-Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-5). It starts a
+Brood lists Workspaces, places the Brood Server, and opens an Exec Tunnel (G-1, G-8). It starts a
 Workspace itself from the Definition
 ([API-subset-grown-by-accepted-adrs §1](API-subset-grown-by-accepted-adrs.md)),
 so `brood-core` pulls an image, creates the container, and starts it. The Brood Server needs the
@@ -20,7 +20,7 @@ non-goal for now, but the vision keeps it open. `kube` is the Kubernetes client 
 ecosystem, and a pod's exec offers the same attached standard streams.
 
 The trait offers the operations of clause 1 at least, and `brood rm` removes a Workspace's
-container (G-14). Other decisions add the operations they need:
+container (G-16). Other decisions add the operations they need:
 
 - a build ([ARC-images-built-from-dockerfile §5](ARC-images-built-from-dockerfile.md));
 - a commit and an image's inspection
@@ -36,7 +36,7 @@ container (G-14). Other decisions add the operations they need:
 - a container's usage ([API-workspace-usage §1](API-workspace-usage.md));
 - a container's logs as it writes them
   ([OPS-serve-exports-telemetry-over-otlp §5](OPS-serve-exports-telemetry-over-otlp.md));
-- removing a container (G-14), and volumes, waits, and the stat of a file for the helper
+- removing a container (G-16), and volumes, waits, and the stat of a file for the helper
   containers.
 
 None of them changes a decision of this ADR.

@@ -8,7 +8,7 @@
 ## Context
 
 Claude Code runs in a Workspace from the chat of the web UI, from a terminal, by Remote Control, or
-from an editor. Claude Code keeps a transcript of each conversation. G-36 asks that the UI list the
+from an editor. Claude Code keeps a transcript of each conversation. G-35 asks that the UI list the
 conversations of a Workspace's folder with their state, let the user go on with one that ended, and
 offer a copy of any other.
 

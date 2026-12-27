@@ -9,7 +9,7 @@
 
 A maintainer who runs `brood serve` as a service watches it with the tools of OpenTelemetry. A
 collector receives metrics, logs, and traces over OTLP, and forwards them to the maintainer's
-backends (G-30). A Workspace's container sends nothing of its own: what it uses and what it prints
+backends (G-41). A Workspace's container sends nothing of its own: what it uses and what it prints
 are known to the engine.
 
 Brood counts what a Workspace uses
@@ -145,4 +145,4 @@ against a collector of the test's own. That collector receives a span of a reque
 of a running Workspace. It receives a line of its container's log, a line of a process Session
 another client started, and none with the token. A test with a collector out of reach finds every
 request of the API answered. The tests stand in `crates/brood-api/src/telemetry.rs` and
-`crates/brood-api/tests/api.rs`. Each cites this ADR and G-30 with a `Verifies:` marker.
+`crates/brood-api/tests/api.rs`. Each cites this ADR and G-41 with a `Verifies:` marker.

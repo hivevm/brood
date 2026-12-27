@@ -10,16 +10,16 @@
 
 A NUC project mounts its repository at `/workspaces/` and its directory name
 ([NUC-container-hides-host-daemon §5](NUC-container-hides-host-daemon.md)). An agent keys its
-memory by that path. Brood starts many Workspaces at once (G-5). Several of them can be Ticket
+memory by that path. Brood starts many Workspaces at once (G-8). Several of them can be Ticket
 Workspaces of one repository, one per ticket that agents work in parallel
 ([OPS-agents-work-tickets-in-parallel](OPS-agents-work-tickets-in-parallel.md)). If two
 Workspaces share a path, their agents share memory and their names collide in `brood ls`.
 
 A source from a Git URL is cloned into the volume `dc-projects`, one subfolder per Workspace
-(G-4), by a helper container
+(G-6), by a helper container
 ([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). The user may name a host
 folder instead, with `--into`, to open the checkout on the host too. Removing a Workspace keeps
-its clone (G-14).
+its clone (G-16).
 
 ## Decision
 

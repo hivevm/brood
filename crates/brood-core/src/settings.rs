@@ -1250,7 +1250,7 @@ mod tests {
         assert!(text.contains("start.claude"), "{text}");
     }
 
-    // Verifies: G-4 G-37
+    // Verifies: G-6 G-40
     #[test]
     fn the_call_wins_over_the_file_and_the_file_over_the_built_in_value() {
         let url = "https://example.com/a.git";
@@ -1839,7 +1839,7 @@ mod tests {
         });
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-39
+    // Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-42
     #[test]
     fn a_workspace_gets_the_variables_of_the_telemetry_only_while_it_is_on() {
         let given = |settings: Value, otlp: Option<&str>, env: &dyn Fn(&str) -> Option<String>| {
@@ -1926,7 +1926,7 @@ mod tests {
         assert!(own.iter().all(|name| !without.contains_key(*name)));
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-39
+    // Verifies: OPS-one-collector-shown-per-signal G-42
     #[test]
     fn no_variable_of_the_host_sets_the_protocol_the_signals_or_claude_codes_keys() {
         let kept = with(json!({ "telemetry.otlp": "http://kept:4318",
@@ -2022,7 +2022,7 @@ mod tests {
         }
     }
 
-    // Verifies: OPS-one-collector-shown-per-signal G-39
+    // Verifies: OPS-one-collector-shown-per-signal G-42
     #[test]
     fn a_container_reaches_a_collector_of_the_hosts_loopback_at_its_own_localhost() {
         for (url, protocol, address, port) in [

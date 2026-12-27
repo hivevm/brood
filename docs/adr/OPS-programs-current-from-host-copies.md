@@ -41,7 +41,7 @@ future choice, and so the *Enforcement* names its test alone.
 
 The forces of the old ADR carry over:
 
-- **Claude Code and `gh` run in each Workspace** (G-8, G-9, G-34). An image often lacks them.
+- **Claude Code and `gh` run in each Workspace** (G-33, G-7, G-30). An image often lacks them.
 - **A download in each Workspace is slow.** On 2026-12-17, Anthropic's installer loaded 450 MB in
   27 s. A local binary took 2 to 3 s.
 - **Both are released in a like form.** A release folder names the current version and the
@@ -52,7 +52,7 @@ The forces of the old ADR carry over:
 - **Programs and logins are chosen apart**, as the maintainer asked on 2026-12-20.
 - **A Workspace is trusted with nothing beyond itself.** No Workspace may change the copy that
   another one is installed from.
-- **A Definition is the user's text.** G-11 asks that Brood name what it does not act on.
+- **A Definition is the user's text.** G-9 asks that Brood name what it does not act on.
 - **A third program is not in sight.** Each one comes in by a decision of its own.
 - **Claude Code changes fast.** Its answer to `initialize` names the models the user can choose.
   An older one hides newer models from the chat.

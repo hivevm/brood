@@ -35,9 +35,9 @@ Some parts of Brood cost more than one revert when they go wrong:
   already placed (G-2).
 
 Brood itself starts a container per ticket: a Ticket Workspace, started from a local folder or a
-Git URL (G-3, G-4) and named after its ticket
+Git URL (G-5, G-6) and named after its ticket
 ([ARC-workspace-paths-and-clone-targets §3](ARC-workspace-paths-and-clone-targets.md)), with
-Claude Code run in it (G-8). This harness does not rely on it yet: the tickets of Brood run in
+Claude Code run in it (G-33). This harness does not rely on it yet: the tickets of Brood run in
 worktrees of the one Dev Container of this repository.
 
 ## Decision

@@ -7,7 +7,7 @@
 
 ## Context
 
-The client drives terminals, files, processes, and agents in a Workspace (G-6 to G-8). One
+The client drives terminals, files, processes, and agents in a Workspace (G-4, G-17, and G-33). One
 channel always exists between host and container: an exec with attached standard streams, which
 every engine with a Docker-compatible API offers. gRPC brings typed services, streaming in both
 directions, and code generation for Rust through tonic and prost. It runs over any ordered byte
@@ -19,7 +19,7 @@ port (clause 3).
 
 Forces:
 
-- **Sessions outlive the client (G-12, G-13).** A user stops `brood`, and the Workspace's
+- **Sessions outlive the client (G-18, G-19).** A user stops `brood`, and the Workspace's
   terminals and processes keep running. A later `brood` attaches to them again. Something in the
   Workspace holds them while no client is there, and the next client, which reaches the
   Workspace only through a new exec, finds it again.
@@ -111,12 +111,12 @@ None.
 
 - **A server on the standard streams of the exec that started it** — an earlier decision served
   gRPC on the exec's standard input and output, with no socket at all. The server ended with its
-  client, and every terminal and process it started received `SIGHUP`, which G-12 rules out.
+  client, and every terminal and process it started received `SIGHUP`, which G-18 rules out.
 - **A relay that carries bytes only** — an earlier decision had each tunnel start `serve` before
   its relay connected. An upload raced an exec, and a losing `serve` lingered. Its restart ended
   the old server by a signal, which Kiri refuses between execs.
 - **No network port at all** — an earlier decision kept the Brood Server off every port. A
-  Workspace would reach no port of the host's loopback, which G-25 asks for. The design revision
+  Workspace would reach no port of the host's loopback, which G-27 asks for. The design revision
   of 2026-12-08 found the contradiction, and the maintainer allowed the ports of `Listen`, and
   nothing else.
 - **The ports of `Listen` as an exception that only the host ports' ADR names** — two ADRs in
@@ -147,7 +147,7 @@ None.
   what the Workspace holds already. The brood daemon that exists holds forwards and host ports
   alone ([API-forwards-held-by-one-daemon](API-forwards-held-by-one-daemon.md)).
 - **One Brood Server per version, side by side** — the new client would start a new server and
-  leave the old one's Sessions out of sight, which G-13 rules out.
+  leave the old one's Sessions out of sight, which G-19 rules out.
 - **A gRPC call that stops the server** — a server of another protocol, the very case of a
   restart, cannot answer it.
 - **A file the server watches** — the server would have to poll for it, and it reaches a server

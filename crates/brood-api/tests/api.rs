@@ -2,7 +2,7 @@
 //! whose exec reaches a Brood Server in this process over an in-memory stream, so that a
 //! terminal runs the real login shell of the user who runs the test. The test against a real
 //! container is in `tests/engine.rs`.
-//! Verifies: G-10 API-ui-through-local-http-api
+//! Verifies: G-36 API-ui-through-local-http-api
 
 #[path = "../../brood-client/tests/common/mod.rs"]
 mod common;
@@ -946,7 +946,7 @@ async fn the_list_answers_any_client_with_the_token() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
-    //! Verifies: SEC-host-display-for-workspace G-26
+    //! Verifies: SEC-host-display-for-workspace G-28
     let fake = Fake::with(TWO);
     for (label, value) in [
         ("brood.display", "1"),
@@ -1028,7 +1028,7 @@ async fn a_request_without_the_token_or_from_a_foreign_origin_is_refused() {
         let (status, head, _) = served.get(path, &headers).await;
         assert_eq!(status, 401, "{path} {headers:?}: {head}");
     }
-    // A removal without the token, or from a foreign origin, removes nothing (G-14).
+    // A removal without the token, or from a foreign origin, removes nothing (G-16).
     for headers in [
         String::new(),
         format!("Authorization: {bearer}\r\nOrigin: http://evil.example\r\n"),
@@ -1260,7 +1260,7 @@ async fn every_response_refuses_framing_and_referrers_and_a_refusal_is_json() {
     }
 }
 
-// Verifies: API-workspace-usage G-29
+// Verifies: API-workspace-usage G-37
 #[tokio::test(flavor = "multi_thread")]
 async fn the_usage_of_each_running_workspace_and_the_peaks_of_one_are_answered() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -1374,7 +1374,7 @@ async fn the_served_files_are_the_vendored_releases() {
     }
 }
 
-// Verifies: G-3
+// Verifies: G-5
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
     let source = scratch().join("src").join("gamma");
@@ -1922,7 +1922,7 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
-// Verifies: API-daemon-exposes-app-ports G-42
+// Verifies: API-daemon-exposes-app-ports G-26
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_allowed() {
     let url = "https://example.com/team/exposes.git";
@@ -1959,7 +1959,7 @@ async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_a
     assert_eq!(done["done"]["name"], "exposes", "{done}");
 }
 
-// Verifies: SEC-host-ports-allowed-per-start G-25
+// Verifies: SEC-host-ports-allowed-per-start G-27
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_host_ports_are_refused_with_their_numbers_until_allowed_at_each_start() {
     let url = "https://example.com/team/ports.git";
@@ -2023,7 +2023,7 @@ async fn a_start_by_folder_asks_as_the_git_url_did_that_made_its_container() {
     assert!(!clone.join("RAN").exists());
 }
 
-// Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-39
+// Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-42
 #[tokio::test(flavor = "multi_thread")]
 async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     let home = scratch().join("home-of-telemetry");
@@ -2096,7 +2096,7 @@ async fn the_file_of_a_login_is_not_sent() {
     assert!(!body.contains("secret"), "{body}");
 }
 
-// Verifies: API-settings-file-with-program-keys G-37
+// Verifies: API-settings-file-with-program-keys G-40
 #[tokio::test(flavor = "multi_thread")]
 async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     let home = scratch().join("home-of-settings");
@@ -2362,7 +2362,7 @@ async fn a_preview_of_a_start_tells_a_git_url_from_a_folder_and_where_the_settin
     );
 }
 
-// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets G-4
+// Verifies: API-ui-through-local-http-api ARC-workspace-paths-and-clone-targets G-6
 #[tokio::test(flavor = "multi_thread")]
 async fn a_preview_names_the_folder_a_start_records_where_into_lies_through_a_link() {
     // A stand-in for a host whose `/home` is a link to `/var/home`: `home` leads to `var-home`,
@@ -2800,7 +2800,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
-    //! Verifies: API-chat-on-one-open-claude G-8
+    //! Verifies: API-chat-on-one-open-claude G-33
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -2852,7 +2852,7 @@ async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_is_read_while_claude_code_runs() {
-    //! Verifies: API-chat-on-one-open-claude G-8
+    //! Verifies: API-chat-on-one-open-claude G-33
     // It ends only once the test saw its first line, and finds its input at the end at once.
     let seen = scratch().join("detached-seen");
     let _ = std::fs::remove_file(&seen);
@@ -2905,7 +2905,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
-    //! Verifies: API-chat-on-one-open-claude G-8 G-35
+    //! Verifies: API-chat-on-one-open-claude G-33 G-34
     use std::os::unix::fs::PermissionsExt;
     let path = scratch().join("claude-held");
     let script = "#!/bin/sh\necho \"held [$*]\"\n\
@@ -3368,7 +3368,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-daemon-exposes-app-ports G-18
+    //! Verifies: API-daemon-exposes-app-ports G-24
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -3402,7 +3402,7 @@ async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output() {
-    //! Verifies: API-sessions-resume-where-stopped G-10 G-13
+    //! Verifies: API-sessions-resume-where-stopped G-36 G-19
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let mut socket = served
@@ -3448,7 +3448,7 @@ async fn a_closed_terminal_is_listed_and_a_socket_attaches_to_it_with_its_output
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_arrived() {
-    //! Verifies: API-sessions-resume-where-stopped G-13
+    //! Verifies: API-sessions-resume-where-stopped G-19
     let served = Served::start(Fake::with(TWO)).await;
     // A Session that the request outlives: its kept output stays until a client took its exit.
     let (status, body) = served
@@ -3486,7 +3486,7 @@ async fn claude_with_a_prompt_is_a_process_session_that_is_gone_once_its_exit_ar
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_container() {
-    //! Verifies: API-workspace-stop-keeps-container G-33 ARC-start-removal-steps-in-core
+    //! Verifies: API-workspace-stop-keeps-container G-14 ARC-start-removal-steps-in-core
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let state = |name: &str| {
@@ -3590,7 +3590,7 @@ async fn a_stop_refuses_while_sessions_run_or_cannot_be_listed_and_keeps_the_con
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
-    //! Verifies: API-workspace-rebuilt-from-its-definition G-38
+    //! Verifies: API-workspace-rebuilt-from-its-definition G-15
     let source = scratch().join("rebuilt").join("alpha");
     let file = source.join(".devcontainer/devcontainer.json");
     std::fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -3649,7 +3649,7 @@ async fn a_rebuild_refuses_while_sessions_run_and_streams_its_steps() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
-    //! Verifies: G-14
+    //! Verifies: G-16
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A shell runs in alpha once its terminal opened.
@@ -3708,7 +3708,7 @@ async fn a_removal_refuses_while_sessions_run_and_goes_on_with_force() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_with_its_exit() {
-    //! Verifies: API-sessions-resume-where-stopped G-10 G-13
+    //! Verifies: API-sessions-resume-where-stopped G-36 G-19
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     // A tunnel makes the one server of the fake; a client of its own starts Sessions in it.
@@ -3791,7 +3791,7 @@ async fn a_process_sessions_socket_brings_its_kept_output_takes_input_and_ends_w
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_ends_through_the_api_by_its_id() {
-    //! Verifies: G-15
+    //! Verifies: G-22
     let fake = Fake::with(TWO);
     let served = Served::start(fake.clone()).await;
     let (status, _, _) = served
@@ -3832,7 +3832,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-daemon-exposes-app-ports G-19
+    //! Verifies: API-daemon-exposes-app-ports G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -3883,7 +3883,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-41
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -3975,7 +3975,7 @@ async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
-    //! Verifies: API-sessions-resume-where-stopped OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-sessions-resume-where-stopped OPS-one-collector-shown-per-signal G-41
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -4020,7 +4020,7 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_headless_prompt_whose_client_left_is_sent_on() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-30
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-41
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
@@ -4086,7 +4086,7 @@ async fn telemetry_once(
 }
 
 /// How long `brood serve` may take to take up a change of the settings `telemetry.*`
-/// (OPS-one-collector-shown-per-signal §3, G-37).
+/// (OPS-one-collector-shown-per-signal §3, G-41).
 const TAKEN_UP: Duration = Duration::from_secs(10);
 
 /// The answer of `GET /api/v1/telemetry` once a change of the settings that `holds` tells is
@@ -4128,7 +4128,7 @@ fn all_are(answer: &serde_json::Value, state: &str) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_api_tells_whether_each_signal_reaches_the_collector() {
-    //! Verifies: OPS-one-collector-shown-per-signal G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
     let off = Served::start(Fake::with(TWO)).await;
     let answer = telemetry_once(&off, |_| true).await;
     assert!(all_are(&answer, "off"), "{answer}");
@@ -4164,7 +4164,7 @@ async fn the_api_tells_whether_each_signal_reaches_the_collector() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_collector_holds_while_serve_runs() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30 G-37
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41 G-40
     let home = scratch().join("home-of-a-changed-collector");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -4299,7 +4299,7 @@ async fn exporting_logs(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "two-pauses").await;
     fake.log.write("before-the-pauses");
@@ -4332,7 +4332,7 @@ async fn a_line_written_in_each_of_two_pauses_within_seconds_arrives_once() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_it_is_read_again() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, on) =
         exporting_logs(fake.clone(), "a-pause-before-the-line-again").await;
@@ -4368,7 +4368,7 @@ async fn a_line_held_back_by_a_pause_arrives_once_a_second_pause_begins_before_i
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arrives() {
-    //! Verifies: OPS-one-collector-shown-per-signal G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, _) = exporting_logs(fake.clone(), "two-streams-timed-apart").await;
     fake.log.write("before-the-two-streams");
@@ -4400,7 +4400,7 @@ async fn a_line_of_one_stream_timed_before_one_of_the_other_kept_before_it_arriv
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times() {
-    //! Verifies: OPS-one-collector-shown-per-signal G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, _) = exporting_logs(fake.clone(), "a-line-in-parts").await;
     let first = "a".repeat(ENGINE_PART);
@@ -4420,7 +4420,7 @@ async fn a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-line-in-parts-paused").await;
     let first = "c".repeat(ENGINE_PART);
@@ -4447,7 +4447,7 @@ async fn a_line_the_engine_keeps_in_parts_across_a_pause_sends_each_part_once() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn no_line_written_across_a_short_pause_arrives_twice() {
-    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-30
+    //! Verifies: API-settings-file-with-program-keys OPS-one-collector-shown-per-signal G-41
     let fake = Fake::with(TWO);
     let (served, received, on) = exporting_logs(fake.clone(), "a-short-pause").await;
     fake.log.write("before-a-short-pause");
@@ -4478,7 +4478,7 @@ async fn no_line_written_across_a_short_pause_arrives_twice() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-30 G-37
+    //! Verifies: OPS-one-collector-shown-per-signal API-settings-file-with-program-keys G-41 G-40
     let home = scratch().join("home-of-switched-signals");
     let _ = std::fs::remove_dir_all(&home);
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
@@ -4512,7 +4512,7 @@ async fn a_signal_or_the_protocol_changed_in_the_file_holds_within_seconds() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_collector_out_of_reach_leaves_every_request_answered() {
-    //! Verifies: OPS-one-collector-shown-per-signal G-30
+    //! Verifies: OPS-one-collector-shown-per-signal G-41
     let url = format!("http://127.0.0.1:{}", free_port());
     let served =
         Served::start_exporting(Fake::with(TWO), &stub().display().to_string(), &url).await;
@@ -4543,7 +4543,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_loopback_without() {
-    //! Verifies: API-daemon-exposes-app-ports G-42
+    //! Verifies: API-daemon-exposes-app-ports G-26
     for exposed in [true, false] {
         let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
         let (inside, host) = (free_port(), free_port());
@@ -4590,7 +4590,7 @@ async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_lo
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-on-request API-daemon-exposes-app-ports G-27
+    //! Verifies: API-host-browser-opened-on-request API-daemon-exposes-app-ports G-29
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -4702,7 +4702,7 @@ async fn ends(pid: &str, what: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
-    //! Verifies: API-vscode-runs-with-aliases G-28
+    //! Verifies: API-vscode-runs-with-aliases G-23
     let folder = std::env::temp_dir().join(format!("brood-api-unanswered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -4766,7 +4766,7 @@ async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
-    //! Verifies: API-vscode-runs-with-aliases G-28
+    //! Verifies: API-vscode-runs-with-aliases G-23
     let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -5071,7 +5071,7 @@ async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_the_forwards() {
-    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     fake.labels
@@ -5121,7 +5121,7 @@ async fn the_holder_holds_the_host_ports_its_label_names_and_shows_them_beside_t
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_the_collectors_port_as_a_host_port() {
-    //! Verifies: OPS-one-collector-shown-per-signal SEC-host-ports-allowed-per-start G-30
+    //! Verifies: OPS-one-collector-shown-per-signal SEC-host-ports-allowed-per-start G-41
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // The fake's container shares the test's loopback, so no collector listens there.
     let port = free_port();
@@ -5156,7 +5156,7 @@ async fn the_holder_holds_the_collectors_port_as_a_host_port() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_host_port_whose_listen_failed_leaves_the_workspaces_own_port_at_that_number_forwarded() {
-    //! Verifies: SEC-host-ports-allowed-per-start G-25
+    //! Verifies: SEC-host-ports-allowed-per-start G-27
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     // A process of the Workspace listens at the port first, so that the server's `Listen` fails
     // there and `WatchPorts` finds the process's port, which no listener of the server's holds
@@ -5224,7 +5224,7 @@ fn with_others() -> Fake {
     fake
 }
 
-// Verifies: API-foreign-containers-started-stopped-removed G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-38
 #[tokio::test(flavor = "multi_thread")]
 async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_running_one() {
     let fake = with_others();
@@ -5277,7 +5277,7 @@ async fn the_containers_brood_did_not_start_are_listed_with_the_count_of_each_ru
     );
 }
 
-// Verifies: API-foreign-containers-started-stopped-removed G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-38
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_missing() {
     let served = Served::start(with_others()).await;
@@ -5312,7 +5312,7 @@ async fn the_logs_of_a_foreign_container_follow_its_last_lines_and_any_other_is_
     }
 }
 
-// Verifies: API-foreign-containers-started-stopped-removed G-31
+// Verifies: API-foreign-containers-started-stopped-removed G-38
 #[tokio::test(flavor = "multi_thread")]
 async fn the_list_and_the_logs_of_containers_answer_no_method_that_could_change_one() {
     let served = Served::start(with_others()).await;
@@ -5450,7 +5450,7 @@ fn with_volumes_and_networks() -> Fake {
     fake
 }
 
-// Verifies: API-volumes-networks-watched-read-only G-32
+// Verifies: API-volumes-networks-watched-read-only G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() {
     let fake = with_volumes_and_networks();
@@ -5494,7 +5494,7 @@ async fn each_volume_is_listed_with_its_size_and_the_containers_that_mount_it() 
     );
 }
 
-// Verifies: API-volumes-networks-watched-read-only G-32
+// Verifies: API-volumes-networks-watched-read-only G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn each_network_is_listed_with_the_containers_that_join_it() {
     let fake = with_volumes_and_networks();
@@ -5525,7 +5525,7 @@ async fn each_network_is_listed_with_the_containers_that_join_it() {
     );
 }
 
-// Verifies: API-volumes-networks-watched-read-only G-32
+// Verifies: API-volumes-networks-watched-read-only G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_one() {
     let served = Served::start(with_volumes_and_networks()).await;
@@ -5539,7 +5539,7 @@ async fn the_volumes_and_networks_endpoints_answer_no_method_that_could_change_o
 }
 
 // Verifies: API-foreign-containers-started-stopped-removed API-volumes-networks-watched-read-only
-// Verifies: G-31 G-32
+// Verifies: G-38 G-39
 #[tokio::test(flavor = "multi_thread")]
 async fn the_lists_are_sorted_by_name_and_stay_still_when_the_engine_answers_in_another_order() {
     let fake = with_volumes_and_networks();
@@ -6085,7 +6085,7 @@ const SECOND: &str = "22222222-2222-4222-8222-222222222222";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_conversations_of_the_folder_are_listed_with_their_state() {
-    //! Verifies: API-conversations-listed-by-transcript G-36
+    //! Verifies: API-conversations-listed-by-transcript G-35
     let (home, transcripts, claude) = conversations("list");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     std::fs::write(transcripts.join(format!("{FIRST}.jsonl")), "{}\n").unwrap();

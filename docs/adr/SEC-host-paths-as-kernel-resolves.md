@@ -61,8 +61,8 @@ of the decision changes.
 
 The forces of the old ADR carry over:
 
-- **One Workspace is not trusted with another's files.** The specification's threats say so. G-34
-  and G-8 install from the copies into every Workspace.
+- **One Workspace is not trusted with another's files.** The specification's threats say so. G-30
+  installs from the copies into every Workspace.
 - **The Definition of a local folder is the user's own.** An agent in the Workspace may write it. So
   a mount of the home there is no proof that the user chose it.
 - **What a Workspace needs of the home is short.** It needs its own folder, the logins Brood gives,
@@ -73,7 +73,7 @@ The forces of the old ADR carry over:
   ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)).
 - **Refusals stand before the engine**
   ([SEC-host-access-asked-each-start §5](SEC-host-access-asked-each-start.md)).
-- **G-11 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
+- **G-9 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
 
 Three forces are new:
 
@@ -272,7 +272,7 @@ None.
   made once.
 - Positive: the folder a clone goes to, the start preview, and Brood's own folders name the path
   the kernel opens.
-- Positive: a folder that hangs gives a start's checks up within the start's budget (G-3, G-4).
+- Positive: a folder that hangs gives a start's checks up within the start's budget (G-5, G-6).
 - Positive: a relative `HOME` names no folder anywhere. Nothing works out a relative folder from
   it.
 - Negative / trade-offs: a source whose two readings differ is refused more often. A Definition

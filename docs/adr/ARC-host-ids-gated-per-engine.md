@@ -143,7 +143,7 @@ None.
 ## Consequences
 
 - Positive: a Workspace from a host folder writes into the folder and runs git there, whatever
-  the host user's UID, under Docker, rootful and rootless Podman, and Kiri (G-3, Q-4).
+  the host user's UID, under Docker, rootful and rootless Podman, and Kiri (G-5, Q-4).
 - Positive: Brood's own repository starts from its definition on a GitHub runner.
 - Positive: a pull request that breaks Q-4's checklist on any engine Q-4 names does not merge.
 - Negative / trade-offs: each host user gets a derived image of its own, even without Features

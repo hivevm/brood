@@ -27,25 +27,25 @@ assumption below, not yet evidence.
 
 ## Mission
 
-Let a team run many Dev Containers side by side and drive each one, and the coding agents inside
-it, from one CLI and UI.
+Let a team, and the agents it dispatches, run many Dev Containers side by side and drive each one,
+and the coding agents inside it, from one CLI and UI.
 
 ## Vision
 
 A team member, or a dispatching agent, opens Brood, sees every Workspace, and moves between them as
 easily as between tabs: a terminal, the files, and the running agent. Starting a Workspace is one
-command. A conversation with an agent goes on where the user is, in the UI, in a terminal, or on
-another device.
+command or one form. A conversation with an agent goes on where the user is, in the UI, in a
+terminal, or on another device.
 
-The same model runs on a laptop with Docker or Podman, and later on a remote host and on Kubernetes,
-without changing how a team works.
+The same model runs on a laptop with Docker, Podman, or Kiri, and later on a remote host and on
+Kubernetes, without changing how a team works.
 
 ## Strategy
 
 Brood reads `devcontainer.json` itself and starts the container through the Docker API, without
 Node.js and without another implementation of the Dev Container specification. It interprets a
-subset, accepts by name the few properties an ADR lists as not acted on, and refuses the rest by
-name; the subset grows with need.
+subset, Features from an OCI registry included, accepts by name the few properties an ADR lists as
+not acted on, and refuses the rest by name; the subset grows with need.
 
 It places a small Brood Server into each Workspace and drives it over gRPC through an Exec Tunnel.
 Terminals, files, processes and their Sessions, agents, tasks and launch configurations, and
@@ -70,139 +70,137 @@ Only a normalization renumbers them
 1. **G-1** — When a user runs `brood ping <container>` against a running Dev Container, the system
    shall place a Brood Server in it, complete the Handshake, and print the server version, the
    operating system, and the user the server runs as.
-2. **G-2** — When the Brood Server speaks another protocol version than the client, the client
-   shall abort before any other call with a message that names both versions.
-3. **G-3** — When a user runs `brood up <source>` with a local folder, or starts one in the UI,
-   the system shall start its Dev Container, as Brood interprets its `devcontainer.json`, as a
-   Workspace and report its name.
-4. **G-4** — When a user runs `brood up <source>` with a Git URL, or starts one in the UI, the
+2. **G-2** — When the Brood Server speaks another protocol version than the client, the client shall
+   abort before any other call with a message that names both versions.
+3. **G-3** — When Brood places or starts the Brood Server of a version, the system shall remove the
+   folders of other builds under `/opt/brood/` that no running Brood Server uses and that arrived
+   more than ten minutes before.
+4. **G-4** — When a client asks a Brood Server to read, write, or list a file, or to start, watch,
+   or stop a process, the server shall do so in its Workspace and report the result.
+5. **G-5** — When a user runs `brood up <source>` with a local folder, or starts one in the UI, the
+   system shall start its Dev Container, as Brood interprets its `devcontainer.json`, as a Workspace
+   and report its name.
+6. **G-6** — When a user runs `brood up <source>` with a Git URL, or starts one in the UI, the
    system shall clone the repository into a subfolder of the volume `dc-projects`, or of a host
    folder the user names at the start or in the settings, and start it as a Workspace.
-5. **G-5** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
+7. **G-7** — When the source is a Dev Container without NUC, the system shall start it as a
+   Workspace, place its Brood Server, and drive it and Claude Code in it all the same.
+8. **G-8** — When several Workspaces are up, `brood ls` shall list each with its name, source, and
    state, and `brood use <name>` shall make one the current Workspace for later commands.
-6. **G-6** — When a user runs `brood shell`, the system shall open an interactive terminal in the
-   current Workspace through its Brood Server.
-7. **G-7** — When a client asks a Brood Server to read, write, or list a file, or to start, watch,
-   or stop a process, the server shall do so in its Workspace and report the result.
-8. **G-8** — When a user starts Claude Code in a Workspace, the system shall run it interactively in
-   a terminal or headless with a prompt, and report the headless result. `brood up` shall install
-   Claude Code where the Workspace has none, unless the user declines it, and start the Workspace
-   also where that fails.
-9. **G-9** — When the source is a Dev Container without NUC, the system shall provide G-1 to G-8
-   all the same.
-10. **G-10** — When a user opens the UI, it shall show every Workspace and let the user switch
-    between them and drive each as the CLI does.
-11. **G-11** — When a `devcontainer.json` uses a property or a run argument Brood does not
-    interpret, `brood up` shall refuse to start it and name each such one. One an accepted ADR lists
-    as accepted and not acted on shall start, and `brood up` shall name it. So shall a mount of the
-    engine's socket, which Brood leaves out.
-12. **G-12** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall
-    keep the Session's terminal or process running in its Workspace and send it no signal.
-13. **G-13** — When a user runs `brood sessions`, the system shall list each Session of the current
-    Workspace with its id, command, and state. When the user attaches to one, by `brood attach` or
-    in the UI, the system shall send its output since the last attach, up to the bound an ADR
-    sets, and let the user drive it as before.
-14. **G-14** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
-    remove its container with every Session and keep its clone. Where Sessions run, it shall ask
-    first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
-15. **G-15** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
-    its process group a signal without attaching to it. It shall send `SIGTERM` unless the user
-    names another, and from the UI `SIGHUP` to a login shell, which ignores `SIGTERM`.
-16. **G-16** — When a client watches a Session, the system shall send it the Session's output as it
-    comes, without its input reaching the Session and without taking the Session over from the
-    client that writes.
-17. **G-17** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
-    attach to the same Session again within 30 seconds, or detach with a status of its own.
-18. **G-18** — When a process in a running Workspace listens on a TCP port, or binds a UDP port
-    outside the container's ephemeral range, the system shall serve it on the host's loopback,
-    under the attributes `portsAttributes` gives it, unless its `onAutoForward` is `ignore` or the
-    Workspace runs on the host's network.
-19. **G-19** — When `brood` ends, the forwards of every running Workspace shall stay served by a
-    `brood daemon` until the Workspace stops or the daemon is stopped.
-20. **G-20** — When Brood places or starts the Brood Server of a version, the system shall remove
-    the folders of other builds under `/opt/brood/` that no running Brood Server uses and that
-    arrived more than ten minutes before.
-21. **G-21** — When a `devcontainer.json` builds its image from a Dockerfile, or names run
-    arguments an accepted ADR lists, `brood up` shall build the image, start later Workspaces from
-    it while what it is built from is unchanged, and start the container with those arguments.
-22. **G-22** — When a `devcontainer.json` names lifecycle commands, `brood up` shall run
+9. **G-9** — When a `devcontainer.json` uses a property or a run argument Brood does not interpret,
+   `brood up` shall refuse to start it and name each such one. One an accepted ADR lists as accepted
+   and not acted on shall start, and `brood up` shall name it. So shall a mount of the engine's
+   socket, which Brood leaves out.
+10. **G-10** — When a `devcontainer.json` builds its image from a Dockerfile, names Features, or
+    names run arguments an accepted ADR lists, `brood up` shall build the image, install the
+    Features into it, start later Workspaces from it while what it is built from is unchanged, and
+    start the container with those arguments.
+11. **G-11** — When a `devcontainer.json` names lifecycle commands, `brood up` shall run
     `initializeCommand` on the host before the container is created or started, for a Git URL only
     when the user allows it, `onCreateCommand` and `postCreateCommand` once per container, and
     `postStartCommand` on each start, and report the output of each as it comes.
-23. **G-23** — When the run arguments of a `devcontainer.json` limit memory or CPUs, the system
-    shall start the container under those limits. When its `hostRequirements` ask for more CPUs
-    or memory than the engine offers, `brood up` shall name the shortfall and start the Workspace.
-24. **G-24** — When `remoteEnv` names `${containerEnv:<name>}`, the processes the Brood Server
+12. **G-12** — When the run arguments of a `devcontainer.json` limit memory or CPUs, the system
+    shall start the container under those limits. When its `hostRequirements` ask for more CPUs or
+    memory than the engine offers, `brood up` shall name the shortfall and start the Workspace.
+13. **G-13** — When `remoteEnv` names `${containerEnv:<name>}`, the processes the Brood Server
     starts shall see the value of that variable in the container's environment, or its default.
-25. **G-25** — When a local folder's `devcontainer.json`, or the user, names a port of the host's
-    loopback, a process in the Workspace shall reach it at the same port of the container's
-    loopback, through the Exec Tunnel.
-26. **G-26** — When the user, or a local folder's `devcontainer.json`, asks for the host's display
-    on a Linux host with Wayland or a local X11 display, a graphical program in the Workspace
-    shall show its windows there. Without that ask, the Workspace shall get no display.
-27. **G-27** — When a forwarded port's attributes ask to open a browser, or the output of a launch
-    configuration matches its `serverReadyAction`, the system shall open the URL in the host's
-    browser.
-28. **G-28** — When a user runs `brood task <label>` or `brood launch <name>`, or picks one in the
-    UI, the system shall run the Workspace's VS Code task or launch configuration in it as a
-    process Session, without a debugger.
-29. **G-29** — When a user runs `brood stats` or opens the UI, the system shall show each running
-    Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what
-    Brood's own processes use.
-30. **G-30** — When `brood serve` names a collector, by its flag, a variable, or the settings, it
-    shall send its own and its Workspaces' metrics, logs, and traces to it over OTLP, take up a
-    change of the settings while it runs, show whether each signal arrives, and serve on without
-    an error while the collector is out of reach. `OTEL_SDK_DISABLED=true` turns the export off,
-    whatever names the collector.
-31. **G-31** — When a user opens the UI, it shall list each container of the engine that Brood
-    did not start, stopped ones included, with its state, its ports, its use of CPU and memory,
-    and its logs. When the user asks there to start, stop, or remove one and confirms it, the
-    system shall do so. It shall remove only a stopped one and keep its volumes. Where the engine
-    itself removes one once it stops, the UI shall say before the stop what is lost.
-32. **G-32** — When a user opens the UI, it shall list each volume and network of the engine with
-    the containers that use it and the size of each volume, and offer no control that changes it.
-33. **G-33** — When a user runs `brood stop <name>` or stops a Workspace in the UI, the system shall
+14. **G-14** — When a user runs `brood stop <name>` or stops a Workspace in the UI, the system shall
     stop its container with every Session and keep the container. Where Sessions run, it shall ask
     first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
-34. **G-34** — When a user starts a new Workspace, the system shall give it the login of Claude
+15. **G-15** — When a user runs `brood rebuild <name>` or rebuilds a Workspace in the UI, the system
+    shall replace its container with a new one of its Definition as it is now, and keep its source.
+    It shall keep the choices the Workspace was started with, its logins, display, git
+    configuration, and Claude Code's data, unless the user names another at the rebuild. Where the
+    Definition is refused or the build fails, the old container shall stay as it was. Where Sessions
+    run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless the user passes
+    `--force`.
+16. **G-16** — When a user runs `brood rm <name>` or removes a Workspace in the UI, the system shall
+    remove its container with every Session and keep its clone. Where Sessions run, it shall ask
+    first on a terminal or in the UI, and refuse elsewhere, unless the user passes `--force`.
+17. **G-17** — When a user runs `brood shell`, the system shall open an interactive terminal in the
+    current Workspace through its Brood Server.
+18. **G-18** — When a client detaches from a Session, or its Exec Tunnel ends, the system shall keep
+    the Session's terminal or process running in its Workspace and send it no signal.
+19. **G-19** — When a user runs `brood sessions`, the system shall list each Session of the current
+    Workspace with its id, command, and state. When the user attaches to one, by `brood attach` or
+    in the UI, the system shall send its output since the last attach, up to the bound an ADR sets,
+    and let the user drive it as before.
+20. **G-20** — When a client watches a Session, the system shall send it the Session's output as it
+    comes, without its input reaching the Session and without taking the Session over from the
+    client that writes.
+21. **G-21** — When the Exec Tunnel of a client attached to a Session breaks, the client shall
+    attach to the same Session again within 30 seconds, or detach with a status of its own.
+22. **G-22** — When a user runs `brood kill <id>` or ends a Session in the UI, the system shall send
+    its process group a signal without attaching to it. It shall send `SIGTERM` unless the user
+    names another, and from the UI `SIGHUP` to a login shell, which ignores `SIGTERM`.
+23. **G-23** — When a user runs `brood task <label>` or `brood launch <name>`, or picks one in the
+    UI, the system shall run the Workspace's VS Code task or launch configuration in it as a process
+    Session, without a debugger.
+24. **G-24** — When a process in a running Workspace listens on a TCP port, or binds a UDP port
+    outside the container's ephemeral range, the system shall serve it on the host's loopback, under
+    the attributes `portsAttributes` gives it, unless its `onAutoForward` is `ignore` or the
+    Workspace runs on the host's network.
+25. **G-25** — When `brood` ends, the forwards of every running Workspace shall stay served by a
+    `brood daemon` until the Workspace stops or the daemon is stopped.
+26. **G-26** — When a Workspace's Definition names an `appPort` with a host address, the system
+    shall serve that port on that address, a Git URL's only where the user allows it.
+27. **G-27** — When a local folder's `devcontainer.json`, or the user, names a port of the host's
+    loopback, a process in the Workspace shall reach it at the same port of the container's
+    loopback, through the Exec Tunnel.
+28. **G-28** — When the user, or a local folder's `devcontainer.json`, asks for the host's display
+    on a Linux host with Wayland or a local X11 display, a graphical program in the Workspace shall
+    show its windows there. Without that ask, the Workspace shall get no display.
+29. **G-29** — When a forwarded port's attributes ask to open a browser, or the output of a launch
+    configuration matches its `serverReadyAction`, the system shall open the URL in the host's
+    browser.
+30. **G-30** — When a user starts a new Workspace, the system shall give it the login of Claude
     Code, that of `gh`, both, or none, each from the host or not at all, as the user chooses in the
     settings, or at the start by the CLI or the API, and for `gh` in the start form of the UI. A
     mount of the Definition at their place gives way, and the system shall say so. It shall install
     `gh` and Claude Code where the Workspace has none, unless the user says otherwise, whichever
     logins it gets. It shall start the Workspace also where that fails. Without a choice, a local
-    folder gets the default of the settings, and for `gh` that default may follow whether the
-    folder has a GitHub remote. A Git URL gets none, unless the user listed its source as trusted
-    and Brood made and recorded the clone. Under a rootful engine, a Workspace whose remote user is
-    root gets no login of Claude Code, and the system shall say why and how to get it.
-35. **G-35** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
+    folder gets the default of the settings, and for `gh` that default may follow whether the folder
+    has a GitHub remote. A Git URL gets none, unless the user listed its source as trusted and Brood
+    made and recorded the clone. Under a rootful engine, a Workspace whose remote user is root gets
+    no login of Claude Code, and the system shall say why and how to get it.
+31. **G-31** — When a user starts a new Workspace, the system shall give it a git configuration, the
+    host's, that of a git profile, or none, as the user chooses in the settings or at the start. The
+    Workspace shall read it and never change it. Where it gets the login of `gh`, git shall use that
+    login for GitHub.
+32. **G-32** — When a Workspace gets the host's login of Claude Code, it shall share that login with
+    the host and the other Workspaces, keep its conversations and data in a folder of its own on the
+    host, and read the user's settings of Claude Code without changing them. A rebuild shall keep
+    that folder. When a user removes a Workspace, the system shall ask whether to keep it.
+33. **G-33** — When a user starts Claude Code in a Workspace, the system shall run it interactively
+    in a terminal or headless with a prompt, and report the headless result.
+34. **G-34** — When a user chats with Claude Code in the UI, the system shall keep one Claude Code
     running for the conversation, pass each prompt to it, show its answers and the tools it uses,
     and pass on each permission it asks for. It shall run on when the page closes.
-36. **G-36** — When a user opens the conversations of a Workspace, the system shall list those of
+35. **G-35** — When a user opens the conversations of a Workspace, the system shall list those of
     its folder with their state, let the user go on with one that ended, and offer a copy of any
     other. In the conversation the chat shows, the user can jump to each of their own prompts.
-37. **G-37** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
-    start by either. An option given at the start shall win over it. A change of the telemetry
-    settings shall hold for a running `brood serve` within 10 seconds.
-38. **G-38** — When a user runs `brood rebuild <name>` or rebuilds a Workspace in the UI, the system
-    shall replace its container with a new one of its Definition as it is now, and keep its source.
-    It shall keep the choices the Workspace was started with, its logins, display, git
-    configuration, and Claude Code's data, unless the user names another at the rebuild.
-    Where the Definition is refused or the build fails, the old container shall stay as it was.
-    Where Sessions run, it shall ask first on a terminal or in the UI, and refuse elsewhere, unless
-    the user passes `--force`.
-39. **G-39** — When telemetry is on, each new container shall get the variables by which its
-    software, Claude Code included, sends to the same collector as `brood serve`, a collector on
-    the host's loopback included. Otherwise it shall get none of them.
-40. **G-40** — When a user starts a new Workspace, the system shall give it a git configuration,
-    the host's, that of a git profile, or none, as the user chooses in the settings or at the
-    start. The Workspace shall read it and never change it. Where it gets the login of `gh`, git
-    shall use that login for GitHub.
-41. **G-41** — When a Workspace gets the host's login of Claude Code, it shall share that login
-    with the host and the other Workspaces, keep its conversations and data in a folder of its own
-    on the host, and read the user's settings of Claude Code without changing them. A rebuild shall
-    keep that folder. When a user removes a Workspace, the system shall ask whether to keep it.
-42. **G-42** — When a Workspace's Definition names an `appPort` with a host address, the system
-    shall serve that port on that address, a Git URL's only where the user allows it.
+36. **G-36** — When a user opens the UI, it shall show every Workspace and let the user switch
+    between them and drive each as the CLI does.
+37. **G-37** — When a user runs `brood stats` or opens the UI, the system shall show each running
+    Workspace's use of CPU, memory, processes, and I/O, the peaks of one Workspace, and what Brood's
+    own processes use.
+38. **G-38** — When a user opens the UI, it shall list each container of the engine that Brood did
+    not start, stopped ones included, with its state, its ports, its use of CPU and memory, and its
+    logs. When the user asks there to start, stop, or remove one and confirms it, the system shall
+    do so. It shall remove only a stopped one and keep its volumes. Where the engine itself removes
+    one once it stops, the UI shall say before the stop what is lost.
+39. **G-39** — When a user opens the UI, it shall list each volume and network of the engine with
+    the containers that use it and the size of each volume, and offer no control that changes it.
+40. **G-40** — When a user changes a setting, by the CLI or in the UI, it shall hold for the next
+    start by either. An option given at the start shall win over it.
+41. **G-41** — When `brood serve` names a collector, by its flag, a variable, or the settings, it
+    shall send its own and its Workspaces' metrics, logs, and traces to it over OTLP, take up a
+    change of the settings within 10 seconds while it runs, show whether each signal arrives, and
+    serve on without an error while the collector is out of reach. `OTEL_SDK_DISABLED=true` turns
+    the export off, whatever names the collector.
+42. **G-42** — When telemetry is on, each new container shall get the variables by which its
+    software, Claude Code included, sends to the same collector as `brood serve`, a collector on the
+    host's loopback included. Otherwise it shall get none of them.
 
 ## Quality Goals
 
@@ -222,11 +220,14 @@ from the threats below.
   (`crates/brood-core/src/workspace.rs`) that finds the socket's mount left out where a Definition
   asks for it, and by a test (`crates/brood-client/tests/forward.rs`) that finds a host port refused
   where a fake daemon answers, at `Listen` and before a connection is joined.
-- **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under
-  2 seconds, the first upload of the Brood Server included. Measured by the integration test in
-  CI on Linux.
-- **Q-3** — Robustness of the Exec Tunnel: one tunnel carries 1,000 sequential calls and a
-  10-minute idle period without an error or a reconnect. Measured by an integration test.
+- **Q-2** — Responsiveness: `brood ping` against a running container prints its result in under 2
+  seconds, the first upload of the Brood Server included. Measured by a test
+  (`crates/brood-cli/tests/exec_tunnel.rs`) in CI on Linux.
+- **Q-3** — Robustness of the Exec Tunnel: one tunnel carries 1,000 sequential calls and a 10-minute
+  idle period without an error or a reconnect. Measured by a test
+  (`crates/brood-cli/tests/exec_tunnel.rs`) of 1,000 calls on one tunnel and by a test
+  (`crates/brood-cli/tests/idle_tunnel.rs`) of the idle period, which CI runs weekly and on a change
+  of the tunnel's code.
 - **Q-4** — Portability: the same `brood` works with Docker, rootful and rootless Podman, and
   Kiri on Linux hosts on x86_64, against Linux containers on x86_64. Measured by the CI matrix.
   The Brood Server is also built for aarch64 containers, which no test measures.
@@ -257,10 +258,10 @@ What this project explicitly does not try to do.
   host's loopback to the one user who holds its token.
 - A complete implementation of the Dev Container specification: Brood interprets the subset its
   Workspaces need, accepts by name what an ADR lists as not acted on, and refuses everything else by
-  name (G-11).
+  name (G-9).
 - A container runtime or orchestrator: Brood drives the engine a host already runs. It starts,
   stops, or removes a container it did not start only one at a time, when the user confirms it
-  (G-31).
+  (G-38), and changes no volume or network of the engine (G-39).
 - Taking over a container Brood did not start as a Workspace, such as a Dev Container of VS Code.
 
 ## Constraints
@@ -276,8 +277,9 @@ rediscovered as a rejected alternative in an ADR.
 - No Node.js and no other implementation of the Dev Container specification on the host: Brood
   reads `devcontainer.json` itself.
 - NUC's Dev Container rules bind the Workspaces Brood starts: no host daemon in the container
-  ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)) and one path per
-  project ([NUC-container-hides-host-daemon §5](adr/NUC-container-hides-host-daemon.md)).
+  ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)), Features pinned by
+  a lockfile ([NUC-container-hides-host-daemon §3](adr/NUC-container-hides-host-daemon.md)), and one
+  path per project ([NUC-container-hides-host-daemon §5](adr/NUC-container-hides-host-daemon.md)).
 - Team: one maintainer with coding agents. GitHub hosts the code and CI.
 
 ## Threats & Forbidden Actions
@@ -289,7 +291,7 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
 - **Assets:**
   - the host's container daemon, which is root-equivalent on the host;
   - the credentials of the agents and of git, such as `~/.claude` and the `gh` token;
-  - the source code and the branches of each Workspace;
+  - the source code, the branches, and the conversations of the agents of each Workspace;
   - the files and the environment of the host beyond what a Workspace is given.
 - **Actors and trust boundaries:**
   - The boundary runs between the host and each Workspace. `brood` on the host holds the
@@ -319,6 +321,8 @@ exist for an agent. One a test can decide is restated as a `Q-n`, so that it is 
   for one beyond the host's loopback.
 - The system shall never push a branch or act on GitHub for a Workspace without the user's
   instruction.
+- The system shall never start, stop, or remove a container it did not start without the user's
+  confirmation, nor change a volume or network of the engine (G-38, G-39).
 
 ## Assumptions
 
@@ -330,11 +334,12 @@ maintained.
 - A team runs up to about ten Workspaces at once on one host.
 - Every Workspace is a Linux container whose architecture is x86_64 or aarch64, and `docker exec`
   into it works for its remote user.
-- The Dev Container JSON reference stays stable enough that the subset Brood interprets serves
-  the definitions teams use, and grows one property at a time.
+- The Dev Container JSON reference stays stable enough that the subset Brood interprets, Features
+  included, serves the definitions teams use, and grows one property at a time.
 - The Docker-compatible APIs of Podman and Kiri cover the calls Brood needs, as Q-4 measures:
-  building an image, creating and starting a container, upload into it, exec with attached standard
-  streams, and listing containers, volumes, and networks.
+  building an image and committing a container to one, creating and starting a container, upload
+  into it, exec with attached standard streams, reading a container's use and logs, and listing
+  containers, volumes, and networks.
 - gRPC over the standard streams of `docker exec` carries a long-lived session reliably, as Q-3
   measures.
 - Claude Code keeps what the chat relies on, though its documentation does not cover all of it: the

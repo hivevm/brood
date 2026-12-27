@@ -8,7 +8,7 @@
 ## Context
 
 `brood ls` lists the Workspaces with their name, source, and state, and `brood use` makes one
-current for the commands that follow (G-5). The UI shows every Workspace (G-10). Brood therefore
+current for the commands that follow (G-8). The UI shows every Workspace (G-36). Brood therefore
 needs to know which containers are Workspaces, and which one the user chose.
 
 Brood creates each Workspace's container itself

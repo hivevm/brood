@@ -8,7 +8,7 @@
 ## Context
 
 A user of the web UI starts a Workspace from a folder of the host, or clones a Git URL into one
-(G-3, G-4, G-10). The form takes the folder as typed text, so the user has to know its absolute
+(G-5, G-6, G-36). The form takes the folder as typed text, so the user has to know its absolute
 path. The maintainer asked for a chooser.
 
 Forces:

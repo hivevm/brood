@@ -7,7 +7,7 @@
 
 ## Context
 
-A Workspace is a Dev Container whose definition is a `devcontainer.json` (G-3). The Dev Container
+A Workspace is a Dev Container whose definition is a `devcontainer.json` (G-5). The Dev Container
 specification defines that file. Its reference implementation is the `devcontainer` CLI of the Dev
 Containers project, a Node.js program. VS Code and Codespaces each carry their own
 implementation.
@@ -19,7 +19,7 @@ and creating a container with mounts, a user, and environment variables are call
 
 The specification is large: Features, Dockerfiles, Compose, lifecycle commands, port forwarding,
 and run arguments. Brood interprets the subset its Workspaces need. It accepts by name the few
-properties an ADR lists as not acted on, and refuses every other one (G-11, *Non-Goals*). This
+properties an ADR lists as not acted on, and refuses every other one (G-9, *Non-Goals*). This
 ADR holds the whole list of that subset. Where another ADR decides how Brood acts on a property,
 the list links it.
 
@@ -36,7 +36,7 @@ not get it behaves unlike the same Feature in VS Code.
 is fetched and built.
 
 A Workspace that starts while silently ignoring part of its definition behaves unlike the same
-definition in VS Code. Its user finds out only when something is missing (G-11).
+definition in VS Code. Its user finds out only when something is missing (G-9).
 
 Other accepted ADRs decide how Brood acts on a property they add: `runArgs`, `build`, the
 lifecycle commands, the forwarded ports, `appPort`, and `hostRequirements`. Each is reviewed and
