@@ -1400,7 +1400,7 @@ pub(crate) async fn final_plan<B: Backend>(
 
 /// What an existing container keeps of what a start would give a new one, once `reconcile` found
 /// that nothing of it refuses the start.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Reconciled {
     /// The logins it has; `None` where a brood before the label made it.
     pub logins: Option<Logins>,
@@ -8735,6 +8735,20 @@ pub(crate) mod tests {
             Some(PathBuf::from(&planned.source))
         );
         assert_eq!(preview.name.unwrap(), planned.name);
+    }
+
+    // Verifies: ARC-workspace-paths-and-clone-targets API-host-folder-reads-bounded
+    #[test]
+    fn a_folder_named_by_its_text_keeps_the_name_of_its_link_and_has_no_folder() {
+        use crate::start_steps::{Source, named};
+        let real = folder("named-by-text", "real", IMAGE);
+        let link = real.parent().unwrap().join("link");
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let named = named(Source::Text(&link));
+        assert_eq!(named.name.unwrap(), "link");
+        assert_eq!(named.folder.unwrap(), None);
+        assert_eq!(named.into, None);
     }
 
     #[tokio::test]

@@ -577,7 +577,7 @@ link that would answer can be missing as well.
 |--------|-----|
 | `400` | The path is relative. |
 | `403` | The user of `brood serve` may not read the folder. |
-| `404` | Nothing is at the path, or no folder. |
+| `404` | Nothing is at the path, or no folder; or no `path` is given, and `HOME` names no absolute folder. |
 | `500` | The folder could not be read for another reason. |
 | `504` | The folder did not answer within 10 seconds, such as one on a network mount, or was not read, since 16 reads of folders had not answered yet. |
 
@@ -599,11 +599,12 @@ from its first component on, and a `..` after a link leads where the system foll
 `/home/me/x` is a link to `/data/x`, `/home/me/x/../new` is `/data/new`. A folder that does not
 exist yet is named by its part that exists, resolved so, and the rest as written, a `..` in it
 taken away with the name before it, since the start makes it there: `/home/me/new` is
-`/var/home/me/new`. A relative folder, which a start refuses, is named from the working folder of
-`brood serve`. `intoFromSetting` says whether the
+`/var/home/me/new`. A relative folder, which a start refuses, is named by its text alone, without
+a read of the host: its name is its last part as written. `intoFromSetting` says whether the
 setting `start.cloneInto` gave `into`, which it does only where the query names no `into`.
-`name` is the name of the Workspace: the repository's name for a Git URL, the folder's name for a
-folder, the one its links lead to. It is `null` where the start would refuse the name.
+`name` is the name of the Workspace: the repository's name for a Git URL, and for a folder its
+name: for an absolute one the name of the folder its links lead to, for a relative one its last
+part as written. It is `null` where the start would refuse the name.
 `clonesTo` is the folder of the clone on the host, which the Workspace names as its source, or
 `null` for a clone in the volume and for a folder. Where the setting gave `into` and the volume
 holds the URL's clone already, the start keeps that clone, which the preview does not see.

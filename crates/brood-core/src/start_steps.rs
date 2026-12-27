@@ -68,10 +68,13 @@ pub struct Started {
     pub with_gh: bool,
 }
 
-/// A source as a start takes it, for `named`: a local folder, or a Git URL cloned into the host
-/// folder `into` or, without one, into the volume.
+/// A source as a start takes it, for `named`: a local folder, a folder named by its text alone, or
+/// a Git URL cloned into the host folder `into` or, without one, into the volume.
 pub enum Source<'a> {
     Folder(&'a Path),
+    /// A folder named by its last part as written, without a read of the host: the preview's
+    /// relative folder, which a start of the API refuses.
+    Text(&'a Path),
     Url {
         url: &'a str,
         into: Option<&'a Path>,
@@ -94,7 +97,8 @@ pub struct Named {
 }
 
 /// The folder and the name that a start of `source` records, read on the host as the start reads
-/// them: the one function of both the start and its preview. A caller bounds the read.
+/// them: the one function of both the start and its preview. A caller bounds the read; `Text`
+/// reads nothing.
 pub fn named(source: Source<'_>) -> Named {
     match source {
         Source::Folder(folder) => {
@@ -107,6 +111,11 @@ pub fn named(source: Source<'_>) -> Named {
                 folder: source.map(Some),
             }
         }
+        Source::Text(folder) => Named {
+            into: None,
+            name: workspace::name_of_folder(folder),
+            folder: Ok(None),
+        },
         Source::Url { url, into } => {
             let into = into.map(crate::git::host_parent);
             let name = crate::git::repo_name(url);

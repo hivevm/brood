@@ -154,8 +154,9 @@ The seven crates and the edges allowed between them are
   [SEC-engine-socket-kept-out](adr/SEC-engine-socket-kept-out.md)). Its module `settings` reads and
   writes the user's settings, which give a start its defaults
   ([API-settings-file-with-program-keys](adr/API-settings-file-with-program-keys.md)). Its module
-  `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, and
-  counts a relative or empty variable as unset, and its module `paths` alone resolves a host path,
+  `xdg` finds the host's folders from `HOME` and the XDG variables for every other module, those
+  of `brood-api` and `brood-cli` included, and counts a relative or empty variable as unset, and
+  its module `paths` alone resolves a host path,
   by the kernel's reading and by the text's: a source an engine binds is judged by both, and a path
   Brood opens or names itself reads as the kernel resolves it
   ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Its module
@@ -223,7 +224,8 @@ The seven crates and the edges allowed between them are
   answers a login ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its module
   `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, by `start_steps::named` of `brood-core`, which the start names them
-  by too, so that the start form of the page works out none of them; without an answer, the page
+  by too, a relative folder, which a start refuses, by its text alone and without a read, so that
+  the start form of the page works out none of them; without an answer, the page
   takes the source from the start's `done`
   ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). Its module
   `conversations` lists a Workspace's conversations with Claude Code and passes their transcripts

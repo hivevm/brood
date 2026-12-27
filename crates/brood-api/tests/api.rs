@@ -2544,6 +2544,40 @@ async fn a_preview_names_the_folder_a_start_of_a_local_folder_records_through_a_
     }
 }
 
+// Verifies: API-host-folder-reads-bounded ARC-workspace-paths-and-clone-targets
+#[tokio::test(flavor = "multi_thread")]
+async fn a_preview_names_a_relative_folder_by_its_text_without_a_read() {
+    let root = scratch().join("preview-of-a-relative-folder");
+    let real = root.join("real-folder");
+    std::fs::create_dir_all(&real).unwrap();
+    let link = root.join("link-to-it");
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    // The link as a relative path from the working folder of `brood serve`, which is the test's.
+    let up = std::env::current_dir().unwrap().components().count() - 1;
+    let relative = format!(
+        "{}{}",
+        "../".repeat(up),
+        link.display().to_string().trim_start_matches('/')
+    );
+    assert!(std::path::Path::new(&relative).is_dir(), "{relative}");
+    let served = Served::start(Fake::default()).await;
+    let (status, body) = served
+        .send(
+            "GET",
+            &format!(
+                "/api/v1/start/preview?source={}",
+                relative.replace('/', "%2F")
+            ),
+        )
+        .await;
+    let answer: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(status, 200, "{answer}");
+    // A read would follow the link and give the name of the folder it leads to.
+    assert_eq!(answer["name"], "link-to-it", "{answer}");
+    assert_eq!(answer["folder"], serde_json::Value::Null, "{answer}");
+}
+
 /// The bound a test gives a folder it holds, and what a start, a clone, or the start preview may
 /// take beyond it: far below the bound of 10 seconds that holds for every other folder.
 const HELD_FOR: Duration = Duration::from_millis(20);
@@ -5834,6 +5868,29 @@ async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
         assert_eq!(body["path"], home.display().to_string());
         let folders = body["folders"].as_array().unwrap();
         assert!(folders.contains(&"src".into()), "{body}");
+    }
+}
+
+// Verifies: API-host-folders-listed-by-name SEC-host-paths-as-kernel-resolves
+#[tokio::test(flavor = "multi_thread")]
+async fn an_empty_or_relative_home_is_no_home_to_list() {
+    for home in ["", "relative"] {
+        let served = Served::start_at(
+            Fake::with(TWO),
+            &stub().display().to_string(),
+            false,
+            None,
+            std::path::Path::new(home),
+        )
+        .await;
+        let (status, body) = served.send("GET", "/api/v1/host/folders").await;
+        let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(status, 404, "{home:?}: {body}");
+        assert_eq!(
+            body["error"],
+            brood_core::xdg::missing("HOME"),
+            "{home:?}: {body}"
+        );
     }
 }
 

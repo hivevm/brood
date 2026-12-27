@@ -1,7 +1,7 @@
 //! The host's folders that Brood finds from `HOME` and the XDG variables, each by one rule: a
 //! variable names a folder only where it names an absolute path, and a relative or empty one counts
-//! as unset (SEC-host-paths-as-kernel-resolves §2). Every module of `brood-core` finds these
-//! folders here.
+//! as unset (SEC-host-paths-as-kernel-resolves §2). Every module of `brood-core`, `brood-api`, and
+//! `brood-cli` finds these folders here.
 
 use std::path::PathBuf;
 
@@ -45,9 +45,12 @@ pub fn runtime(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     absolute(env, "XDG_RUNTIME_DIR")
 }
 
-/// Why the host has no folder of the kind the XDG variable `name` names: the words a refusal names
-/// it by.
+/// Why the host has no folder of the kind the XDG variable `name` names, or no home where `name`
+/// is `HOME`: the words a refusal names it by.
 pub fn missing(name: &str) -> String {
+    if name == "HOME" {
+        return "HOME names no absolute folder".into();
+    }
     format!("neither {name} nor HOME names an absolute folder")
 }
 
@@ -123,5 +126,14 @@ mod tests {
                 .collect();
             assert_eq!(found(runtime, &vars), want, "{vars:?}");
         }
+    }
+
+    #[test]
+    fn a_missing_home_is_named_once() {
+        assert_eq!(missing("HOME"), "HOME names no absolute folder");
+        assert_eq!(
+            missing("XDG_STATE_HOME"),
+            "neither XDG_STATE_HOME nor HOME names an absolute folder"
+        );
     }
 }
