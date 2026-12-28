@@ -1,5 +1,5 @@
 //! The logins a Workspace gets: the configuration folders of Claude Code and of `gh`, the host's
-//! own, or none (SEC-logins-host-or-none). They take the place of what the
+//! own, or none (SEC-logins-host-or-none-chosen). They take the place of what the
 //! Definition mounts for them.
 
 use std::path::{Path, PathBuf};
@@ -129,7 +129,7 @@ fn host_login(login: Login, env: &dyn Fn(&str) -> Option<String>) -> Result<Path
 /// It takes each mount out of `definition` that binds a login folder of the host, or that lies
 /// where a login goes, and names it. Refuses, before any call to the engine, what would leave the
 /// Workspace without a login it is given. What remains that reaches a login, Brood's own folders
-/// included, the home's rule refused before (SEC-host-paths-as-kernel-resolves §1 to §4).
+/// included, the home's rule refused before (SEC-home-via-workspace-and-logins §1 to §4).
 pub fn apply(
     definition: &mut Definition,
     env: &dyn Fn(&str) -> Option<String>,
@@ -324,7 +324,7 @@ fn login_mount(source: &Path, target: String) -> Mount {
 impl Login {
     /// The variables in which its program takes a login, which a Definition may not read from the
     /// host by `${localEnv:...}` where that login is withheld
-    /// (SEC-logins-host-or-none §4).
+    /// (SEC-logins-host-or-none-chosen §4).
     pub fn token_variables(self) -> &'static [&'static str] {
         match self {
             Self::Claude => &[
@@ -367,7 +367,7 @@ pub(crate) fn candidate_folders(
 
 #[cfg(test)]
 pub(crate) mod tests {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     use super::*;
     use std::collections::{BTreeMap, HashMap};
 
@@ -540,7 +540,7 @@ pub(crate) mod tests {
         assert!(d.mounts.is_empty() && shared.replaced[0].contains("login at /cfg"));
     }
 
-    // Verifies: SEC-logins-host-or-none
+    // Verifies: SEC-logins-host-or-none-chosen
     #[test]
     fn ghs_hosts_file_lies_where_the_definition_mounts_its_folder_and_takes_that_place() {
         let gh = "/nonexistent/home/u/.config/gh";

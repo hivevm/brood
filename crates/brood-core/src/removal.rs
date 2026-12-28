@@ -360,7 +360,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    // Verifies: SEC-host-display-for-workspace G-28
+    // Verifies: SEC-host-display-only-where-asked G-28
     #[tokio::test]
     async fn the_display_cookie_goes_from_the_state_folder_of_the_env_closure() {
         let root = scratch("cookie");

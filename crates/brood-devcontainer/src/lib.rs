@@ -110,7 +110,7 @@ pub struct Definition {
     /// The ports of `appPort`, forwarded as `forwardPorts` (API-daemon-exposes-app-ports §13).
     pub app_ports: Vec<AppPort>,
     /// What `customizations.brood` asks: the host's ports and display
-    /// (SEC-host-ports-allowed-per-start §3, SEC-host-display-for-workspace §1).
+    /// (SEC-host-ports-allowed-per-start §3, SEC-host-display-only-where-asked §1).
     pub brood: BroodCustomizations,
     /// The CPUs and memory `hostRequirements` asks of the host
     /// (API-host-requirements-checked-not-enforced §1).

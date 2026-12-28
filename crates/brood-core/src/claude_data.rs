@@ -369,7 +369,7 @@ fn base_entries(host: &Path) -> Result<Vec<String>, CoreError> {
 }
 
 /// The names of the top-level entries of the host's folder `host`, each with whether it is a
-/// symbolic link. Nothing else of them is read (§6; SEC-logins-host-or-none §10).
+/// symbolic link. Nothing else of them is read (§6; SEC-logins-host-or-none-chosen §10).
 fn names(host: &Path) -> Result<Vec<(String, bool)>, CoreError> {
     let unreadable = |e: std::io::Error| {
         CoreError::Workspace(format!(
@@ -1690,7 +1690,7 @@ mod tests {
             let spec = created(&backend);
             let withheld = rootful && root;
             // The logins the start reports are those the container got, which a host without the
-            // login is told it lacks (SEC-logins-host-or-none §9).
+            // login is told it lacks (SEC-logins-host-or-none-chosen §9).
             let claude = up.logins.map(|l| l.claude);
             let expected = if withheld { Source::None } else { Source::Host };
             assert_eq!(claude, Some(expected), "{at}");

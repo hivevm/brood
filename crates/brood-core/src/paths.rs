@@ -1,4 +1,4 @@
-//! One rule for a host path (SEC-host-paths-as-kernel-resolves §2). A host path has two readings:
+//! One rule for a host path (SEC-home-via-workspace-and-logins §2). A host path has two readings:
 //!
 //! - the kernel's, [`as_the_kernel`]: each symbolic link followed where it stands, so a `..` after
 //!   a link leaves the link's target;
@@ -110,8 +110,8 @@ pub(crate) fn without_dots(path: &Path) -> PathBuf {
 
 /// A mount's target, a path in the container, without `.`, a doubled slash, and a trailing slash:
 /// two targets are one where these are equal. A `..` stays as written. The one rule for the place
-/// of a login (SEC-logins-host-or-none §3) and for a Feature's mount against the Definition's
-/// (API-definition-subset-grown-by-adrs §11).
+/// of a login (SEC-logins-host-or-none-chosen §3) and for a Feature's mount against the
+/// Definition's (API-definition-subset-grown-by-adrs §11).
 pub(crate) fn without_single_dots(target: &str) -> PathBuf {
     Path::new(target)
         .components()
@@ -120,8 +120,8 @@ pub(crate) fn without_single_dots(target: &str) -> PathBuf {
 }
 
 /// Creates each missing folder with the mode `0700`, since the engine binds no missing source
-/// (SEC-logins-host-or-none §3). A folder that exists keeps its mode; missing parents get the usual
-/// one.
+/// (SEC-logins-host-or-none-chosen §3). A folder that exists keeps its mode; missing parents get
+/// the usual one.
 pub(crate) fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::DirBuilderExt;
     for folder in folders.iter().filter(|f| !f.exists()) {
@@ -140,7 +140,7 @@ pub(crate) fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
 
 /// Creates each of `files` that is missing, empty, with the mode `0600`; its folder is made first
 /// by [`create_missing`]. One that exists keeps what it holds and its mode
-/// (SEC-logins-host-or-none §3).
+/// (SEC-logins-host-or-none-chosen §3).
 pub(crate) fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::OpenOptionsExt;
     for file in files {
@@ -161,7 +161,7 @@ pub(crate) fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-paths-as-kernel-resolves
+    //! Verifies: SEC-home-via-workspace-and-logins
     use super::*;
     use crate::source_files::{before_tests, is_comment, sources};
 
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn no_other_module_resolves_a_host_path() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        // The read of a build context stays apart (SEC-host-paths-as-kernel-resolves, Out of
+        // The read of a build context stays apart (SEC-home-via-workspace-and-logins, Out of
         // scope).
         let apart = [src.join("paths.rs"), src.join("build.rs")];
         let mut found = Vec::new();
@@ -321,7 +321,7 @@ mod tests {
     }
 
     /// The tests that `xdg` alone makes of a variable's value
-    /// (SEC-host-paths-as-kernel-resolves §2).
+    /// (SEC-home-via-workspace-and-logins §2).
     const TESTS_OF_A_VALUE: [&str; 6] = [
         "is_absolute(",
         "is_relative(",

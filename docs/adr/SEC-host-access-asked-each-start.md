@@ -131,7 +131,7 @@ None.
 ## Sources / Prior art
 
 - Visual Studio Code, *Workspace Trust*: one question for a folder, and all of its Definition after
-  it, as [SEC-logins-host-or-none](SEC-logins-host-or-none.md) cites it —
+  it, as [SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md) cites it —
   <https://code.visualstudio.com/docs/editing/workspaces/workspace-trust>.
 - The options of Deno that allow one path or one variable by name, as known; the page was not opened
   for this record — <https://docs.deno.com/runtime/fundamentals/security/>.

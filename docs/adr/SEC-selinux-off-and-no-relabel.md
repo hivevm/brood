@@ -18,17 +18,16 @@ Brood binds host paths into a Workspace's container in several places:
 - the workspace folder of a local folder's source (`workspaceMount`);
 - each bind of a host path in the Definition's `mounts`;
 - the shared logins, such as `~/.claude`
-  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md));
+  ([SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md));
 - the host display's sockets and cookie
-  ([SEC-host-display-for-workspace](SEC-host-display-for-workspace.md)).
+  ([SEC-host-display-only-where-asked](SEC-host-display-only-where-asked.md)).
 
 The helper container that clones a Git URL into a host folder binds that folder, too
 ([ARC-git-urls-cloned-by-helper](ARC-git-urls-cloned-by-helper.md)). A Feature's mount of a host
-path is refused
-([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)). A volume
-carries the label the engine gives it, which a container reads. A volume whose source is an absolute
-path is no such volume: the engine mounts that host path, with its own label, as it mounts a bind.
-[SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md) reads "a mount
+path is refused ([API-definition-subset-grown-by-adrs §11](API-definition-subset-grown-by-adrs.md)).
+A volume carries the label the engine gives it, which a container reads. A volume whose source is an
+absolute path is no such volume: the engine mounts that host path, with its own label, as it mounts
+a bind. [SEC-home-via-workspace-and-logins §1](SEC-home-via-workspace-and-logins.md) reads "a mount
 from the host" in the same way.
 
 The engine offers two ways out:

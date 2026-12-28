@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(backend.containers.lock().unwrap()[0].id, "new0");
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-home-via-workspace-and-logins API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_rebuild_whose_definition_now_mounts_the_home_is_refused_and_keeps_the_old() {
         let (alpha, env) = source("home-mount", IMAGE);
@@ -607,7 +607,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves API-workspace-rebuilt-from-its-definition
+    // Verifies: SEC-home-via-workspace-and-logins API-workspace-rebuilt-from-its-definition
     #[tokio::test]
     async fn a_login_mount_that_passes_by_one_reading_is_refused_before_the_create_of_a_rebuild() {
         let (alpha, env) = source("gh-link", IMAGE);
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(calls(&backend), ["pull debian"]);
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none G-15
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none-chosen G-15
     #[tokio::test]
     async fn the_logins_carry_over_and_an_option_wins() {
         let (alpha, env) = source("logins", IMAGE);
@@ -1132,7 +1132,7 @@ mod tests {
         assert_eq!(label(), "host");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-logins-host-or-none-chosen
     #[tokio::test]
     async fn a_label_brood_cannot_read_is_refused_but_made_anew_by_a_choice() {
         // One that names a profile of an older brood, and one that is no choice at all.
@@ -1170,7 +1170,7 @@ mod tests {
         }
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves G-15
+    // Verifies: SEC-home-via-workspace-and-logins G-15
     #[tokio::test]
     async fn a_container_that_binds_the_home_is_made_anew_by_a_rebuild_without_that_mount() {
         let (alpha, env) = source("held", IMAGE);
@@ -1224,7 +1224,7 @@ mod tests {
         assert!(!sources.contains(&text(&data).as_str()), "{sources:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-15
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-only-where-asked G-15
     #[tokio::test]
     async fn the_display_carries_over_and_its_lack_is_named() {
         let (alpha, env) = source("display", IMAGE);
@@ -1241,7 +1241,7 @@ mod tests {
         assert!(notes.iter().any(|n| n.contains("cannot give")), "{notes:?}");
     }
 
-    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-for-workspace G-15
+    // Verifies: API-workspace-rebuilt-from-its-definition SEC-host-display-only-where-asked G-15
     #[tokio::test]
     async fn the_display_an_image_names_is_no_display_of_the_old_container() {
         let (alpha, env) = source("display-of-image", IMAGE);
@@ -1343,7 +1343,7 @@ mod tests {
             let (alpha, env) = source(&case, IMAGE);
             let home = alpha.parent().unwrap().to_path_buf();
             // The data lies outside the home, which no mount reaches
-            // (SEC-host-paths-as-kernel-resolves §1).
+            // (SEC-home-via-workspace-and-logins §1).
             let data = home.with_file_name(format!("{}-data", home.file_name().unwrap().display()));
             let _ = std::fs::remove_dir_all(&data);
             std::fs::create_dir(&data).unwrap();

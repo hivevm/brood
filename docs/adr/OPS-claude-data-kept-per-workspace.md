@@ -9,9 +9,10 @@
 
 Before this layout, Brood bound the host's whole Claude Code folder, writable, into each Workspace
 that got the host's login. It is the folder `CLAUDE_CONFIG_DIR` names, otherwise `~/.claude`
-([SEC-logins-host-or-none §1](SEC-logins-host-or-none.md)). Brood sets `CLAUDE_CONFIG_DIR` in the
-container to the target ([SEC-logins-host-or-none §3](SEC-logins-host-or-none.md)), so Claude Code
-keeps `.claude.json` in that folder too. So the host and every Workspace shared all of it:
+([SEC-logins-host-or-none-chosen §1](SEC-logins-host-or-none-chosen.md)). Brood sets
+`CLAUDE_CONFIG_DIR` in the container to the target
+([SEC-logins-host-or-none-chosen §3](SEC-logins-host-or-none-chosen.md)), so Claude Code keeps
+`.claude.json` in that folder too. So the host and every Workspace shared all of it:
 
 - the login, `.credentials.json`: an access token, a refresh token, and their expiry;
 - `.claude.json`: the account, onboarding flags, user-scope MCP servers, and an entry for each
@@ -72,11 +73,11 @@ Forces:
   its records ([plugin loading][load]).
 - **Settings may hold secrets.** The `env` block of `settings.json` may set `ANTHROPIC_API_KEY`,
   and `apiKeyHelper` may name a script that prints one. So the user's settings count with the login.
-- **Brood keeps no secret.** [SEC-logins-host-or-none §10](SEC-logins-host-or-none.md) keeps the
-  content of `.credentials.json` out of Brood.
-- **The home.** [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) refuses
-  a Definition's mounts into the home but for named folders.
-  [SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md) lets Brood's own
+- **Brood keeps no secret.** [SEC-logins-host-or-none-chosen §10](SEC-logins-host-or-none-chosen.md)
+  keeps the content of `.credentials.json` out of Brood.
+- **The home.** [SEC-home-via-workspace-and-logins](SEC-home-via-workspace-and-logins.md) refuses a
+  Definition's mounts into the home but for named folders.
+  [SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md) lets Brood's own
   mounts of Claude Code pass. The binds of this ADR are Brood's own, and the data folder is a named
   folder of Brood's.
 
@@ -109,12 +110,12 @@ Where the login is given, the host's folder is the shared base, and its settings
    - Brood must refuse one that is, lies in, or holds the host's folder of Claude Code or of `gh`.
    - Brood must refuse one that is, lies in, or holds a folder `brood` of the host user's
      configuration, cache, or state. The cache holds the verified copies of the programs.
-   - Paths compare as [SEC-logins-host-or-none §1](SEC-logins-host-or-none.md) says.
+   - Paths compare as [SEC-logins-host-or-none-chosen §1](SEC-logins-host-or-none-chosen.md) says.
 2. **A Workspace's folder.** Each Workspace has the folder `<data folder>/<name>`, after its name.
    - Before it creates the container, `brood up` must create the folder, with the mode `0700`.
    - The label `brood.claudeData` on the container names the folder.
-   - The target is the one [SEC-logins-host-or-none §3](SEC-logins-host-or-none.md) gives, also
-     where the login is withheld. `CLAUDE_CONFIG_DIR` names it in the container.
+   - The target is the one [SEC-logins-host-or-none-chosen §3](SEC-logins-host-or-none-chosen.md)
+     gives, also where the login is withheld. `CLAUDE_CONFIG_DIR` names it in the container.
    - Where the login is withheld, the folder holds nothing the container sees (clause 8).
    - Its refusals of two targets in one another and of `CLAUDE_CONFIG_DIR` in `remoteEnv` hold
      then too.
@@ -135,7 +136,7 @@ Where the login is given, the host's folder is the shared base, and its settings
 4. **The base.** Where the Workspace gets the host's login of Claude Code, the host's folder is
    the base.
    - Brood must bind the host's folder writable at the target, as
-     [SEC-logins-host-or-none §3](SEC-logins-host-or-none.md) says.
+     [SEC-logins-host-or-none-chosen §3](SEC-logins-host-or-none-chosen.md) says.
    - So the host and each such Workspace share the login, its locks, and `history.jsonl`. A
      renewal anywhere holds everywhere.
    - They share `.claude.json` too. The host shares it only where the host sets
@@ -297,10 +298,10 @@ None.
   ([env-vars][env]: "A refresh token works once").
 - **A long-lived token from `claude setup-token`** — one year, passed as `CLAUDE_CODE_OAUTH_TOKEN`.
   It needs no shared file. The maintainer did not choose it: Brood would hold and pass a secret,
-  against [SEC-logins-host-or-none §10](SEC-logins-host-or-none.md). The token "can't
+  against [SEC-logins-host-or-none-chosen §10](SEC-logins-host-or-none-chosen.md). The token "can't
   establish Remote Control sessions or fetch claude.ai connectors" ([auth]). Plugins synced from
   claude.ai do not load with it ([plugin loading][load]). It stays the user's own way, through
-  `containerEnv`, where [SEC-logins-host-or-none](SEC-logins-host-or-none.md) lets it.
+  `containerEnv`, where [SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md) lets it.
 - **A Brood-made folder that holds only the login** — Claude Code has no variable for the path of
   `.credentials.json` alone ([env]). A symbolic link does not survive a write by rename.
 - **`.claude.json` and `history.jsonl` per Workspace too** — both lie at the top of the folder, as

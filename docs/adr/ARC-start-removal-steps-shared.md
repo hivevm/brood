@@ -107,7 +107,7 @@ and `brood-api` alike.
    2. **The logins:** `start_steps` must accept the shared logins together with the choice `host`.
       It must refuse the shared logins with any other choice, by one text of its own. The CLI must
       drop clap's `conflicts_with` between `--share-logins` and `--logins`. The shared logins mean
-      `host`, as [SEC-logins-host-or-none §2](SEC-logins-host-or-none.md) says.
+      `host`, as [SEC-logins-host-or-none-chosen §2](SEC-logins-host-or-none-chosen.md) says.
    3. **The collector:** `start_steps` must take the collector from its caller. `brood up` and
       `brood rebuild` must pass none. The API must pass the one of `brood serve --otlp`, as
       [OPS-one-collector-shown-per-signal §8](OPS-one-collector-shown-per-signal.md) prescribes.

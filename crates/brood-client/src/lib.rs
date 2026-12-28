@@ -408,7 +408,7 @@ impl Connection {
     }
 
     /// `read_file_up_to` for a file that is shown to a person: the server refuses the file of a
-    /// login, by whatever path or link it is named (SEC-logins-host-or-none §10).
+    /// login, by whatever path or link it is named (SEC-logins-host-or-none-chosen §10).
     pub async fn show_file_up_to(
         &mut self,
         path: &str,
@@ -565,7 +565,7 @@ impl Connection {
 
     /// Watches the process Session `id` as [`Connection::watch_process`] does, but leaves its
     /// exit to the Session's clients from the start: it confirms none, so that the Session stays
-    /// listed with its output (API-chat-on-one-open-claude §4).
+    /// listed with its output (API-chat-holds-one-open-claude §4).
     pub async fn observe_process(&mut self, id: u64) -> Result<Process, ClientError> {
         let mut process = self.watch_process(id).await?;
         process.leaves_exit = true;

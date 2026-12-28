@@ -2,7 +2,7 @@
 //! stub of the `claude` command in the Workspace and a host home of the test's own, so that the
 //! user's own `~/.claude` and `gh` login are never touched. Run by scripts/check-integration.sh,
 //! which builds the server binaries and sets BROOD_SERVER_DIR.
-//! Verifies: G-30 G-33 SEC-logins-host-or-none OPS-programs-current-from-host-copies
+//! Verifies: G-30 G-33 SEC-logins-host-or-none-chosen OPS-programs-current-from-host-copies
 
 mod unique;
 
@@ -522,7 +522,7 @@ fn up_with_claude(
 /// The host's `curl` without its network: each load fails.
 const NO_NETWORK: &str = "#!/bin/sh\necho 'curl: (6) no host' >&2; exit 6\n";
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[test]
 #[ignore = "needs a container engine"]
 fn ghs_login_is_its_hosts_file_alone_writable_shared_and_its_folder_the_users() {

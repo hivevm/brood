@@ -961,7 +961,7 @@ async fn the_list_answers_any_client_with_the_token() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_client_learns_whether_a_workspace_and_the_host_have_a_display() {
-    //! Verifies: SEC-host-display-for-workspace G-28
+    //! Verifies: SEC-host-display-only-where-asked G-28
     let fake = Fake::with(TWO);
     for (label, value) in [
         ("brood.display", "1"),
@@ -1430,7 +1430,7 @@ async fn a_start_reports_its_phases_and_ends_with_the_workspace() {
             break message;
         }
     };
-    // The test's home holds no login of the host (SEC-logins-host-or-none §9).
+    // The test's home holds no login of the host (SEC-logins-host-or-none-chosen §9).
     assert_eq!(
         phases,
         [
@@ -1527,7 +1527,7 @@ async fn a_git_url_that_does_not_clone_shows_gits_reason() {
     );
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn share_logins_reaches_the_start_of_a_git_url() {
     // A clone made before into a host folder, whose Definition reads a login's variable of the
@@ -1746,7 +1746,7 @@ async fn git_profiles_are_patched_whole_and_one_in_use_is_answered_with_409() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("me@play"));
 }
 
-// Verifies: SEC-host-paths-as-kernel-resolves
+// Verifies: SEC-home-via-workspace-and-logins
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_share_logins() {
     let url = "https://example.com/team/home-shared.git";
@@ -1779,7 +1779,7 @@ async fn a_git_urls_mount_of_a_login_is_refused_as_one_of_the_home_also_with_sha
     }
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_own() {
     let served = Served::start(Fake::default()).await;
@@ -1816,7 +1816,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
         );
     }
     // A refusal of another kind names no logins: a mount of a login is one of the home, which no
-    // choice of logins lifts (SEC-host-paths-as-kernel-resolves §8).
+    // choice of logins lifts (SEC-home-via-workspace-and-logins §8).
     let mount = r#"{ "image": "debian", "mounts": [ "source=${localEnv:HOME}/.claude/x,target=/c,type=bind" ] }"#;
     std::fs::write(folder.join(".devcontainer.json"), mount).unwrap();
     let request = serde_json::json!({
@@ -1837,7 +1837,7 @@ async fn a_start_refused_for_the_logins_names_their_programs_in_a_field_of_its_o
     assert!(refused.get("logins").is_none(), "{refused}");
 }
 
-// Verifies: SEC-host-paths-as-kernel-resolves
+// Verifies: SEC-home-via-workspace-and-logins
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() {
     let served = Served::start(Fake::default()).await;
@@ -1859,7 +1859,7 @@ async fn a_start_refused_for_a_mount_of_the_home_says_why_and_names_no_logins() 
     }
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_url_that_mounts_the_login_folder_starts_without_it() {
     let url = "https://example.com/team/mounts.git";
@@ -2103,7 +2103,7 @@ async fn the_next_container_gets_the_telemetrys_variables_once_it_is_on() {
     assert_eq!(start().await, (Vec::<String>::new(), None));
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn the_file_of_a_login_is_not_sent() {
     // A login's file at a mount point, as a Definition may place it; every Linux host mounts this
@@ -2216,7 +2216,7 @@ async fn the_settings_are_read_changed_and_hold_for_the_next_start() {
     assert!(error.contains("settings.json"), "{failed}");
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn the_logins_a_start_gives_without_a_choice_are_told_for_a_folder_and_a_url() {
     let home = scratch().join("home-of-usual-logins");
@@ -2729,7 +2729,7 @@ async fn a_preview_of_a_folder_that_does_not_answer_is_answered_with_504() {
     assert_eq!(status, 200);
 }
 
-// Verifies: SEC-logins-host-or-none
+// Verifies: SEC-logins-host-or-none-chosen
 #[tokio::test(flavor = "multi_thread")]
 async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     let home = scratch().join("home-of-logins");
@@ -2777,7 +2777,7 @@ async fn brood_keeps_no_profiles_and_leaves_those_of_an_older_brood_alone() {
     );
 }
 
-// Verifies: SEC-host-paths-as-kernel-resolves
+// Verifies: SEC-home-via-workspace-and-logins
 #[tokio::test(flavor = "multi_thread")]
 async fn a_container_that_binds_the_home_is_refused_by_the_api_until_rebuilt() {
     let home = scratch().join("home-of-held");
@@ -2836,7 +2836,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
-    //! Verifies: API-chat-on-one-open-claude G-33
+    //! Verifies: API-chat-holds-one-open-claude G-33
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -2888,7 +2888,7 @@ async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_is_read_while_claude_code_runs() {
-    //! Verifies: API-chat-on-one-open-claude G-33
+    //! Verifies: API-chat-holds-one-open-claude G-33
     // It ends only once the test saw its first line, and finds its input at the end at once.
     let seen = scratch().join("detached-seen");
     let _ = std::fs::remove_file(&seen);
@@ -2914,7 +2914,7 @@ async fn a_detached_prompt_is_read_while_claude_code_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
-    //! Verifies: API-chat-on-one-open-claude
+    //! Verifies: API-chat-holds-one-open-claude
     // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
     let printed = scratch().join("long-printed");
     let _ = std::fs::remove_file(&printed);
@@ -2941,7 +2941,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
-    //! Verifies: API-chat-on-one-open-claude G-33 G-34
+    //! Verifies: API-chat-holds-one-open-claude G-33 G-34
     use std::os::unix::fs::PermissionsExt;
     let path = scratch().join("claude-held");
     let script = "#!/bin/sh\necho \"held [$*]\"\n\
@@ -3036,7 +3036,7 @@ async fn claude_opens_interactively_in_the_terminal() {
     assert_eq!(exit["exit"]["code"], 7);
 }
 
-// Verifies: API-chat-on-one-open-claude
+// Verifies: API-chat-holds-one-open-claude
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -3919,7 +3919,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-41
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-open-claude G-41
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -4056,7 +4056,7 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_headless_prompt_whose_client_left_is_sent_on() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-on-one-open-claude G-41
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-open-claude G-41
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
@@ -5833,7 +5833,7 @@ async fn the_folders_of_the_home_are_listed_where_no_path_is_given() {
     }
 }
 
-// Verifies: API-host-folders-listed-by-name SEC-host-paths-as-kernel-resolves
+// Verifies: API-host-folders-listed-by-name SEC-home-via-workspace-and-logins
 #[tokio::test(flavor = "multi_thread")]
 async fn an_empty_or_relative_home_is_no_home_to_list() {
     for home in ["", "relative"] {
@@ -5952,7 +5952,7 @@ async fn the_version_of_brood_serve_is_answered() {
 /// is looked for in its scripts.
 #[test]
 fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option() {
-    // Verifies: API-chat-on-one-open-claude
+    // Verifies: API-chat-holds-one-open-claude
     let app = include_str!("../web/app.js");
     for rule in [
         r#"["--thinking-display", "summarized"],"#,
@@ -5992,7 +5992,7 @@ fn a_new_chat_of_the_web_ui_accepts_edits() {
 /// The settings dialog asks before it trusts a source, and before one it removes falls to its
 /// owner's entry. It reads the list anew before it changes it. No test here runs the page, so each
 /// rule is looked for in its script.
-/// Verifies: SEC-logins-host-or-none
+/// Verifies: SEC-logins-host-or-none-chosen
 #[test]
 fn the_web_ui_asks_before_a_source_gets_more_logins() {
     let script = include_str!("../web/settings.js");

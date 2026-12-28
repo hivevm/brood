@@ -25,7 +25,7 @@ Forces:
 ## Decision
 
 We will open a URL on the host with the user's own browser where a port's attributes or a launch
-configuration ask. We will refuse every scheme but `http` and `https`.
+configuration ask, for `http` and `https` alone.
 
 1. **The opener.** Brood opens a URL on the host with the program `BROWSER` names, where it is set.
    Otherwise it uses `xdg-open` on Linux and `open` on macOS.

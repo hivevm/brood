@@ -4,14 +4,15 @@
 //! `Checking::check` runs, in this order:
 //!
 //! 1. the engine's socket, left out or refused (SEC-engine-socket-kept-out);
-//! 2. the home's rule (SEC-host-paths-as-kernel-resolves);
+//! 2. the home's rule (SEC-home-via-workspace-and-logins);
 //! 3. the seed of Claude Code's plugins (OPS-claude-data-kept-per-workspace);
 //! 4. the logins, which leave out the Definition's mounts of a login and add Brood's own
-//!    (SEC-logins-host-or-none §3, §4), and git's configuration (SEC-git-config-in-a-volume);
+//!    (SEC-logins-host-or-none-chosen §3, §4), and git's configuration
+//!    (SEC-git-config-in-a-volume);
 //! 5. for a Git URL, what it asks of the host (SEC-host-access-asked-each-start §4).
 //!
 //! Then, for a Git URL, `reaches_clones` judges the mounts against the clones of other repositories
-//! (SEC-logins-host-or-none §17). The Features' mounts are known only once the Features are
+//! (SEC-logins-host-or-none-chosen §17). The Features' mounts are known only once the Features are
 //! fetched; `features` judges them by the same rules, with Brood's own mounts of the logins
 //! (API-definition-subset-grown-by-adrs §11). A container that exists is judged by `existing`, and
 //! a source that moved since the check by `moved`. Each read of the host runs within the start's
@@ -69,7 +70,7 @@ fn snapshot(
 /// host: a Feature mounts no host path (API-definition-subset-grown-by-adrs §11), which
 /// `brood-devcontainer` refuses as it reads the Feature, and no other repository's clone in the
 /// volume, which this refuses; `own` is the subfolder of the own clone in the volume
-/// (SEC-logins-host-or-none §17).
+/// (SEC-logins-host-or-none-chosen §17).
 pub(crate) fn features(mounts: &[Mount], own: Option<&str>) -> Result<(), CoreError> {
     if let Some(mount) = mounts.iter().find(|m| crate::host_path(m).is_some()) {
         return Err(CoreError::Workspace(format!(
@@ -82,7 +83,7 @@ pub(crate) fn features(mounts: &[Mount], own: Option<&str>) -> Result<(), CoreEr
 }
 
 /// Refuses the start of a container that exists by the home's rule over each of its binds, Brood's
-/// own passing (SEC-host-paths-as-kernel-resolves §4, §5).
+/// own passing (SEC-home-via-workspace-and-logins §4, §5).
 pub(crate) fn existing(
     held: &crate::home::Held,
     name: &str,
@@ -96,7 +97,7 @@ pub(crate) fn existing(
 
 /// Refuses the create of a new container by the home's rule over each of its `mounts`, every source
 /// of the start among them: the Definition's, the Features', the logins', and the display's.
-/// Brood's own pass (SEC-host-paths-as-kernel-resolves §4).
+/// Brood's own pass (SEC-home-via-workspace-and-logins §4).
 pub(crate) fn new_container(
     held: &crate::home::Held,
     name: &str,
@@ -141,7 +142,7 @@ pub(crate) enum Own<'a> {
 /// Refuses a mount of `mounts` that reaches another clone in the volume: each mount of the volume
 /// but the one of the own clone, whose whole subfolder it names. One below that is refused too,
 /// since the engine follows a link there into another clone
-/// (SEC-logins-host-or-none §17).
+/// (SEC-logins-host-or-none-chosen §17).
 pub(crate) fn refuse_volume_of_clones<'a>(
     mounts: impl IntoIterator<Item = &'a crate::Mount>,
     own: Option<&str>,
@@ -164,7 +165,7 @@ pub(crate) fn refuse_volume_of_clones<'a>(
 /// Why a Git URL's `definition` reaches the clones of other repositories, where a mount of it does:
 /// in the volume, and by a path of the host, whatever the logins. There, that is another recorded
 /// clone, a folder that holds the own one, where the next clone may land, and the folder the
-/// settings clone into (SEC-logins-host-or-none §17).
+/// settings clone into (SEC-logins-host-or-none-chosen §17).
 /// The reads of the host run within `budget`, named by `folder`; the engine's list of volumes is
 /// read before, outside it (API-host-folder-reads-bounded §2).
 pub(crate) async fn reaches_clones<B: Backend>(
@@ -186,7 +187,7 @@ pub(crate) async fn reaches_clones<B: Backend>(
         return Ok(named(e.to_string()));
     }
     // Each mount from the host, read by its text and as the kernel resolves it, since an engine
-    // may bind either (SEC-host-paths-as-kernel-resolves §2).
+    // may bind either (SEC-home-via-workspace-and-logins §2).
     // The logins' own mounts reach none either.
     let judged = || mounts().chain(brood_mounts);
     let sources: Vec<(usize, PathBuf)> = judged()
@@ -262,9 +263,9 @@ impl Checking<'_> {
     /// for the Workspace, and leaves out what Brood replaces: the engine's socket and the
     /// Definition's own mounts of a login. Gives the logins the Workspace gets and, for a Git URL's
     /// Definition whose clone lies at `clone` on the host, or in the volume without one, what it
-    /// asks of the host beyond what the start allows (SEC-logins-host-or-none §3, §4,
+    /// asks of the host beyond what the start allows (SEC-logins-host-or-none-chosen §3, §4,
     /// SEC-engine-socket-kept-out, SEC-host-access-asked-each-start §4). Refuses a mount of the
-    /// home, whatever the logins and the start allow (SEC-host-paths-as-kernel-resolves). The rules
+    /// home, whatever the logins and the start allow (SEC-home-via-workspace-and-logins). The rules
     /// run in the order of this module's head.
     pub(crate) fn check(
         &self,
@@ -324,7 +325,7 @@ impl Checking<'_> {
     /// Refuses `definition` where it read a variable of a login it does not get, before the engine
     /// creates anything for the Workspace, naming each login that such a variable holds. A mount
     /// that reaches a login was refused before, by the home's rule
-    /// (SEC-host-paths-as-kernel-resolves).
+    /// (SEC-home-via-workspace-and-logins).
     fn refuse_logins(&self, definition: &Definition) -> Result<(), CoreError> {
         let read = &self.read;
         let Some(name) = read.first() else {
@@ -364,7 +365,7 @@ pub(crate) struct Owned {
 
 impl Owned {
     /// `Checking::check`, its reads of the host within `budget`, named by `folder`
-    /// (API-host-folder-reads-bounded §2; SEC-host-paths-as-kernel-resolves §2).
+    /// (API-host-folder-reads-bounded §2; SEC-home-via-workspace-and-logins §2).
     pub(crate) async fn check_within(
         self,
         budget: &Budget,
@@ -401,7 +402,7 @@ impl Owned {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-paths-as-kernel-resolves API-host-folder-reads-bounded
+    //! Verifies: SEC-home-via-workspace-and-logins API-host-folder-reads-bounded
     use super::*;
     use crate::source_files::{before_tests, sources};
     use std::sync::Mutex;

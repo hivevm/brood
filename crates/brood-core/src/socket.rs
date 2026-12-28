@@ -115,7 +115,7 @@ fn leave_out_among(definition: &mut Definition, sockets: &[PathBuf]) -> Result<(
 /// The resolved source of `mount` and the socket it is or holds, where it reaches one. The source
 /// is read by its text and as the kernel resolves it, since an engine may bind either; a reading
 /// that holds a socket wins over one that is the socket, so that the mount is refused, and one that
-/// is the socket is left out (SEC-host-paths-as-kernel-resolves §2).
+/// is the socket is left out (SEC-home-via-workspace-and-logins §2).
 fn reached<'s>(mount: &Mount, sockets: &'s [PathBuf]) -> Option<(PathBuf, &'s Path)> {
     // A mount from the host, by the one rule of `host_path`; a source that is no absolute path
     // reaches no socket the engine would mount (SEC-engine-socket-kept-out §1).
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn a_source_is_refused_where_the_kernel_reads_it_as_a_folder_that_holds_the_socket() {
-        //! Verifies: SEC-host-paths-as-kernel-resolves
+        //! Verifies: SEC-home-via-workspace-and-logins
         // `<other>/l/..`, with `l` a link to `run/podman/inner`: its text names `<other>`, the
         // kernel names `run/podman`, which holds the socket.
         let (root, sockets) = host("dots-link");

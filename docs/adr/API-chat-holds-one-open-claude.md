@@ -1,7 +1,7 @@
-# API-chat-on-one-open-claude: The chat of the web UI holds one Claude Code open for its conversation, and switches Remote Control on in it
+# API-chat-holds-one-open-claude: The chat of the web UI holds one Claude Code open for its conversation, and switches Remote Control on in it
 
 - **Status:** 🟢 accepted
-- **Date:** 2026-12-19
+- **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint and the terminal endpoint of the API where it starts Claude Code, the Claude chat and the button *Remote* of the web UI
 
@@ -73,9 +73,14 @@ existing process stream. Remote Control is switched on in that same process.
 9. **Suggestions.** The web UI must ask for suggestions only where its setting allows it. Where
    Claude Code refuses the flag, the web UI must start it again without the flag.
 10. **One writer.** The web UI must open a process only on a conversation that is `ended`, or on a
-    copy. An `ended` conversation may run in another container that shares the login. So the web UI
-    must say this before the first prompt in a conversation opened from the list, and offer the copy
-    there too. It leaves this out where the Workspace has no login.
+    copy. Each Workspace keeps its own transcripts, by
+    [OPS-claude-data-kept-per-workspace §5](OPS-claude-data-kept-per-workspace.md) and
+    [OPS-claude-data-kept-per-workspace §8](OPS-claude-data-kept-per-workspace.md), so no other
+    container writes them.
+    - An `ended` conversation may still run in a Claude Code of the same container that Brood did
+      not start, such as one in a terminal.
+    - So the web UI must say this, with the host's login or without, before the first prompt in a
+      conversation opened from the list. It must offer the copy there too.
 11. **Remote Control in a terminal.** The terminal endpoint must take `remoteControl`, `resume`, and
     `fork` as before, for other clients. It must add `--fork-session` unless `fork=false` is given.
     The web UI must not use it for *Remote*.
@@ -93,6 +98,10 @@ None.
 
 ## Alternatives considered
 
+- **A warning of another container that shares the login** — an earlier text of clause 10 gave that
+  reason, and left the warning out without a login. It did not stand: each Workspace keeps its own
+  transcripts, so no other container writes them, while a Claude Code of the same container that
+  Brood did not start still may.
 - ***Remote* on the chat's own conversation, in a second process** — an earlier decision. *Remote*
   started Claude Code in a terminal on the conversation, the chat followed the transcript, and it
   took prompts again once Remote Control ended. It did not stand: the maintainer asked that both

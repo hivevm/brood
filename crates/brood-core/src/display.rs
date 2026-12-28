@@ -1,5 +1,5 @@
 //! The host's display for a Workspace that asks for it: its Wayland socket, its X11 sockets with
-//! a cookie for any host name, and its GPU (SEC-host-display-for-workspace §2, §3, §4). A start
+//! a cookie for any host name, and its GPU (SEC-host-display-only-where-asked §2, §3, §4). A start
 //! asks it here whether the Workspace wants the display, reads it, gives it to a new container,
 //! and writes its cookie again; `brood rm` removes the cookie here.
 
@@ -65,7 +65,7 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
 
     // Wayland: the socket itself, since its file descriptors cross no relay (§2).
     if let Some(name) = set("WAYLAND_DISPLAY") {
-        // A relative runtime folder counts as unset (SEC-host-paths-as-kernel-resolves §2).
+        // A relative runtime folder counts as unset (SEC-home-via-workspace-and-logins §2).
         let runtime = crate::xdg::runtime(host.env);
         let socket = if name.starts_with('/') {
             Some(PathBuf::from(&name))
@@ -103,7 +103,7 @@ pub fn of_host(workspace: &str, host: &Host<'_>) -> Result<Display, String> {
                 .push(format!("{X11_SOCKETS} is missing, so no X11 is given"));
         } else {
             // The cookie lies in the state folder, which a relative home names none of
-            // (SEC-host-paths-as-kernel-resolves §2).
+            // (SEC-home-via-workspace-and-logins §2).
             let Some(state) = &host.state else {
                 return Err(
                     "HOME is no absolute path, and XDG_STATE_HOME names none, so brood has \
@@ -155,14 +155,14 @@ pub fn offered(env: &dyn Fn(&str) -> Option<String>) -> Result<(), String> {
 }
 
 /// Whether the Workspace of `plan` shows its windows on the host's display: as the user asked, or
-/// as a local folder's Definition asks (SEC-host-display-for-workspace §1).
+/// as a local folder's Definition asks (SEC-host-display-only-where-asked §1).
 pub fn wanted(plan: &Plan) -> bool {
     plan.request.display || (plan.definition.brood.display && !plan.kind.from_url())
 }
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
-/// and the label that records it (SEC-host-display-for-workspace §2 to §5). Under rootless Podman
-/// (`keep_groups`) the user keeps the host's groups in place of their numbers.
+/// and the label that records it (SEC-host-display-only-where-asked §2 to §5). Under rootless
+/// Podman (`keep_groups`) the user keeps the host's groups in place of their numbers.
 pub fn give(spec: &mut ContainerSpec, display: &Display, keep_groups: bool) {
     spec.mounts.extend(display.mounts.iter().cloned());
     spec.env.extend(display.env.iter().cloned());
@@ -474,14 +474,14 @@ pub fn cookie_file(state: &Path, name: &str) -> PathBuf {
 }
 
 /// The folder Brood keeps its state in: `$XDG_STATE_HOME/brood`, else `~/.local/state/brood`;
-/// `None` where neither names an absolute folder (SEC-host-paths-as-kernel-resolves §2).
+/// `None` where neither names an absolute folder (SEC-home-via-workspace-and-logins §2).
 pub fn state_dir(env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
     crate::xdg::state(env).map(|state| state.join("brood"))
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    //! Verifies: SEC-host-display-for-workspace G-28
+    //! Verifies: SEC-host-display-only-where-asked G-28
     use super::*;
 
     fn host_with<'a>(
@@ -697,7 +697,7 @@ mod tests {
 
     #[test]
     fn a_relative_home_names_no_state_folder_and_x11_is_refused_by_name() {
-        //! Verifies: SEC-host-paths-as-kernel-resolves
+        //! Verifies: SEC-home-via-workspace-and-logins
         // (HOME, XDG_STATE_HOME): neither names an absolute folder.
         for (home, state) in [("relative", None), ("", None), ("relative", Some("state"))] {
             let env = |n: &str| match n {
@@ -716,7 +716,7 @@ mod tests {
 
     #[test]
     fn a_relative_runtime_folder_gives_no_wayland() {
-        //! Verifies: SEC-host-paths-as-kernel-resolves
+        //! Verifies: SEC-home-via-workspace-and-logins
         for runtime in [Some("run/user/1000"), None] {
             let env = |n: &str| match n {
                 "WAYLAND_DISPLAY" => Some("wayland-0".into()),

@@ -1,7 +1,7 @@
-# SEC-host-paths-as-kernel-resolves: A Definition reaches the host user's home only through the Workspace folder and the logins, and each host path reads as the kernel resolves it
+# SEC-home-via-workspace-and-logins: A Definition reaches the host user's home only through the Workspace folder and the logins, and each host path reads as the kernel resolves it
 
 - **Status:** 🟢 accepted
-- **Date:** 2026-12-26
+- **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, the start and the rebuild of a Workspace through the API, the start preview of the API, the clone of a Git URL into a host folder, and the host's `curl` that loads the copies of Claude Code and `gh`
 
@@ -18,7 +18,7 @@ other Workspaces:
 - the folder `brood` of the host user's configuration, with the settings, the trusted sources, and
   `clones.json`;
 - the state folder `brood`, with the display cookies of other Workspaces
-  ([SEC-host-display-for-workspace](SEC-host-display-for-workspace.md));
+  ([SEC-host-display-only-where-asked](SEC-host-display-only-where-asked.md));
 - the login folders, which each Workspace under that login reads.
 
 A Workspace that writes one of them chooses what another installs or runs, `gh` as root included.
@@ -70,8 +70,8 @@ Forces:
 - **git's configuration folder may hold secrets.** git's `store` helper keeps passwords in
   `~/.config/git/credentials`, in plain text.
 - **A container keeps its mounts.** A start of a container that exists changes none of them
-  ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)). A container created before the
-  home's rule may mount the home.
+  ([SEC-logins-host-or-none-chosen §5](SEC-logins-host-or-none-chosen.md)). A container created
+  before the home's rule may mount the home.
 - **Refusals stand before the engine**
   ([SEC-host-access-asked-each-start §5](SEC-host-access-asked-each-start.md)).
 - **G-9 asks Brood to name what it does not act on.** A refusal names the mount and what to do.
@@ -142,9 +142,9 @@ each host path by one rule.
 4. **Brood's own mounts.** Only these mounts that Brood adds itself pass, as writable as their ADR
    decides. Any other mount of the home fails, Brood's own of an older version included.
    - The host's file `hosts.yml` of `gh` alone, writable, by
-     [SEC-logins-host-or-none](SEC-logins-host-or-none.md). It keeps its owner.
+     [SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md). It keeps its owner.
    - The folder around it in the container belongs to the Workspace's remote user, by
-     [SEC-logins-host-or-none §3](SEC-logins-host-or-none.md).
+     [SEC-logins-host-or-none-chosen §3](SEC-logins-host-or-none-chosen.md).
    - Never `gh`'s whole folder, nor its `config.yml`.
    - Never Claude Code's whole folder as one writable mount without the entries read-only over it.
    - The host's Claude Code folder as the base, writable, by
@@ -153,12 +153,12 @@ each host path by one rule.
      same ADR.
    - The seed of the host's plugins, read-only at `/brood/claude-plugins`, by the same ADR.
    - The Workspace's own folders under `claude.dataFolder`, by the same ADR.
-   - Where the login of Claude Code is withheld, the subfolder `config` of the Workspace's data
-     folder alone, by the same ADR.
+   - Where the login of Claude Code is withheld, none: the volume of
+     [OPS-claude-data-kept-per-workspace §8](OPS-claude-data-kept-per-workspace.md) is no host path.
    - A read-only bind of the copy of git's configuration under `brood/git`, on a container from
      before the volume ([SEC-git-config-in-a-volume §17](SEC-git-config-in-a-volume.md)).
    - The display's cookie under the state folder `brood`, by
-     [SEC-host-display-for-workspace](SEC-host-display-for-workspace.md).
+     [SEC-host-display-only-where-asked](SEC-host-display-only-where-asked.md).
    - Brood must refuse a Definition's mount of any of these sources, of one in them, and of one
      that holds them.
    - Brood must judge each bind of a new container by clauses 1 to 4 before the engine creates
@@ -171,8 +171,8 @@ each host path by one rule.
    - Brood must refuse a Definition's mount of the host's folder of Claude Code or of `gh`,
      wherever it lies. So must it a folder in one, and one that holds one.
    - These are the folders of
-     [SEC-logins-host-or-none §1](SEC-logins-host-or-none.md): the one a variable names, and each
-     default beside it.
+     [SEC-logins-host-or-none-chosen §1](SEC-logins-host-or-none-chosen.md):
+     the one a variable names, and each default beside it.
    - A mount of the Definition that a logins ADR leaves out and names is not refused here.
 5. **A container that exists.** Brood must refuse to start a container that has a mount from the
    host which clauses 1 to 4 do not let pass.
@@ -182,7 +182,8 @@ each host path by one rule.
    - Brood must refuse before it starts the container or runs anything in it.
    - The message must name each such mount, and say that a rebuild applies this rule.
    - This holds in place of the mounts that a container keeps
-     ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)), for these mounts alone.
+     ([SEC-logins-host-or-none-chosen §5](SEC-logins-host-or-none-chosen.md)), for these mounts
+     alone.
    - No such container starts until it is rebuilt.
 6. **Nothing lifts it.** No choice of logins, trusted source, or `--allow-host-path` lifts this
    refusal. The refusals of other ADRs stand beside it.
@@ -223,6 +224,9 @@ None.
 
 ## Alternatives considered
 
+- **The subfolder `config` of the Workspace's data folder for a withheld login** — an earlier text
+  of clause 4 listed it among Brood's own mounts. It did not stand: since 2026-12-23 a withheld
+  login of Claude Code gets the volume `brood-claude-<name>`, which is no host path.
 - **Refuse the home with paths compared by their text** — an earlier decision held clauses 1, 3, 5,
   6, and 8 as they stand, and clause 4 without judging Brood's own binds by clauses 1 to 4. Its
   clause 2 compared paths "with `..` removed and every symbolic link resolved", and named no order

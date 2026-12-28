@@ -27,7 +27,7 @@ Forces:
   the transcripts of its own conversations alone.
 - **Two writers lose messages.** Claude Code's documentation warns of two processes on one
   transcript. So a conversation that runs elsewhere takes no prompt from the chat
-  ([API-chat-on-one-open-claude §10](API-chat-on-one-open-claude.md)).
+  ([API-chat-holds-one-open-claude §10](API-chat-holds-one-open-claude.md)).
 
 ## Decision
 

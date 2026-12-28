@@ -371,7 +371,7 @@ pub struct ContainerInfo {
     /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
-    /// created with, which a start of it keeps (SEC-host-paths-as-kernel-resolves §5).
+    /// created with, which a start of it keeps (SEC-home-via-workspace-and-logins §5).
     pub binds: Vec<(String, String)>,
 }
 
@@ -506,7 +506,7 @@ pub struct ContainerSpec {
     /// (API-run-args-named-or-refused).
     pub run_args: brood_devcontainer::RunArgs,
     /// Host paths of devices the container is given, such as the GPU for the host's display
-    /// (SEC-host-display-for-workspace §4).
+    /// (SEC-host-display-only-where-asked §4).
     pub devices: Vec<String>,
     /// Groups the container's user joins, by number, or `keep-groups` under rootless Podman.
     pub group_add: Vec<String>,
@@ -520,7 +520,7 @@ pub struct ContainerSpec {
 /// named volume, an anonymous one, and a tmpfs reach none. A bind's source may still be no
 /// absolute path; each caller decides what that means for it. The one rule of "a mount from the
 /// host" for SELinux (SEC-selinux-off-and-no-relabel §1, §2), the home
-/// (SEC-host-paths-as-kernel-resolves §1), and the engine's socket
+/// (SEC-home-via-workspace-and-logins §1), and the engine's socket
 /// (SEC-engine-socket-kept-out §1).
 pub fn host_path(mount: &Mount) -> Option<&std::path::Path> {
     mount.host_path()
@@ -650,7 +650,7 @@ pub enum CoreError {
     /// (SEC-lifecycle-and-host-commands §4).
     HostCommand { file: PathBuf, command: String },
     /// A Definition reaches the host's login of each program in `logins`, which its Workspace does
-    /// not get (SEC-logins-host-or-none §4); `message` says how and what to do.
+    /// not get (SEC-logins-host-or-none-chosen §4); `message` says how and what to do.
     Logins {
         logins: Vec<claude::Login>,
         message: String,
@@ -781,7 +781,7 @@ mod tests {
 
     #[test]
     fn a_bind_and_a_volume_named_by_an_absolute_path_reach_a_host_path_and_a_named_volume_none() {
-        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-host-or-none
+        // Verifies: SEC-selinux-off-and-no-relabel SEC-logins-host-or-none-chosen
         let bind = Mount {
             kind: MountKind::Bind,
             ..volume("/home/me/src")

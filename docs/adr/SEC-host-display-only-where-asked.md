@@ -1,7 +1,7 @@
-# SEC-host-display-for-workspace: A Workspace shows its windows on the host's display only where it is asked to
+# SEC-host-display-only-where-asked: A Workspace shows its windows on the host's display only where it is asked to
 
 - **Status:** 🟢 accepted
-- **Date:** 2026-12-07
+- **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the command `brood up`, the web UI's start
 
@@ -21,7 +21,7 @@ software otherwise.
 Brood gives the container the user ids of the host
 ([ARC-host-ids-for-remote-user](ARC-host-ids-for-remote-user.md)), so the host's sockets are
 the container user's own. A Definition from a Git URL is code nobody on the host has read
-([SEC-logins-host-or-none](SEC-logins-host-or-none.md)). The
+([SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md)). The
 specification's *Threats & Forbidden Actions* forbid giving the host's display to a Workspace
 because the `devcontainer.json` of a Git URL asks for it, without the user's instruction.
 
@@ -44,8 +44,9 @@ We will show a Workspace's windows on the host's display only where it is asked 
    path, and `DISPLAY` is set as on the host. Brood writes a cookie of that display for any host
    name with `xauth`. It keeps it in its state folder, readable by its owner alone, binds it at
    `/tmp/brood-xauthority`, and sets `XAUTHORITY` to it. It writes the cookie again in place at
-   each start, since a login of the host makes a new one, and `brood rm` removes it. Without
-   `xauth`, Brood binds no cookie and names it.
+   each start, since a login of the host makes a new one. `brood rm` removes it, and so does a
+   rebuild whose new container gets no display. Without `xauth`, Brood binds no cookie and names
+   it.
 4. **GPU.** Where `/dev/dri` exists, it is given to the container with the groups of its devices,
    `keep-groups` under rootless Podman.
 5. **Record.** The container carries the label `brood.display`. `brood up` asked for the display
@@ -69,6 +70,9 @@ None.
 
 ## Alternatives considered
 
+- **The cookie removed by `brood rm` alone** — an earlier text of clause 3 named no other removal.
+  It did not stand: a rebuild whose new container gets no display left the old cookie in the state
+  folder.
 - **Every Workspace gets the display, as in VS Code** — X11 would give each container the
   screen and keys of the host.
 - **X11 over TCP** — the display listens on the network, and its cookie travels in clear.
@@ -108,6 +112,9 @@ Each test below cites this ADR with a `Verifies:` marker.
   - They start a container without the display as it is, and name the way to it.
 - Tests of `brood-core` in `crates/brood-core/src/rebuild.rs` carry the display over a rebuild, and
   name its lack.
+- A test of `brood-core` in `crates/brood-core/src/workspace.rs`,
+  `a_rebuild_whose_new_container_gets_no_display_removes_the_old_cookie`, removes the old cookie
+  at a rebuild whose new container gets no display.
 - A test of `brood-devcontainer` in `crates/brood-devcontainer/src/brood.rs` reads
   `customizations.brood.display`.
 - A test of `brood-api` in `crates/brood-api/tests/api.rs` tells a client whether a Workspace and

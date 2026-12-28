@@ -124,6 +124,9 @@ Tests cite this ADR with a `Verifies:` marker:
   cites API-foreign-containers-started-stopped-removed too, sorts the lists by name, and sends
   none again where the engine answers the same entries in another order.
 
-**Not mechanically decidable:** clause 6. No test of the page in a browser
-(`crates/brood-api/tests/page/`) covers it, so the review of each change to the web UI checks the
-UI's display.
+- A test of the page in a browser (`crates/brood-api/tests/page/mod.rs`,
+  `the_containers_that_use_a_volume_are_facets_entries_and_brood_s_own_are_named`) finds the
+  containers that use a volume listed, and the one chosen shown, for clause 6.
+
+**Not mechanically decidable:** the rest of clause 6, the sections grouped by Compose project and
+the facts shown. The review of each change to the web UI checks them.

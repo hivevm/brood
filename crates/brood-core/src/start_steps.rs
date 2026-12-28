@@ -25,9 +25,9 @@ pub struct Options {
     /// The collector `brood serve --otlp` names; `None` for `brood up` and `brood rebuild`
     /// (OPS-one-collector-shown-per-signal §8).
     pub otlp: Option<String>,
-    /// The logins a new Workspace gets (SEC-logins-host-or-none §2).
+    /// The logins a new Workspace gets (SEC-logins-host-or-none-chosen §2).
     pub logins: Option<Logins>,
-    /// The shared logins, which mean the host's (SEC-logins-host-or-none §2).
+    /// The shared logins, which mean the host's (SEC-logins-host-or-none-chosen §2).
     pub share_logins: bool,
     /// The git configuration a new Workspace gets (SEC-git-config-in-a-volume §2).
     pub git: Option<Git>,
@@ -44,7 +44,7 @@ pub struct Options {
     /// The host's paths and variables a Git URL's Definition may reach, by name
     /// (SEC-host-access-asked-each-start §4).
     pub allowed: Allowed,
-    /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
+    /// Show the Workspace's windows on the host's display (SEC-host-display-only-where-asked §1).
     pub display: bool,
 }
 
@@ -407,7 +407,7 @@ mod tests {
 
     #[test]
     fn brood_core_reads_the_process_environment_only_where_it_is_named() {
-        //! Verifies: SEC-host-display-for-workspace G-28
+        //! Verifies: SEC-host-display-only-where-asked G-28
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut kept: Vec<(&str, &str)> = PROCESS_READS.to_vec();
         let mut found = Vec::new();

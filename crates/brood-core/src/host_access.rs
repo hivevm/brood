@@ -33,7 +33,7 @@ pub struct HostAccess {
 /// What `definition`, of a Git URL whose clone lies at `clone` on this host, or in the volume
 /// without one, asks of the host beyond `allowed`. Each mount of a host path gets the path the
 /// kernel resolves as its source, which is the path compared (§4;
-/// SEC-host-paths-as-kernel-resolves §2), and what lies in the clone asks for nothing. To be asked
+/// SEC-home-via-workspace-and-logins §2), and what lies in the clone asks for nothing. To be asked
 /// once Brood left out the mounts it replaces, and `refuse_unfollowed` let the others pass.
 pub(crate) fn beyond(
     definition: &mut Definition,
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_path_is_asked_for_and_mounted_where_the_kernel_resolves_it() {
-        //! Verifies: SEC-host-paths-as-kernel-resolves
+        //! Verifies: SEC-home-via-workspace-and-logins
         // `<clone>/l/..`, with `l` a link out of the clone: its text names the clone, which asks
         // for nothing; the kernel names the folder that holds the link's target, which is asked
         // for, and mounted as the path compared.

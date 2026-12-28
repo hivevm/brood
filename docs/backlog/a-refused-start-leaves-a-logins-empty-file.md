@@ -8,7 +8,7 @@ home where the variable leads there through a link. Nothing is read or bound.
 
 **Where:** `make_login_folders` and `create` in `crates/brood-core/src/workspace.rs`,
 `mount_rules::new_container` in `crates/brood-core/src/mount_rules.rs`;
-SEC-host-paths-as-kernel-resolves §4.
+SEC-home-via-workspace-and-logins §4.
 
 **Decided:** on 2026-12-26 the maintainer chose to leave the order as it is, since only an empty
 file of mode 0600 is made. Take it up with the next change to the order of `create`'s steps: the

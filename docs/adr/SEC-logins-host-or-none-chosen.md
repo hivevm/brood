@@ -1,7 +1,7 @@
-# SEC-logins-host-or-none: Each program's login in a new Workspace is the host's or none, chosen by the call, the settings, a GitHub remote, or a trusted source
+# SEC-logins-host-or-none-chosen: Each program's login in a new Workspace is the host's or none, chosen by the call, the settings, a GitHub remote, or a trusted source
 
 - **Status:** 🟢 accepted
-- **Date:** 2026-12-24
+- **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, `crates/brood-server/`, `crates/brood-client/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code
 
@@ -51,7 +51,7 @@ Forces:
   keeps them apart for each Workspace. It binds them over the host's folder, which stays the base,
   so that the login and its lock stay one.
 - **Another ADR refuses more mounts.**
-  [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) refuses each mount of
+  [SEC-home-via-workspace-and-logins](SEC-home-via-workspace-and-logins.md) refuses each mount of
   a Definition into the home but the Workspace folder and Brood's own mounts, whatever the logins.
   It refuses each mount that meets a login's folder too, wherever it lies. So clause 4 refuses no
   mount itself.
@@ -86,8 +86,12 @@ mounts.
 1. **The host's folders.** The host's Claude Code configuration is the folder the host's
    `CLAUDE_CONFIG_DIR` names, otherwise `$HOME/.claude`. The host's `gh` configuration is the folder
    `GH_CONFIG_DIR` names, otherwise `$XDG_CONFIG_HOME/gh`, otherwise `$HOME/.config/gh`, as `gh`
-   itself looks it up. A mount's source is compared with them with `..` removed and every symbolic
-   link resolved, the source's own included, as far as the path exists.
+   itself looks it up. Each folder reads as the kernel resolves it.
+   - A mount of the Definition is a login's where the text's reading of its source names one of
+     these folders. The two readings are those of
+     [SEC-home-via-workspace-and-logins §2](SEC-home-via-workspace-and-logins.md).
+   - The kernel's reading of that source may name no login's folder. The home's rule then judges
+     the mount as any other, by clauses 2 to 4 of that ADR.
 2. **Choice.** A choice names, for each program, whether a Workspace gets the host's login. It is
    written in one grammar, wherever it stands: an option, the API, a trusted entry, and the label of
    clause 5.
@@ -153,10 +157,10 @@ mounts.
    - The API's refusal must name each such program, `claude` or `gh`, in its field `logins`. A
      client tells this refusal by that field.
    - The home's rule refuses each other way to the login by a mount, whatever the choice
-     ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md) to
-     [SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
+     ([SEC-home-via-workspace-and-logins §1](SEC-home-via-workspace-and-logins.md) to
+     [SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md)).
    - That refusal names no `--logins`, and the API's carries no field `logins`
-     ([SEC-host-paths-as-kernel-resolves §8](SEC-host-paths-as-kernel-resolves.md)).
+     ([SEC-home-via-workspace-and-logins §8](SEC-home-via-workspace-and-logins.md)).
 5. **Kept.** A Workspace keeps the mounts its container was created with. A start of an existing
    container changes none, whatever it is asked. The label `brood.logins` on the container names the
    choice it was created with. A changed setting or trusted entry changes no container that exists.
@@ -171,7 +175,7 @@ mounts.
      container.
    - Brood must allow a rebuild of such a container whose call names a choice. The new container
      gets that choice, and the label names it.
-   - [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) refuses a start of a
+   - [SEC-home-via-workspace-and-logins](SEC-home-via-workspace-and-logins.md) refuses a start of a
      container that mounts into the home, until it is rebuilt. That refusal holds beside this
      clause.
    - Brood must refuse a start of a container created with the mount of an older Brood, until it is
@@ -179,14 +183,14 @@ mounts.
    - Brood tells such a mount by its source, on a container without the label `brood.claudeData` of
      [OPS-claude-data-kept-per-workspace](OPS-claude-data-kept-per-workspace.md).
    - This refusal works as
-     [SEC-host-paths-as-kernel-resolves §5](SEC-host-paths-as-kernel-resolves.md) says. It holds in
+     [SEC-home-via-workspace-and-logins §5](SEC-home-via-workspace-and-logins.md) says. It holds in
      place of this clause, for these mounts alone.
 6. **No profiles.** Brood keeps no profile of logins.
    - Brood must not make, list, choose, or mount a profile.
    - Brood must not read, change, or remove the folder `brood/logins` of the host user's
      configuration, where an older Brood kept its profiles.
    - The home's rule keeps it from every Workspace, as part of the folder `brood`
-     ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
+     ([SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md)).
 7. **Default.** Two settings give a local folder's new Workspace its default, one for each
    program:
    - `logins.claude` is `on` or `off`. Unset, it is `on`.
@@ -300,10 +304,10 @@ mounts.
       or of another recorded clone. The same holds for the folder around its own clone and for the
       one `start.cloneInto` names.
     - No Workspace mounts the home under any choice
-      ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md)).
+      ([SEC-home-via-workspace-and-logins §1](SEC-home-via-workspace-and-logins.md)).
     - The home's rule keeps `clones.json` from a Workspace, as it lies in the folder `brood` of the
       host user's configuration
-      ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
+      ([SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md)).
 18. **A GitHub remote.** For `logins.gh` `auto`, Brood looks for a GitHub remote of the local
     folder.
     - Brood must read each `remote.<name>.url` and `remote.<name>.pushurl` of the repository that
@@ -328,7 +332,7 @@ mounts.
 - git's configuration, its user, and `gh` as git's credential helper, which
   [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md) decides;
 - other mounts into the home, and each mount that reaches a login's folder, which
-  [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md) decides;
+  [SEC-home-via-workspace-and-logins](SEC-home-via-workspace-and-logins.md) decides;
 - a GitHub Enterprise host, which `auto` does not find, and an alias of `~/.ssh/config` for
   `github.com`: the user sets `on`;
 - a default for all Git URLs, and a choice made by a `devcontainer.json`;
@@ -348,6 +352,9 @@ None.
 
 ## Alternatives considered
 
+- **A login's folder compared by one reading** — an earlier text of clause 1 compared a mount's
+  source with `..` removed and every symbolic link resolved. It did not stand: the home's rule reads
+  each host path by two readings, and the code finds a login's mount by the text's reading.
 - **One choice for both programs, from the host, a profile, or none** — an earlier decision, of
   2026-12-19. A profile was a pair of folders under `brood/logins/<name>` that the user signed
   into inside a Workspace. Under `host`, Brood kept a Definition's own mount of a login and added

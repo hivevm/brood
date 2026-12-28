@@ -13,17 +13,17 @@ the telemetry settings within 10 seconds. `brood up` and the API's start run the
 UI has the API alone ([API-ui-through-local-http-api §1](API-ui-through-local-http-api.md)). So the
 user's defaults lie in one file on the host that both read and write.
 
-A default gives no login to a Git URL, since a setting made once and forgotten is no instruction
-for a repository started later. An entry of the trusted sources names the repository or its owner
-([SEC-logins-host-or-none §14](SEC-logins-host-or-none.md)). It is an instruction of the user, and
-no default. The list needs a place that the CLI and the API share, and that no repository can
-write. The file of the settings is one.
+A default gives no login to a Git URL, since a setting made once and forgotten is no instruction for
+a repository started later. An entry of the trusted sources names the repository or its owner
+([SEC-logins-host-or-none-chosen §14](SEC-logins-host-or-none-chosen.md)). It is an instruction of
+the user, and no default. The list needs a place that the CLI and the API share, and that no
+repository can write. The file of the settings is one.
 
 Three ADRs decide what some keys of the file give:
 
-- [SEC-logins-host-or-none](SEC-logins-host-or-none.md) gives each program's login from the host
-  or not at all, with no profiles of logins. Its keys are `logins.claude` and `logins.gh`.
-  `logins.gh` follows a GitHub remote by default. G-30 asks for these choices.
+- [SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md) gives each program's login
+  from the host or not at all, with no profiles of logins. Its keys are `logins.claude` and
+  `logins.gh`. `logins.gh` follows a GitHub remote by default. G-30 asks for these choices.
 - [SEC-git-config-in-a-volume](SEC-git-config-in-a-volume.md) gives each Workspace a git
   configuration, the host's or a git profile's, as G-31 asks. Its keys are `git.default` and
   `git.profiles`.
@@ -75,17 +75,16 @@ share the file, and each change holds without a new start of `brood serve`.
    | `claude.telemetryLogInterval` | milliseconds, at least 1000 | `5000` | the next container | Claude Code |
    | `claude.telemetryRepository` | whether Claude Code names the repository | `true` | the next container | Claude Code |
 
-   - [SEC-logins-host-or-none §7](SEC-logins-host-or-none.md) decides what `logins.claude`
-     and `logins.gh` give. Its clause 18 decides what a GitHub remote is.
-   - [SEC-logins-host-or-none §14](SEC-logins-host-or-none.md) to its clause 17 decide what
-     `logins.trusted` gives.
+   - [SEC-logins-host-or-none-chosen §7](SEC-logins-host-or-none-chosen.md) decides what
+     `logins.claude` and `logins.gh` give. Its clause 18 decides what a GitHub remote is.
+   - [SEC-logins-host-or-none-chosen §14](SEC-logins-host-or-none-chosen.md) to its clause 17 decide
+     what `logins.trusted` gives.
    - [SEC-git-config-in-a-volume §2](SEC-git-config-in-a-volume.md) decides what
      `git.default` gives. Its clause 3 decides what `git.profiles` holds.
    - [OPS-claude-data-kept-per-workspace §1](OPS-claude-data-kept-per-workspace.md) decides what
      `claude.dataFolder` gives and which values it refuses.
    - [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) decides what the
      keys `telemetry.*` and `claude.telemetry*` do, and the variables they set in a container.
-   - Where that ADR says the settings `claude.*`, it means the keys `claude.telemetry*` alone.
    - `claude.dataFolder` is no setting of the telemetry. That ADR does not decide it.
    - *The next container* is the next one Brood creates, by a start or a rebuild.
    - A further key may come without an ADR only where it gives a default to an option that exists.
@@ -101,7 +100,7 @@ share the file, and each change holds without a new start of `brood serve`.
    `--allow-host-ports`, or `--display`.
    - No setting but `logins.trusted` may give a login to a Git URL.
    - `logins.trusted` gives one only as
-     [SEC-logins-host-or-none §14](SEC-logins-host-or-none.md) to its clause 17 say.
+     [SEC-logins-host-or-none-chosen §14](SEC-logins-host-or-none-chosen.md) to its clause 17 say.
    - `logins.claude` and `logins.gh` must give a Git URL no login, `logins.gh` `auto` included.
    - `git.default` gives a Git URL's Workspace a git configuration. That is no login.
 5. **No secret.** No setting holds a token, a password, a private key, or a header of the
@@ -112,7 +111,7 @@ share the file, and each change holds without a new start of `brood serve`.
    not allowed. It must name the file and the key.
    - Brood must keep a key it does not know, and name it once for each run.
    - A `logins.default` of an older Brood is such a key. Brood reads nothing of it
-     ([SEC-logins-host-or-none §7](SEC-logins-host-or-none.md)).
+     ([SEC-logins-host-or-none-chosen §7](SEC-logins-host-or-none-chosen.md)).
    - An older Brood may have written a value this Brood does not allow. A trusted entry that names
      a profile is one. Brood refuses it as any value not allowed.
    - Where a value is allowed alone and not beside another key, Brood must refuse it.
@@ -193,18 +192,18 @@ None.
 - **Leave the rule of the topics to the ADRs of each topic** — each states it for its own keys.
   Then no ADR says it of the whole file, and a fourth topic would need the rule written again.
 - **Prefix each key by its topic, such as `claude.login` and `gh.login`** — the topic stands in the
-  key. [SEC-logins-host-or-none §7](SEC-logins-host-or-none.md) names the keys `logins.claude` and
-  `logins.gh`, beside `logins.trusted`. A rename would also move `start.claude` and `start.gh`, two
-  keys that users have written, for no change of what they do.
+  key. [SEC-logins-host-or-none-chosen §7](SEC-logins-host-or-none-chosen.md) names the keys
+  `logins.claude` and `logins.gh`, beside `logins.trusted`. A rename would also move `start.claude`
+  and `start.gh`, two keys that users have written, for no change of what they do.
 - **A file for each topic** — the separation by the file system. But a change of several topics at
   once, such as a reset, needs several locks, and the trusted sources name both programs.
 - **One key `logins.default` with a grammar of `on`, `off`, and `auto` per program** — no change of
   the file. The maintainer chose two keys, so that each section of the dialog changes its own.
-- **Read `logins.default` where neither new key stands** — no setting is lost by the update. But
-  it costs a special case in clauses 6 to 8, and the maintainer decided on 2026-12-22 that the
-  settings of an older Brood need not work on. So `logins.default` is a key Brood does not know: a
-  user who set `none` gets both logins at the next start, until they set the new keys, as
-  [SEC-logins-host-or-none §7](SEC-logins-host-or-none.md) says.
+- **Read `logins.default` where neither new key stands** — no setting is lost by the update. But it
+  costs a special case in clauses 6 to 8, and the maintainer decided on 2026-12-22 that the settings
+  of an older Brood need not work on. So `logins.default` is a key Brood does not know: a user who
+  set `none` gets both logins at the next start, until they set the new keys, as
+  [SEC-logins-host-or-none-chosen §7](SEC-logins-host-or-none-chosen.md) says.
 - **A command of its own for git profiles, as `brood logins trust` is for the trusted sources** —
   one profile changes without the others on a terminal. Nothing asked for it yet. The web UI's form
   changes one at a time already, and the CLI takes the whole object like `logins.trusted`.
@@ -267,10 +266,7 @@ None.
   Code, `logins.gh` to GitHub, and `logins.trusted` to the Git sources. The table says it.
 - Negative / trade-offs: the section *Git sources* and the section of git have near names. The
   first concerns Git URLs and their logins, the second the git configuration.
-- Follow-ups: [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) claims
-  the settings `claude.*` in its *Applies to* and its clauses 2, 8, and 10. Since
-  `claude.dataFolder` came, that wording takes in a key it does not decide. Clause 2 here reads it
-  as `claude.telemetry*`. A later revision of that ADR narrows the wording.
+- Follow-ups: none.
 
 ## Enforcement
 

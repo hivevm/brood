@@ -1,6 +1,6 @@
 //! The host's folders that Brood finds from `HOME` and the XDG variables, each by one rule: a
 //! variable names a folder only where it names an absolute path, and a relative or empty one counts
-//! as unset (SEC-host-paths-as-kernel-resolves §2). Every module of `brood-core`, `brood-api`, and
+//! as unset (SEC-home-via-workspace-and-logins §2). Every module of `brood-core`, `brood-api`, and
 //! `brood-cli` finds these folders here.
 
 use std::path::PathBuf;
@@ -56,7 +56,7 @@ pub fn missing(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-host-paths-as-kernel-resolves
+    //! Verifies: SEC-home-via-workspace-and-logins
     use super::*;
 
     type Finder = fn(&dyn Fn(&str) -> Option<String>) -> Option<PathBuf>;

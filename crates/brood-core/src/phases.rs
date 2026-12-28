@@ -36,19 +36,20 @@ pub enum Phase {
     /// The engine offers less than `hostRequirements` asks, as a sentence; the Workspace starts all
     /// the same (API-host-requirements-checked-not-enforced §3).
     HostRequirements(String),
-    /// A new container gets no login (SEC-logins-host-or-none §4); why a trusted source
+    /// A new container gets no login (SEC-logins-host-or-none-chosen §4); why a trusted source
     /// gave none, as a sentence, where one matches.
     LoginsWithheld(Option<String>),
     /// A trusted source gives a new container its logins, as a sentence
-    /// (SEC-logins-host-or-none §16).
+    /// (SEC-logins-host-or-none-chosen §16).
     LoginsTrusted(String),
     /// `logins.gh` `auto` gave a local folder's new container `gh`'s login by the GitHub remote it
-    /// names, or none, as a sentence (SEC-logins-host-or-none §18).
+    /// names, or none, as a sentence (SEC-logins-host-or-none-chosen §18).
     LoginsByRemote(String),
     /// A mount of the Definition was left out, and what lies there now, as a sentence
-    /// (SEC-logins-host-or-none §8).
+    /// (SEC-logins-host-or-none-chosen §8).
     LoginsReplaced(String),
-    /// The host lacks a login the Workspace gets, as a sentence (SEC-logins-host-or-none §9).
+    /// The host lacks a login the Workspace gets, as a sentence
+    /// (SEC-logins-host-or-none-chosen §9).
     LoginsMissing(String),
     /// Where Claude Code keeps the new container's data, and what comes from the host, as a
     /// sentence (OPS-claude-data-kept-per-workspace §13).

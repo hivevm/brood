@@ -73,8 +73,7 @@ We will give the remote user the host user's IDs under rootful engines and rootl
 - a source in a volume, whose clone Brood gives to the remote user already
   ([ARC-git-urls-cloned-by-helper §7](ARC-git-urls-cloned-by-helper.md));
 - macOS and Windows, whose engines share host folders under the container user's IDs;
-- Docker Desktop for Linux, which the CI does not offer;
-- the settings of the ruleset on `main`, which a maintainer sets by `CONTRIBUTING.md`.
+- Docker Desktop for Linux, which the CI does not offer.
 
 ## Latitude
 
