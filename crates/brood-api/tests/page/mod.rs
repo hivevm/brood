@@ -1416,16 +1416,16 @@ done
     std::fs::write(home.join("agents.json"), "[]").unwrap();
 }
 
-/// Sends `text` as a prompt of the chat, once the page lets it.
+/// Sends `text` as a prompt of the chat by facet's send button, once the page lets it.
 async fn prompt(page: &mut Page, text: &str) {
-    page.until("!document.querySelector('#prompt button[type=\"submit\"]').disabled")
+    page.until("!document.getElementById('send').disabled")
         .await;
     page.run(&format!(
         r#"(() => {{
             const field = document.getElementById("prompt-text");
             field.value = "{text}";
             field.dispatchEvent(new Event("input"));
-            document.getElementById("prompt").requestSubmit();
+            document.getElementById("send").click();
         }})()"#
     ))
     .await;
@@ -1972,7 +1972,7 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
 
 /// The controls the page draws itself, as it loads with a Workspace listed. Each control that moves
 /// to facet lowers it; none raises it.
-const OWN_CONTROLS: u64 = 16;
+const OWN_CONTROLS: u64 = 14;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own() {
@@ -1990,6 +1990,15 @@ async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own()
         page.ask(own).await,
         Ok(json!(OWN_CONTROLS)),
         "a control of the page's own came or went: one that moved to facet lowers OWN_CONTROLS"
+    );
+    // An action that destroys takes facet's tone for it.
+    assert_eq!(
+        page.ask(
+            "['#container-remove', '#remove-go', '#remove-workspace'].map((s) => { \
+               const e = document.querySelector(s); return e.tone ?? e.dataset.tone; })"
+        )
+        .await,
+        Ok(json!(["error", "error", "error"]))
     );
     // A state shows as facet's tag, its tone by the kind of state.
     assert_eq!(
@@ -2631,8 +2640,7 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
     page.until(&format!("{copy} !== undefined")).await;
     // Until the user asks for the copy, the chat takes no prompt for it.
     assert_eq!(
-        page.ask("document.querySelector('#prompt button[type=\"submit\"]').disabled")
-            .await,
+        page.ask("document.getElementById('send').disabled").await,
         Ok(json!(true))
     );
     page.run(&format!("{copy}.click()")).await;
@@ -2721,9 +2729,20 @@ async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() 
     };
     page.until("!document.getElementById('remote').disabled")
         .await;
-    page.run("document.getElementById('remote').click()").await;
+    // facet's toggle shows the state Claude Code reports: off before, on once it is on.
+    assert_eq!(
+        page.ask("document.getElementById('remote').pressed").await,
+        Ok(json!(false))
+    );
+    // The click itself turns nothing on: the toggle waits for Claude Code.
+    assert_eq!(
+        page.ask("(() => { const r = document.getElementById('remote'); r.click(); return r.pressed; })()")
+            .await,
+        Ok(json!(false))
+    );
     page.until(&format!(
-        "{STATE}.includes('Remote Control is on') && {STATE}.includes('{ANEW}')"
+        "{STATE}.includes('Remote Control is on') && {STATE}.includes('{ANEW}') \
+         && document.getElementById('remote').pressed"
     ))
     .await;
     let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();

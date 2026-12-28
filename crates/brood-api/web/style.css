@@ -637,18 +637,7 @@ main {
 
 .composer textarea:focus-visible { outline: none; }
 
-button.send {
-  display: inline-grid;
-  place-items: center;
-  width: 2rem;
-  height: 2rem;
-  flex: none;
-  padding: 0;
-  border-radius: 0.55rem;
-}
-
-button[type="submit"].send { background: var(--send); border-color: var(--send); color: var(--h5-compact-on-accent); }
-button[type="submit"].send:hover { filter: brightness(0.93); }
+#send { flex: none; }
 
 
 .prompt-foot {
@@ -673,7 +662,6 @@ button[type="submit"].send:hover { filter: brightness(0.93); }
 .prompt-foot button:hover, #chat-model.open, #chat-mode.open, #conversations.open { background: var(--hover); }
 #chat-model .effort { margin-left: 0.4rem; color: var(--muted); }
 #chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
-#remote { display: inline-flex; align-items: center; gap: 0.4rem; color: var(--muted); }
 #conversations { color: var(--muted); }
 #conversations-menu { max-width: min(30rem, 90vw); }
 #conversations-menu .label { overflow: hidden; text-overflow: ellipsis; }
@@ -681,9 +669,6 @@ button[type="submit"].send:hover { filter: brightness(0.93); }
 #conversations-menu .prompt-entry:focus, #conversations-menu .prompt-entry:hover { color: var(--text); }
 #conversations-menu .earlier-prompts { font-style: italic; }
 #conversations-menu p { margin: 0; padding: 0.4rem 0.6rem; color: var(--muted); font-size: 0.85rem; }
-#remote::before { content: ""; width: 0.5rem; height: 0.5rem; border: 1px solid currentColor; border-radius: 50%; }
-#remote[aria-pressed="true"] { color: var(--text); }
-#remote[aria-pressed="true"]::before { background: var(--running); border-color: var(--running); }
 
 /* The menus of model, effort, and mode. */
 .choices {
