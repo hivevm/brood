@@ -24,6 +24,20 @@ var design_compact_default = {
     tonal: { container: "on-surface", label: "surface" },
     text: { label: "on-surface" }
   },
+  tones: {
+    error: {
+      outlined: { container: "surface", label: "error", outline: "error" },
+      filled: { container: "error-strong", label: "on-error" },
+      tonal: { container: "error-strong", label: "on-error" },
+      text: { label: "error" }
+    }
+  },
+  pressed: {
+    outlined: { container: "accent-strong", label: "on-accent", outline: "accent" },
+    filled: { container: "accent-strong", label: "on-accent", outline: "accent" },
+    tonal: { container: "accent-strong", label: "on-accent", outline: "accent" },
+    text: { container: "accent-strong", label: "on-accent", outline: "accent" }
+  },
   minTouchTarget: 24,
   anatomy: [
     { name: "Container", part: "button", side: "left", ring: true },
@@ -44,7 +58,9 @@ var design_compact_default = {
     hovered: "6 % of the label color mixed into the container",
     focused: "Focus ring of 2 px in accent, for keyboard focus only",
     pressed: "12 % of the label color mixed into the container",
-    disabled: "The whole component at 45 % opacity"
+    disabled: "The whole component at 45 % opacity",
+    toggled: "With toggle, off: filled and tonal look outlined, as they look on otherwise. On: container in accent-strong with an outline in accent, which stands out from the page also in dark, label in on-accent",
+    toned: 'tone="error": an action that destroys. filled and tonal in error-strong, outlined and text with the label in error, outlined with its outline in error. A toggle takes no tone'
   }
 };
 
@@ -54,6 +70,9 @@ class ButtonElement extends ControlElement {
     variant: { reflect: true },
     size: { reflect: true },
     type: {},
+    tone: { reflect: true },
+    toggle: { type: Boolean, reflect: true },
+    pressed: { type: Boolean, reflect: true },
     hasIcon: { state: true },
     accessibleLabel: { attribute: "aria-label" },
     popup: { attribute: "aria-haspopup" },
@@ -61,7 +80,9 @@ class ButtonElement extends ControlElement {
     description: { attribute: "aria-description" }
   };
   behavior = new ButtonBehavior((reaction) => {
-    if (reaction === "submit")
+    if (reaction === "change")
+      this.changed();
+    else if (reaction === "submit")
       this.internals.form?.requestSubmit();
     else if (reaction === "reset")
       this.internals.form?.reset();
@@ -71,14 +92,25 @@ class ButtonElement extends ControlElement {
     this.variant = variant;
     this.size = "s";
     this.type = "button";
+    this.tone = null;
+    this.toggle = false;
+    this.pressed = false;
     this.hasIcon = false;
     this.addEventListener("click", (e) => {
-      this.behavior.configure({ disabled: this.disabled, type: this.type });
+      this.behavior.configure({ disabled: this.disabled, type: this.type, toggle: this.toggle, pressed: this.pressed });
       if (!this.behavior.activate()) {
         e.preventDefault();
         e.stopImmediatePropagation();
       }
     }, true);
+  }
+  changed() {
+    this.pressed = this.behavior.state.pressed;
+    const change = new Event("change", { bubbles: true, composed: true, cancelable: true });
+    if (!this.dispatchEvent(change)) {
+      this.behavior.revert();
+      this.pressed = this.behavior.state.pressed;
+    }
   }
   ariaTargets() {
     return [{ control: this.renderRoot.querySelector("button"), named: false }];
@@ -86,7 +118,7 @@ class ButtonElement extends ControlElement {
   render() {
     return b`
       <button part="button" type="button" ?disabled=${this.disabled} aria-label=${this.accessibleLabel ?? A}
-        aria-haspopup=${this.popup ?? A} aria-expanded=${this.expanded ?? A}
+        aria-haspopup=${this.popup ?? A} aria-expanded=${this.expanded ?? A} aria-pressed=${this.toggle ? String(this.pressed) : A}
         aria-description=${this.description ?? A}>
         <span part="icon" ?hidden=${!this.hasIcon}><slot name="icon" @slotchange=${this.onIcon}></slot></span>
         <span part="label"><slot></slot></span>
@@ -100,12 +132,15 @@ class ButtonElement extends ControlElement {
 // components/actions/button/renderers/compact.ts
 var d = design_compact_default.sizes.default;
 var { outlined } = design_compact_default.variants;
-var variants = { ...design_compact_default.variants, elevated: outlined };
-var variantCss = Object.entries(variants).map(([name, v]) => `
-  :host([variant="${name}"]) button {
+var look = (host, v) => `
+  :host(${host}) button {
     --container: ${v.container ? color(v.container) : "transparent"};
     color: ${color(v.label)}; border-color: ${v.outline ? color(v.outline) : "transparent"};
-  }`).join("");
+  }`;
+var variants = { ...design_compact_default.variants, elevated: outlined };
+var tones = { ...design_compact_default.tones.error, elevated: design_compact_default.tones.error.outlined };
+var pressed = { ...design_compact_default.pressed, elevated: design_compact_default.pressed.outlined };
+var variantCss = Object.entries(variants).map(([name, v]) => look(`[variant="${name}"]`, v)).join("") + Object.entries(tones).map(([name, v]) => look(`[variant="${name}"][tone="error"]:not([toggle])`, v)).join("") + look(':is([variant="filled"], [variant="tonal"])[toggle]:not([pressed])', outlined) + Object.entries(pressed).map(([name, v]) => look(`[variant="${name}"][toggle][pressed]`, v)).join("");
 
 class H5Button2 extends ButtonElement {
   constructor() {
@@ -127,6 +162,9 @@ class H5Button2 extends ButtonElement {
     [part="icon"][hidden] { display: none; }
     ::slotted([slot="icon"]) { width: 100%; height: 100%; fill: currentColor; pointer-events: none; }
     :host([disabled]) button { cursor: default; opacity: .45; background: var(--container); }
+    @media (forced-colors: active) {
+      :host([toggle][pressed]) button:not(:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; }
+    }
   `, r2(variantCss)];
 }
 customElements.define("h5-button", H5Button2);

@@ -51,7 +51,7 @@ var design_compact_default = {
       success: { key: "success" },
       warning: { key: "warning" }
     },
-    roles: { sunken: ["neutral", 95, 11], surface: ["neutral", 97, 15], container: ["neutral", 99, 20], "on-surface": ["neutral", 10, 90], "on-surface-muted": ["neutral", 40, 70], outline: ["neutral", 90, 30], "outline-strong": ["neutral", 55, 55], fill: ["neutral", 90, 25], raised: ["neutral", 100, 40], accent: ["accent", 50, 60], "accent-strong": ["accent", 40, 40], "on-accent": ["accent", 100, 100], error: ["error", 40, 70], success: ["success", 40, 70], warning: ["warning", 40, 70], track: ["neutral", 55, 55] }
+    roles: { sunken: ["neutral", 95, 11], surface: ["neutral", 97, 15], container: ["neutral", 99, 20], "on-surface": ["neutral", 10, 90], "on-surface-muted": ["neutral", 40, 70], outline: ["neutral", 90, 30], "outline-strong": ["neutral", 55, 55], fill: ["neutral", 90, 25], raised: ["neutral", 100, 40], accent: ["accent", 50, 60], "accent-strong": ["accent", 40, 40], "on-accent": ["accent", 100, 100], error: ["error", 40, 70], "error-strong": ["error", 40, 40], "on-error": ["error", 100, 100], success: ["success", 40, 70], warning: ["warning", 40, 70], track: ["neutral", 55, 55] }
   }
 };
 

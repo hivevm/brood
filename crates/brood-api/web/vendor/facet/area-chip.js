@@ -1,6 +1,6 @@
 import {
   H5AreaChip2
-} from "./chunks/b4mesc0n.js";
+} from "./chunks/5dqpgp7d.js";
 import"./chunks/kxpatdhn.js";
 import"./chunks/33zfg2qm.js";
 import"./chunks/05m0z5mv.js";

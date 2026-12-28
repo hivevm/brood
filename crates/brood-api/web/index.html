@@ -142,7 +142,7 @@
           <span class="muted">Brood did not start it</span>
           <h5-button id="container-start">Start</h5-button>
           <h5-button id="container-stop">Stop</h5-button>
-          <h5-button id="container-remove" title="Its volumes stay">Remove</h5-button>
+          <h5-button id="container-remove" tone="error" title="Its volumes stay">Remove</h5-button>
         </div>
       </header>
       <div class="container-body">
@@ -197,7 +197,7 @@
             <option id="start-workspace" value="start-workspace">Start</option>
             <option id="stop-workspace" value="stop-workspace">Stop</option>
             <option id="rebuild-workspace" value="rebuild-workspace">Rebuild…</option>
-            <option id="remove-workspace" value="remove-workspace">Remove</option>
+            <option id="remove-workspace" value="remove-workspace" data-tone="error">Remove</option>
           </h5-menu>
         </div>
         <h5-icon-button id="toggle-details" toggle pressed title="Details" aria-label="Details" aria-controls="details">
@@ -242,12 +242,12 @@
             <input type="file" id="attach-input" multiple hidden>
             <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code, / for commands…" aria-label="Prompt"
               aria-autocomplete="list" aria-controls="slash"></textarea>
-            <button type="submit" class="send" title="Send (Enter)" aria-label="Send">
+            <h5-icon-button id="send" type="submit" variant="filled" title="Send (Enter)" aria-label="Send">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3M4 7l4-4 4 4"/></svg>
-            </button>
+            </h5-icon-button>
           </form>
           <div class="prompt-foot">
-            <button type="button" id="remote" aria-pressed="false">Remote</button>
+            <h5-button id="remote" variant="text" toggle>Remote</h5-button>
             <button type="button" id="conversations" popovertarget="conversations-menu" aria-haspopup="menu" title="The conversations with Claude Code in this folder">Conversations</button>
             <span class="spacer"></span>
             <button type="button" id="chat-model" popovertarget="model-menu" aria-haspopup="menu" title="Model and effort"></button>
@@ -344,7 +344,7 @@
         Workspace of the same source</label>
     </div>
     <h5-button slot="actions" id="remove-cancel" variant="text" value="cancel" autofocus>Cancel</h5-button>
-    <h5-button slot="actions" id="remove-go" variant="tonal">Remove</h5-button>
+    <h5-button slot="actions" id="remove-go" variant="tonal" tone="error">Remove</h5-button>
   </h5-dialog>
   <h5-dialog id="about" headline="About Brood">
     <p>Brood runs many Dev Containers side by side, one per piece of work, from local folders or Git

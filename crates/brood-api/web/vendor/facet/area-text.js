@@ -1,6 +1,6 @@
 import {
   H5AreaText2
-} from "./chunks/t2ryfznm.js";
+} from "./chunks/bq4c8fz8.js";
 import"./chunks/qdbj368q.js";
 import"./chunks/jq8swsvs.js";
 import"./chunks/05m0z5mv.js";

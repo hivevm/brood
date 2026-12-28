@@ -1,6 +1,6 @@
 import {
   H5RangeSlider2
-} from "./chunks/0h7q2kd6.js";
+} from "./chunks/j44ba4tg.js";
 import"./chunks/0k6mn498.js";
 import"./chunks/7tark3p7.js";
 import"./chunks/6gq3s85a.js";

@@ -144,8 +144,14 @@ colours of facet's theme.
     `pick.js` is gone, and the field of an answer of one's own to a question is `h5-field-text`.
     Every control on the page outside the parts below is facet's; 16 of the page's own are left,
     each in a part the list below names.
+  - #42 and #43 closed on 2026-12-28 by facet's PR #45, released as v0.1.0-rc.5: a tone for an
+    action that destroys, `h5-button` that toggles, and a filled icon button in Compact. Brood
+    moved to v0.1.0-rc.5 the same day. A container's Remove and the Workspace's take the tone, the
+    composer's send is a filled `h5-icon-button`, and Remote is a toggle `h5-button`. A stop
+    destroys nothing and takes no tone; the Stop of *Run* keeps its red icon. 14 of the page's own
+    controls are left.
   - Next: a release of facet that is no pre-release.
-- Brood's own, as read in v0.1.0-rc.4 on 2026-12-28: the parts facet has no component for. Each
+- Brood's own, as read in v0.1.0-rc.5 on 2026-12-28: the parts facet has no component for. Each
   takes facet's colour roles, and each moves once facet gains a component for it. On 2026-12-28
   the maintainer decided which of those still without an issue go to facet: the lists of entries
   to open and the path of folders. The others need none.
@@ -167,20 +173,13 @@ colours of facet's theme.
     `h5-area-text` grows too, but shows no text where it is empty, which the composer needs for
     the prompt Claude Code suggests and Tab takes (facet's ADR 028 rules out a placeholder). Its
     list of commands points at the active one with `aria-activedescendant`, which cannot reach an
-    input in facet's shadow root. Asked of facet as issue #44, posted on 2026-12-28. Its send is
-    an icon alone filled in the accent, which Compact's icon button lacks. Asked of facet as issue
-    #42, posted on 2026-12-28, with the next point.
-  - Remote, a word that is on or off: `h5-button` takes no `toggle`, a selectable `h5-chip` is a
-    filter among several, and `h5-switch` is a setting with its label beside it.
+    input in facet's shadow root. Asked of facet as issue #44, posted on 2026-12-28.
   - The chat's menus of the model, the effort, the mode, and the conversations: a digit chooses,
     an item shows a value at its end, and lines say a state, none of which `h5-menu` has. Asked of
     facet as issue #41, posted on 2026-12-28.
   - The files attached to a prompt, each with its picture or its name and a way to leave it out.
     `h5-chip` shows no picture.
   - The dot of a Session, a state without a word, beside its command.
-  - The danger colour of an action that destroys: facet's buttons and menu items take no tone, so
-    a container's Remove and the Workspace's lost it; an icon button keeps it through its icon.
-    Asked of facet as issue #43, posted on 2026-12-28.
   - A question of Claude Code: rows with a letter, a row for an answer of one's own, and pages.
     `h5-area-radio` and `h5-area-checkbox` have neither.
   - The chat: its messages, the steps of tools that fold, the pictures to open, markdown, and the
@@ -188,7 +187,7 @@ colours of facet's theme.
   - The terminal, and the logs and outputs as text.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
-- facet: v0.1.0-rc.4, a pre-release of 2026-12-28.
+- facet: v0.1.0-rc.5, a pre-release of 2026-12-28.
 
 **Where:** `crates/brood-api/web/`;
 [API-ui-through-local-http-api §6](../adr/API-ui-through-local-http-api.md); `docs/CONVENTIONS.md`,

@@ -1879,7 +1879,7 @@ function isBlocked(name) {
 
 function showSend() {
   const { name } = selected;
-  $("prompt").querySelector('button[type="submit"]').disabled = opening.has(name) || uploading(name) || isBlocked(name);
+  $("send").disabled = opening.has(name) || uploading(name) || isBlocked(name);
 }
 
 // A tool Claude Code used, as a line that opens to its input and its result. Both are filled in
@@ -2932,7 +2932,7 @@ function newChat() {
 
 function showRemote() {
   const { state, why } = held[selected?.name]?.remote ?? { state: "off" };
-  $("remote").ariaPressed = String(state === "on");
+  $("remote").pressed = state === "on";
   $("remote").disabled = !selected || opening.has(selected.name) || state === "connecting";
   $("remote").title = state === "on" && !why ? "Remote Control is on; a click ends it"
     : why ? `Remote Control: ${why}` : "Share this chat with claude.ai and the Claude app";
@@ -2958,7 +2958,8 @@ async function remoteOn(workspace) {
   }
 }
 
-$("remote").addEventListener("click", toggleRemote);
+// The button shows the state Claude Code reports, not the click.
+$("remote").addEventListener("change", (event) => { event.preventDefault(); toggleRemote(); });
 
 // Files for the next prompt: each is uploaded at once into the Workspace's folder, and the prompt
 // names where it lies.
