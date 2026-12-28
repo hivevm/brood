@@ -4,7 +4,6 @@
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-devcontainer/`, `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, the command `brood up`, the web UI's start
-- **Supersedes:** [SEC-host-display-for-workspace](SEC-host-display-for-workspace.md)
 
 ## Context
 
@@ -71,6 +70,9 @@ None.
 
 ## Alternatives considered
 
+- **The cookie removed by `brood rm` alone** — an earlier text of clause 3 named no other removal.
+  It did not stand: a rebuild whose new container gets no display left the old cookie in the state
+  folder.
 - **Every Workspace gets the display, as in VS Code** — X11 would give each container the
   screen and keys of the host.
 - **X11 over TCP** — the display listens on the network, and its cookie travels in clear.

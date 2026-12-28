@@ -107,8 +107,8 @@ Tests of `crates/brood-api/tests/api.rs`:
   a relative path, and `404` for a missing one and for a file.
 - `the_folders_of_the_home_are_listed_where_no_path_is_given` gets the home that the server was
   given.
-- `an_empty_or_relative_home_is_no_home_to_list`, which cites
-  SEC-host-paths-as-kernel-resolves too, gets `404` where the home is empty or relative.
+- `an_empty_or_relative_home_is_no_home_to_list`, which cites SEC-home-via-workspace-and-logins too,
+  gets `404` where the home is empty or relative.
 - `the_host_folders_endpoint_answers_no_method_that_could_change_one` finds that the endpoint
   answers no method that changes a folder.
 

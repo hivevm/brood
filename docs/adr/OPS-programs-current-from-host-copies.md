@@ -35,10 +35,10 @@ Forces:
   version at each use of the copy.
 - **Programs and logins are chosen apart.** On 2026-12-20 the maintainer asked that a start choose
   whether `gh` and Claude Code are installed and say nothing of logins
-  ([SEC-logins-host-or-none §13](SEC-logins-host-or-none.md)).
+  ([SEC-logins-host-or-none-chosen §13](SEC-logins-host-or-none-chosen.md)).
 - **A Workspace is trusted with nothing beyond itself.** A coding agent or a cloned repository must
   not change the copy from which another Workspace is installed. No Workspace mounts the home, under
-  any choice of logins ([SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md)),
+  any choice of logins ([SEC-home-via-workspace-and-logins](SEC-home-via-workspace-and-logins.md)),
   so none reaches the cache.
 - **A Definition is the user's text.** What runs then differs from what it says, and G-9 asks that
   Brood name what it does not act on.
@@ -97,7 +97,7 @@ its copy, and leave their Features out.
    - Where a start does not ask for a program, Brood must load no copy of it and must not name it
      missing.
    - Which login the Workspace gets must not count
-     ([SEC-logins-host-or-none §13](SEC-logins-host-or-none.md)).
+     ([SEC-logins-host-or-none-chosen §13](SEC-logins-host-or-none-chosen.md)).
 3. **Current.** Before each install, Brood must read the current version of the program. Where the
    cache holds another version or none, Brood must load that version.
    - For Claude Code, it is the version that the channel `stable` names in
@@ -118,10 +118,10 @@ its copy, and leave their Features out.
    - Brood must refuse a mount of a Definition whose source lies in the cache or holds it, before
      any call to the engine.
    - Brood must refuse a mount that holds the host user's whole home too
-     ([SEC-host-paths-as-kernel-resolves §1](SEC-host-paths-as-kernel-resolves.md)).
+     ([SEC-home-via-workspace-and-logins §1](SEC-home-via-workspace-and-logins.md)).
    - The home's rule makes both refusals, whatever the choice of logins.
    - It refuses the cache as part of the folder `brood` of the host user's cache, wherever it lies
-     ([SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md)).
+     ([SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md)).
    - Brood must refuse a platform that the release does not name, so that no name a Workspace
      gives becomes a path of the host.
 7. **Install.** Brood must compare the cached file with its SHA-256 before it hands the file to the

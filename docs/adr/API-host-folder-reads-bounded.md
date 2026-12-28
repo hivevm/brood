@@ -77,8 +77,7 @@ and a process runs at most 16 such reads at once.
 
 **Out of scope:**
 
-- the reads of a start's checks, which resolve the folder outside the budget, and the read of a
-  build context;
+- the read of a build context;
 - a setting for the bound or the cap;
 - the other failures of the listing, which API-host-folders-listed-by-name decides;
 - the threads that follow the links of a listed folder

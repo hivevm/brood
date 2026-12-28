@@ -3,7 +3,7 @@
 - **Status:** 🟢 accepted
 - **Date:** 2026-12-22
 - **Deciders:** Brood maintainers
-- **Applies to:** `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the command `brood serve`, the brood daemon, the settings `telemetry.*` and `claude.*`, the telemetry endpoint of the API, the section *Telemetry* of the settings in the web UI, every command that creates a Workspace
+- **Applies to:** `crates/brood-api/`, `crates/brood-core/`, `crates/brood-cli/`, the command `brood serve`, the brood daemon, the settings `telemetry.*` and `claude.telemetry*`, the telemetry endpoint of the API, the section *Telemetry* of the settings in the web UI, every command that creates a Workspace
 
 ## Context
 
@@ -85,7 +85,8 @@ settings while `brood serve` runs, and show whether each signal arrives.
 
    - `telemetry.otlp` and the keys `telemetry.*` of this table hold for a running `brood serve`,
      by clause 3, and for the next container, by clause 11.
-   - The keys `claude.*` hold for the next container alone. `brood serve` does not read them.
+   - The keys `claude.telemetry*` hold for the next container alone. `brood serve` does not read
+     them.
    - The column *Variable of a container* names what clause 8 sets in a container.
    - Brood must not read these variables from the host. No variable of the host sets a key of
      this table.
@@ -154,8 +155,9 @@ settings while `brood serve` runs, and show whether each signal arrives.
    - `OTEL_EXPORTER_OTLP_ENDPOINT`, by clause 9;
    - the variables of `telemetry.protocol`, `telemetry.metrics`, `telemetry.logs`,
      `telemetry.traces`, and `telemetry.metricInterval`, as the table of clause 2 gives them;
-   - those of the `claude.*` keys. Where `claude.telemetry` is `false`, Brood must set none of
-     them. Where another `claude.*` flag is `false`, Brood must leave that flag's variable out.
+   - those of the `claude.telemetry*` keys. Where `claude.telemetry` is `false`, Brood must set none
+     of them. Where another `claude.telemetry*` flag is `false`, Brood must leave that flag's
+     variable out.
 
    While telemetry is off, Brood must set none of them. `brood serve --otlp` counts for the starts
    by its API. A variable that the Definition sets itself wins over Brood's.
@@ -177,9 +179,9 @@ settings while `brood serve` runs, and show whether each signal arrives.
      containers.
    - Where the collector's host is any other, the container gets the URL as it stands.
 10. **Where they stand.** The dialog of the web UI must show the `telemetry.*` keys in its section
-    *Telemetry*, and the `claude.*` keys in a section *Claude Code*.
+    *Telemetry*, and the `claude.telemetry*` keys in a section *Claude Code*.
     - Each signal's switch must stand with the status of clause 15 on its line.
-    - While telemetry is off, the dialog must show the `claude.*` keys as without effect.
+    - While telemetry is off, the dialog must show the `claude.telemetry*` keys as without effect.
 11. **When they hold for a Workspace.** A change holds for the next container. The dialog and the
     handbook must say that a Workspace takes it up with a rebuild.
 12. **What is not set.** No setting may turn on the content of prompts, of answers, or of tools in
@@ -378,6 +380,8 @@ and those of a container's variables G-42.
     a Workspace's log once across pauses of the logs;
   - `a_line_the_engine_keeps_in_parts_is_sent_in_parts_without_the_engines_times`, which finds no
     time of the engine in what is sent;
+  - `a_line_kept_while_a_read_ended_before_its_first_line_arrives`, which resumes a stream that
+    ended while the container runs on, for clause 6;
   - `the_api_tells_whether_each_signal_reaches_the_collector`, for clauses 13 and 14. It finds a
     failure with a reason at a collector that refuses and at one out of reach. It finds no user or
     password in the answer, and the answer empty without a collector;

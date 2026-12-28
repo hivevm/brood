@@ -4,7 +4,6 @@
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-cli/`, `crates/brood-api/`, `crates/brood-server/`, `crates/brood-client/`, the folder `brood` in the host user's configuration, every command that creates a Workspace or starts Claude Code
-- **Supersedes:** [SEC-logins-host-or-none](SEC-logins-host-or-none.md)
 
 ## Context
 
@@ -353,6 +352,9 @@ None.
 
 ## Alternatives considered
 
+- **A login's folder compared by one reading** — an earlier text of clause 1 compared a mount's
+  source with `..` removed and every symbolic link resolved. It did not stand: the home's rule reads
+  each host path by two readings, and the code finds a login's mount by the text's reading.
 - **One choice for both programs, from the host, a profile, or none** — an earlier decision, of
   2026-12-19. A profile was a pair of folders under `brood/logins/<name>` that the user signed
   into inside a Workspace. Under `host`, Brood kept a Definition's own mount of a login and added

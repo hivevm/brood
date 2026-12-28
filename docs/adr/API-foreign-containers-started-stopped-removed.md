@@ -208,6 +208,10 @@ A test against an engine (`crates/brood-api/tests/engine.rs`,
 too. It stops a container, starts it again, and removes it. It finds an anonymous volume of it
 still there, and finds the Backend's removal of a running container refused.
 
-**Not mechanically decidable:** clauses 8 and 9. No test of the page in a browser
-(`crates/brood-api/tests/page/`) covers them, so the review of each change to the web UI checks
-them.
+A test of the page in a browser (`crates/brood-api/tests/page/mod.rs`,
+`the_containers_of_a_compose_project_are_a_group_of_facets_list_that_records_its_fold`) cites this
+ADR too. It finds a Compose project's containers listed as a group, with the count of those that
+run, and the container chosen shown, for clause 8.
+
+**Not mechanically decidable:** the rest of clause 8, the offers of the details, and clause 9. The
+review of each change to the web UI checks them.

@@ -4,7 +4,6 @@
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint and the terminal endpoint of the API where it starts Claude Code, the Claude chat and the button *Remote* of the web UI
-- **Supersedes:** [API-chat-on-one-open-claude](API-chat-on-one-open-claude.md)
 
 ## Context
 
@@ -98,6 +97,10 @@ None.
 
 ## Alternatives considered
 
+- **A warning of another container that shares the login** — an earlier text of clause 10 gave that
+  reason, and left the warning out without a login. It did not stand: each Workspace keeps its own
+  transcripts, so no other container writes them, while a Claude Code of the same container that
+  Brood did not start still may.
 - ***Remote* on the chat's own conversation, in a second process** — an earlier decision. *Remote*
   started Claude Code in a terminal on the conversation, the chat followed the transcript, and it
   took prompts again once Remote Control ended. It did not stand: the maintainer asked that both

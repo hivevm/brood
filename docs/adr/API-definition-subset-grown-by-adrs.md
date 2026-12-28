@@ -88,13 +88,13 @@ OCI registry included, and refuse every other property.
    [API-container-env-in-remote-env §1](API-container-env-in-remote-env.md) allows. The
    reference implementation leaves an unknown variable as written.
 5. **Refusal.** A definition that holds a property outside the subset must be refused before any
-   call to the engine. The message must name each such property.
-   `$schema` and `customizations` are no such property. They hold settings for editors and other
-   tools, which the specification lets every other tool ignore. Brood must ignore them, except
-   `customizations.brood`. Brood reads its keys `hostPorts` and `display`, as
+   call to the engine. The message must name each such property. `$schema` and `customizations` are
+   no such property. They hold settings for editors and other tools, which the specification lets
+   every other tool ignore. Brood must ignore them, except `customizations.brood`. Brood reads its
+   keys `hostPorts` and `display`, as
    [SEC-host-ports-allowed-per-start §3](SEC-host-ports-allowed-per-start.md) and
-   [SEC-host-display-for-workspace §1](SEC-host-display-for-workspace.md) decide. Any other key
-   under it, or a value of another form, must be refused by name.
+   [SEC-host-display-only-where-asked §1](SEC-host-display-only-where-asked.md) decide. Any other
+   key under it, or a value of another form, must be refused by name.
 6. **Growth.** A property joins the subset in the change that interprets it and tests it. The
    list of clause 3 grows in an accepted ADR that names the property as joining clause 3 and
    decides how Brood acts on it. The change that accepts such an ADR adds the property to the

@@ -17,7 +17,7 @@ on Linux hosts, where an engine may enforce SELinux.
 Before 2026-12-22, Brood gave a Workspace no git configuration. A commit had no `user.name` and no
 `user.email`, and `git push` over HTTPS did not find the token of `gh`, although Brood mounts the
 host's `hosts.yml` of `gh` alone in `/brood/gh`
-([SEC-logins-host-or-none §3](SEC-logins-host-or-none.md)).
+([SEC-logins-host-or-none-chosen §3](SEC-logins-host-or-none-chosen.md)).
 
 An earlier decision, of 2026-12-22, gave each new Workspace a copy of the host's configuration or
 of a git profile's. Brood wrote the copy into folders under `brood/git` on the host, of mode `0700`
@@ -73,9 +73,9 @@ Forces:
   file and lose to `git -c` ([git-config(1)](https://git-scm.com/docs/git-config)).
 - **Credential helpers accumulate.** Each `credential.helper` that matches a URL is added to a list.
   An empty value resets the list ([gitcredentials(7)](https://git-scm.com/docs/gitcredentials)).
-- **A mount cannot change later.** The engine sets the mounts of a container when it creates it.
-  The logins keep their choice on a label for a start again and a rebuild
-  ([SEC-logins-host-or-none §5](SEC-logins-host-or-none.md)).
+- **A mount cannot change later.** The engine sets the mounts of a container when it creates it. The
+  logins keep their choice on a label for a start again and a rebuild
+  ([SEC-logins-host-or-none-chosen §5](SEC-logins-host-or-none-chosen.md)).
 - **A named volume is no host path.** The engine gives it a label that a container reads, so a
   container that mounts it keeps SELinux's separation
   ([SEC-selinux-off-and-no-relabel §1](SEC-selinux-off-and-no-relabel.md)).
@@ -252,8 +252,8 @@ read-only. It sets git's credential helper for GitHub through the environment.
     keeps that bind, and Brood must start it.
     - Brood tells such a container by a mount whose source lies under `brood/git`.
     - Such a bind lies in the folder `brood`, which
-      [SEC-host-paths-as-kernel-resolves §4](SEC-host-paths-as-kernel-resolves.md) keeps from
-      every Workspace. It passes only as Brood's own mount, by that clause.
+      [SEC-home-via-workspace-and-logins §4](SEC-home-via-workspace-and-logins.md) keeps from every
+      Workspace. It passes only as Brood's own mount, by that clause.
     - Such a bind is a host path. Its container kept `label=disable` where the engine reports
       SELinux, as [SEC-selinux-off-and-no-relabel §7](SEC-selinux-off-and-no-relabel.md) keeps
       what a container was created with.

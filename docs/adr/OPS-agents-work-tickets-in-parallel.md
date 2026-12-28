@@ -30,7 +30,7 @@ Some parts of Brood cost more than one revert when they go wrong:
 - the Exec Tunnel and the placement of the Brood Server
   ([SEC-servers-placed-and-pruned](SEC-servers-placed-and-pruned.md));
 - the credentials a Workspace mounts
-  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md));
+  ([SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md));
 - the protocol between client and server, since a released protocol binds every Brood Server
   already placed (G-2).
 

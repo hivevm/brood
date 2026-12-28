@@ -56,11 +56,11 @@ Forces:
   loopback, through the Exec Tunnel
   ([API-daemon-exposes-app-ports](API-daemon-exposes-app-ports.md)). For a forward, the Brood
   Server dials inside the container and listens on no port.
-- **Trust.** A port on the host's loopback is meant for the host alone. A Definition from a Git
-  URL is code nobody on the host has read
-  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md)), and the specification forbids opening
-  a port of the host because such a Definition asks for it, without the user's instruction. A
-  click on the page's button is such an instruction, as the CLI's flag is.
+- **Trust.** A port on the host's loopback is meant for the host alone. A Definition from a Git URL
+  is code nobody on the host has read
+  ([SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md)), and the specification
+  forbids opening a port of the host because such a Definition asks for it, without the user's
+  instruction. A click on the page's button is such an instruction, as the CLI's flag is.
 - **A permission at each start.**
   [SEC-host-access-asked-each-start](SEC-host-access-asked-each-start.md) asks a permission at
   each start, so *Start* of an existing container whose label holds ports asks too. The probe

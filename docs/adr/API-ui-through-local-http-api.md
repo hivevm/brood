@@ -16,9 +16,9 @@ Forces:
 
 - **No Node.js.** The specification's constraints allow no Node.js on the host, so the web UI
   has no build step of the JavaScript ecosystem.
-- **What a UI reaches.** Whoever reaches such a server drives the container engine, which is root
-  on the host, and the logins the Workspaces share
-  ([SEC-logins-host-or-none](SEC-logins-host-or-none.md)).
+- **What a UI reaches.** Whoever reaches such a server drives the container engine, which is root on
+  the host, and the logins the Workspaces share
+  ([SEC-logins-host-or-none-chosen](SEC-logins-host-or-none-chosen.md)).
 - **A browser is the client.** Any page the user opens may send requests to the loopback, and a
   rebound DNS name may point at it.
 

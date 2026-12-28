@@ -4,7 +4,6 @@
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-core/`, `crates/brood-api/`, `crates/brood-cli/`, `brood up`, `brood rebuild`, the start and the rebuild of a Workspace through the API, the start preview of the API, the clone of a Git URL into a host folder, and the host's `curl` that loads the copies of Claude Code and `gh`
-- **Supersedes:** [SEC-host-paths-as-kernel-resolves](SEC-host-paths-as-kernel-resolves.md)
 
 ## Context
 
@@ -225,6 +224,9 @@ None.
 
 ## Alternatives considered
 
+- **The subfolder `config` of the Workspace's data folder for a withheld login** — an earlier text
+  of clause 4 listed it among Brood's own mounts. It did not stand: since 2026-12-23 a withheld
+  login of Claude Code gets the volume `brood-claude-<name>`, which is no host path.
 - **Refuse the home with paths compared by their text** — an earlier decision held clauses 1, 3, 5,
   6, and 8 as they stand, and clause 4 without judging Brood's own binds by clauses 1 to 4. Its
   clause 2 compared paths "with `..` removed and every symbolic link resolved", and named no order
