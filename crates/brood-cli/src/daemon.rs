@@ -28,7 +28,7 @@ const ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// The daemon's directory: `$XDG_RUNTIME_DIR/brood`, or `/tmp/brood-<uid>` where that variable is
 /// unset, empty, relative, or no UTF-8, as `xdg::runtime` reads it (§8;
-/// SEC-host-paths-as-kernel-resolves §2).
+/// SEC-home-via-workspace-and-logins §2).
 pub fn dir_of(runtime: Option<&std::ffi::OsStr>, uid: u32) -> PathBuf {
     let runtime = runtime.and_then(|r| r.to_str()).map(String::from);
     let env = |name: &str| {
@@ -293,7 +293,7 @@ mod tests {
             dir_of(Some(std::ffi::OsStr::new("")), 7),
             PathBuf::from("/tmp/brood-7")
         );
-        // A relative one counts as unset (SEC-host-paths-as-kernel-resolves §2).
+        // A relative one counts as unset (SEC-home-via-workspace-and-logins §2).
         assert_eq!(
             dir_of(Some("run".as_ref()), 7),
             PathBuf::from("/tmp/brood-7")

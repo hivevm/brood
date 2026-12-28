@@ -1,5 +1,5 @@
 //! Whether this host has a display to give a Workspace, so that a UI can tell before it creates a
-//! container anew for it (SEC-host-display-for-workspace §6). It reads, and changes nothing.
+//! container anew for it (SEC-host-display-only-where-asked §6). It reads, and changes nothing.
 
 use std::sync::Arc;
 

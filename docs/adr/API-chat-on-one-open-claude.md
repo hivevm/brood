@@ -1,6 +1,6 @@
 # API-chat-on-one-open-claude: The chat of the web UI holds one Claude Code open for its conversation, and switches Remote Control on in it
 
-- **Status:** 🟢 accepted
+- **Status:** ⚪ superseded by [API-chat-holds-one-open-claude](API-chat-holds-one-open-claude.md)
 - **Date:** 2026-12-19
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint and the terminal endpoint of the API where it starts Claude Code, the Claude chat and the button *Remote* of the web UI

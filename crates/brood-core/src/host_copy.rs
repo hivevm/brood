@@ -95,7 +95,7 @@ impl Copies {
     /// The host's: `brood/claude` or `brood/gh` under `$XDG_CACHE_HOME`, else under `~/.cache`
     /// (§5), and the first `curl` of `env`'s `PATH` that lies outside the home, none where `HOME`
     /// is unset or no absolute path: a Workspace that writes a folder of the home could plant one
-    /// there (SEC-host-paths-as-kernel-resolves §7).
+    /// there (SEC-home-via-workspace-and-logins §7).
     pub fn of_host(program: Program, env: &dyn Fn(&str) -> Option<String>) -> Result<Self, String> {
         let folder = folder(program, env).ok_or_else(|| {
             format!(
@@ -104,11 +104,11 @@ impl Copies {
             )
         })?;
         // A relative `HOME` counts as unset, as for every folder found from it
-        // (SEC-host-paths-as-kernel-resolves §2, §7).
+        // (SEC-home-via-workspace-and-logins §2, §7).
         let home = crate::xdg::home(env).map(|h| crate::paths::as_the_kernel(&h));
         let path = env("PATH").unwrap_or_default();
         // The file compares as the kernel resolves it, its own link included, since the host runs
-        // it (SEC-host-paths-as-kernel-resolves §7).
+        // it (SEC-home-via-workspace-and-logins §7).
         let outside = |curl: &Path| {
             home.as_ref()
                 .is_some_and(|home| !crate::paths::as_the_kernel(curl).starts_with(home))
@@ -629,7 +629,7 @@ cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         assert_eq!(why, "the host has no curl");
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves
+    // Verifies: SEC-home-via-workspace-and-logins
     #[tokio::test]
     async fn no_curl_is_taken_from_the_home_and_the_kept_copy_serves_without_one() {
         let host = Host::new("curl-home");
@@ -684,7 +684,7 @@ cat "$root/releases/${{1#{releases}/}}" > "$out" 2>/dev/null || {{ echo "curl: (
         assert_eq!(content(copy), "first");
     }
 
-    // Verifies: SEC-host-paths-as-kernel-resolves
+    // Verifies: SEC-home-via-workspace-and-logins
     #[test]
     fn a_relative_home_takes_no_curl() {
         let root = std::env::temp_dir().join(format!("brood-copy-relative-{}", std::process::id()));

@@ -24,11 +24,12 @@ pub const NAME_LABEL: &str = "brood.workspace";
 /// The label that holds a Workspace's source; a volume of a Workspace's own carries it too
 /// (SEC-git-config-in-a-volume §5, OPS-claude-data-kept-per-workspace §3).
 pub const SOURCE_LABEL: &str = "brood.source";
-/// The label with the choice of logins a container was created with (SEC-logins-host-or-none §5).
+/// The label with the choice of logins a container was created with
+/// (SEC-logins-host-or-none-chosen §5).
 pub const LOGINS_LABEL: &str = "brood.logins";
 /// The label with the choice of git a container was created with (SEC-git-config-in-a-volume §12).
 pub const GIT_LABEL: &str = "brood.git";
-/// The label of a container given the host's display (SEC-host-display-for-workspace §5).
+/// The label of a container given the host's display (SEC-host-display-only-where-asked §5).
 pub const DISPLAY_LABEL: &str = "brood.display";
 /// The label with a container's folder of Claude Code's data (OPS-claude-data-kept-per-workspace
 /// §2).
@@ -89,7 +90,7 @@ pub(crate) fn of_own_volume(source: String) -> HashMap<String, String> {
 }
 
 /// Records in `labels`, of a new container, that it is given the host's display
-/// (SEC-host-display-for-workspace §5).
+/// (SEC-host-display-only-where-asked §5).
 pub(crate) fn give_display(labels: &mut HashMap<String, String>) {
     labels.insert(DISPLAY_LABEL.to_string(), "1".into());
 }
@@ -152,10 +153,10 @@ impl Written<'_> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     /// The logins, by `brood.logins`; `None` where a brood before the label made it
-    /// (SEC-logins-host-or-none §5).
+    /// (SEC-logins-host-or-none-chosen §5).
     pub logins: Option<Logins>,
     /// Whether it was given the host's display, by `brood.display`
-    /// (SEC-host-display-for-workspace §5).
+    /// (SEC-host-display-only-where-asked §5).
     pub display: bool,
     /// The choice of git, by `brood.git`; `None` where a brood before the label made it
     /// (SEC-git-config-in-a-volume §12).
@@ -343,7 +344,7 @@ fn listed_of<T>(
 /// made it. A label that Brood cannot read, such as one that names a profile of an older Brood, is
 /// refused by name, with `workspace` named as the container's: nothing else tells which logins the
 /// container has. A rebuild whose call names a choice (`chosen`) makes the container anew with it
-/// (SEC-logins-host-or-none §5).
+/// (SEC-logins-host-or-none-chosen §5).
 fn logins_of(
     labels: &HashMap<String, String>,
     workspace: &str,
@@ -615,7 +616,7 @@ mod tests {
         );
     }
 
-    // Verifies: SEC-logins-host-or-none
+    // Verifies: SEC-logins-host-or-none-chosen
     #[test]
     fn a_label_that_is_no_choice_is_refused_but_for_a_rebuild_with_a_choice() {
         let labels = |text: &str| HashMap::from([(LOGINS_LABEL.to_string(), text.to_string())]);

@@ -1,7 +1,7 @@
 # A withheld login of Claude Code is a subfolder in one ADR and a volume in another
 
 **Observed:** on 2026-12-27, in the normalization of PR #156, and already at its base.
-[SEC-host-paths-as-kernel-resolves §4](../adr/SEC-host-paths-as-kernel-resolves.md) lists among
+[SEC-home-via-workspace-and-logins §4](../adr/SEC-home-via-workspace-and-logins.md) lists among
 Brood's own mounts "the subfolder `config` of the Workspace's data folder" where the login of Claude
 Code is withheld.
 [OPS-claude-data-kept-per-workspace §8](../adr/OPS-claude-data-kept-per-workspace.md) mounts the

@@ -1,5 +1,5 @@
 //! The choice of a Workspace's logins: each program's from the host or none
-//! (SEC-logins-host-or-none §2). Brood keeps no profile of logins (§6).
+//! (SEC-logins-host-or-none-chosen §2). Brood keeps no profile of logins (§6).
 
 use std::fmt;
 
@@ -190,7 +190,7 @@ impl fmt::Display for Logins {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     use super::*;
 
     #[test]

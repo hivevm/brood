@@ -44,7 +44,7 @@ pub(crate) async fn list<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Query(query): Query<FolderQuery>,
 ) -> Response {
-    // A relative or empty `HOME` counts as unset (SEC-host-paths-as-kernel-resolves §2).
+    // A relative or empty `HOME` counts as unset (SEC-home-via-workspace-and-logins §2).
     let home = || brood_core::xdg::home(&*shared.env).map(|h| h.to_string_lossy().into_owned());
     let Some(path) = query.path.filter(|p| !p.is_empty()).or_else(home) else {
         return error(StatusCode::NOT_FOUND, brood_core::xdg::missing("HOME"));

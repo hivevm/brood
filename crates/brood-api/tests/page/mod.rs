@@ -392,7 +392,7 @@ fn typed(url: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_start_dialog_asks_what_to_install_and_tells_the_logins_it_does_not_ask_for() {
-    //! Verifies: SEC-logins-host-or-none OPS-programs-current-from-host-copies G-30
+    //! Verifies: SEC-logins-host-or-none-chosen OPS-programs-current-from-host-copies G-30
     let (home, _, claude) = conversations("page-start");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -774,7 +774,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_refused_for_a_login_leads_to_the_section_that_gives_it() {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     let (home, _, claude) = conversations("page-refused-login");
     std::fs::create_dir_all(home.join(".config/brood")).unwrap();
     std::fs::write(
@@ -920,7 +920,7 @@ async fn rebuilt(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_anew() {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     let (home, _, claude) = conversations("page-profile-label");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -958,7 +958,7 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none() {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     let (home, _, claude) = conversations("page-again-logins");
     let source = home.join("alpha");
     std::fs::create_dir_all(&source).unwrap();
@@ -1029,7 +1029,7 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_rebuild_refused_for_a_login_leads_to_the_section_of_its_program() {
-    //! Verifies: SEC-logins-host-or-none
+    //! Verifies: SEC-logins-host-or-none-chosen
     // A variable of a login is what a login lifts: a mount of one is refused as one of the home.
     let mount = r#"{ "image": "debian", "remoteEnv": { "K": "${localEnv:ANTHROPIC_API_KEY}" } }"#;
     let Some((_served, mut page, file)) = rebuilt("page-rebuild-login", mount, false).await else {
@@ -1455,7 +1455,7 @@ const QUESTION: &str = "document.querySelector('#questions .question')";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let (home, _, claude) = conversations("page-chat");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -2384,7 +2384,7 @@ fn two_questions() -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_next() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let Some((mut page, home, _served)) = asked("ask-pages", two_questions()).await else {
         return;
     };
@@ -2445,7 +2445,7 @@ async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_n
 
 #[tokio::test(flavor = "multi_thread")]
 async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_denies() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let Some((mut page, home, _served)) = asked("ask-send-all", two_questions()).await else {
         return;
     };
@@ -2478,7 +2478,7 @@ async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let questions = json!([{ "question": "Which cache?", "header": "Cache", "multiSelect": false, "options": [
         { "label": "None", "description": "No cache" },
         { "label": "Memory", "description": "In the process" },
@@ -2522,7 +2522,7 @@ async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_multi_select_question_takes_several_options_and_something_else_beside_them() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
         { "label": "Lint", "description": "" },
         { "label": "Test", "description": "" },
@@ -2565,7 +2565,7 @@ async fn a_multi_select_question_takes_several_options_and_something_else_beside
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let Some((mut page, home, _served)) = asked("ask-keys", two_questions()).await else {
         return;
     };
@@ -2598,7 +2598,7 @@ async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_focus_moves_into_the_next_question_and_its_rows_are_one_tab_stop() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let Some((mut page, home, _served)) = asked("ask-focus", two_questions()).await else {
         return;
     };
@@ -2638,7 +2638,7 @@ async fn the_focus_moves_into_the_next_question_and_its_rows_are_one_tab_stop() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pager_keeps_the_focus_where_it_is() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let mut three = two_questions();
     three.as_array_mut().unwrap().push(json!(
         { "question": "Which user?", "header": "User", "multiSelect": false, "options": [
@@ -2673,7 +2673,7 @@ async fn the_pager_keeps_the_focus_where_it_is() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let Some((mut page, home, _served)) = asked("ask-enter", two_questions()).await else {
         return;
     };
@@ -2707,7 +2707,7 @@ async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn something_else_keeps_its_text_when_it_is_chosen_off_and_on_again() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
         { "label": "Lint", "description": "" },
     ] }]);
@@ -2835,7 +2835,7 @@ const STATE: &str = "document.getElementById('chat-state').textContent";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
-    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
     let (home, _, claude) = conversations("page-gone");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -2862,7 +2862,7 @@ async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() {
-    //! Verifies: API-chat-on-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude G-34
     let (home, _, claude) = conversations("page-gone-remote");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -2893,7 +2893,7 @@ async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
-    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
     use std::os::unix::fs::PermissionsExt;
     let (home, transcripts, claude) = conversations("page-gone-unknown");
     speaking(&home, &claude);
@@ -3131,7 +3131,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_holds() {
-    //! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none
+    //! Verifies: API-settings-file-with-program-keys SEC-logins-host-or-none-chosen
     let (home, _, claude) = conversations("page-picks");
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
     let Some(mut page) = Page::open(&served, "picks").await else {
@@ -4405,7 +4405,7 @@ fn holds(actual: &Value, expected: &Value) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says() {
-    //! Verifies: API-chat-on-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
     // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
     // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them
     // together. A row names what it must show of a message, and need not name all of it. Each line

@@ -1062,7 +1062,7 @@ async fn follow_sessions<S: Served>(
 /// (OPS-one-collector-shown-per-signal §6). That task holds `connection` and the claim until the
 /// Session ended or the watch broke, so that no claim outlives its watch. The watcher leaves the
 /// exit to the clients of the Session, so that the export never decides when the Brood Server lets
-/// a Session go (API-sessions-resume-where-stopped §6, API-chat-on-one-open-claude §4).
+/// a Session go (API-sessions-resume-where-stopped §6, API-chat-holds-one-open-claude §4).
 ///
 /// It does nothing where no logs are sent or the Session is claimed already, and returns once the
 /// watch attached or failed to.

@@ -541,7 +541,7 @@ pub struct WorkspaceView {
     pub source: String,
     pub state: String,
     pub container: String,
-    /// Whether its windows can open on the host's display (SEC-host-display-for-workspace §5).
+    /// Whether its windows can open on the host's display (SEC-host-display-only-where-asked §5).
     pub display: bool,
     /// The logins its container was created with, so that a client can create it anew with them.
     pub logins: Option<String>,
@@ -1462,7 +1462,7 @@ struct StartOptions {
     #[serde(rename = "allowHostPorts", default)]
     allow_host_ports: bool,
     /// The logins a new Workspace gets, such as `host`, `none`, or `host:gh`
-    /// (SEC-logins-host-or-none §2).
+    /// (SEC-logins-host-or-none-chosen §2).
     logins: Option<String>,
     /// The same as `"logins":"host"`.
     #[serde(rename = "shareLogins", default)]
@@ -1470,7 +1470,7 @@ struct StartOptions {
     /// The git configuration a new Workspace gets: `host`, `none`, or a git profile's name;
     /// `git.default` where left out (SEC-git-config-in-a-volume §2).
     git: Option<String>,
-    /// Show the Workspace's windows on the host's display (SEC-host-display-for-workspace §1).
+    /// Show the Workspace's windows on the host's display (SEC-host-display-only-where-asked §1).
     #[serde(default)]
     display: bool,
 }
@@ -1655,7 +1655,7 @@ fn checked_start(request: StartRequest) -> Result<StartRequest, String> {
 
 /// Why a start ended: its message, and what a client can allow or give for another start
 /// (SEC-host-access-asked-each-start §5, SEC-lifecycle-and-host-commands §4,
-/// SEC-logins-host-or-none §4, SEC-host-ports-allowed-per-start §4).
+/// SEC-logins-host-or-none-chosen §4, SEC-host-ports-allowed-per-start §4).
 struct StartError {
     message: String,
     host_command: Option<String>,
@@ -1844,9 +1844,9 @@ struct ClaudeRequest {
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
 /// ended, once it ended. With `detach`, it answers with the Session's id once that runs
-/// (API-chat-on-one-open-claude §2). With `open` in place of a prompt, it starts Claude Code
+/// (API-chat-holds-one-open-claude §2). With `open` in place of a prompt, it starts Claude Code
 /// with its input open, for a client that sends prompts over `.../process`
-/// (API-chat-on-one-open-claude §1).
+/// (API-chat-holds-one-open-claude §1).
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1956,7 +1956,7 @@ async fn claude<B: Backend>(
 
 /// Starts `argv` as a Session that runs on without a client, and returns its id. It gets no input,
 /// but where `open` leaves that to the clients that attach. Where logs are sent, a watcher reads it
-/// from its start (API-chat-on-one-open-claude §4).
+/// from its start (API-chat-holds-one-open-claude §4).
 async fn claude_detached<B: Backend>(
     shared: &Shared<B>,
     mut connection: Connection,
@@ -2065,7 +2065,7 @@ async fn read_file<B: Backend>(
     };
     // The file is read up to the limit, and no further: a link to a large file, or a device
     // without end, costs no more than the limit.
-    // The file of a login is refused there (SEC-logins-host-or-none §10).
+    // The file of a login is refused there (SEC-logins-host-or-none-chosen §10).
     match connection.show_file_up_to(&path, MAX_FILE).await {
         Ok(None) => error(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -2201,7 +2201,7 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
     }
     // Two that write one conversation lose messages of each other: who drives Claude Code remotely
     // goes on in a copy, unless the client says that nobody else writes
-    // (API-chat-on-one-open-claude §11).
+    // (API-chat-holds-one-open-claude §11).
     if opening.remote_control == Some(true)
         && opening.resume.is_some()
         && opening.fork != Some(false)

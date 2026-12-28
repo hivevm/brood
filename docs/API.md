@@ -88,7 +88,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `source` | The local folder, or the Git URL of a clone in the volume `dc-projects`. |
 | `state` | The engine's state of its container: `running`, `exited`, `created`, `paused`, and so on. |
 | `container` | The id of its container. |
-| `display` | Whether its container was created with the host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). |
+| `display` | Whether its container was created with the host's display ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). |
 | `logins` | The logins its container was created with, as its label says: `host`, `none`, `host:claude`, or `host:gh`, or the text of an older Brood; null where it records none. |
 | `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)); null where it records none. |
 | `claudeData` | Its folder of Claude Code's data, as its label says; null for a container of an older Brood ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
@@ -132,12 +132,12 @@ With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Sess
 then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
 limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
 prints gets its last 1 MiB, and may find its first line cut
-([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)).
+([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)).
 
 With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
 open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
 it over the same `.../process`, until it ends the Session
-([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)):
+([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)):
 
 ```json
 { "open": true, "args": ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] }
@@ -216,7 +216,7 @@ the permission bits, `modified` the seconds since the Unix epoch.
 The content of a file, as `application/octet-stream`, up to 20 MiB. The server reads no more than
 that, so a link to a large file or a device such as `/dev/zero` costs no more. Read-only: the API
 writes no file but an upload. A file that holds a login gets `403`, whatever link or path leads to
-it ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
+it ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)).
 A Brood Server older than 0.7.0 cannot tell such a file, so each file of its Workspace gets
 `502` until `brood restart-server`.
 
@@ -546,7 +546,8 @@ an engine that is not reached through a local socket. An engine that fails is an
 ### `GET /api/v1/host/display`
 
 Whether this host has a display to give a Workspace, read from the environment of `brood serve`
-([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). `reason` says why not:
+([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). `reason` says why
+not:
 
 ```json
 { "available": false, "reason": "the host has neither a Wayland socket nor a local X11 display to give" }
@@ -655,7 +656,7 @@ refused, and so is the start of an existing one whose label `brood.host-ports` h
 `logins` is optional:
 `host` or `none` for a new Workspace. With `:claude` or `:gh` behind `host`, as in `host:gh`, only
 that program gets the host's login. Brood keeps no profiles: a choice that names one is refused,
-and the refusal says so ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)).
+and the refusal says so ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)).
 Where it is left out or `null`, a local folder gets what the settings `logins.claude` and
 `logins.gh` say. A Git URL gets what a trusted source of `logins.trusted` gives, else none.
 `"shareLogins": true` is the same as `"logins": "host"`, and is refused beside another choice of
@@ -668,7 +669,7 @@ the label `brood.source` refuses the start, but with `none`. Where it is left ou
 setting `git.default` chooses. A name of no git profile is refused by its name. A rebuild without
 it keeps the old container's, and one whose git profile is gone is refused.
 `display` is optional and false where left out: with it, a new container shows its windows on the
-host's display ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)). A
+host's display ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). A
 relative path is refused, since the server runs in no folder the client knows. A first message
 that is no such request gets an error. The server then sends text messages:
 
@@ -713,7 +714,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
 | `{"error":"…","hostPorts":[9222]}` | The start was refused because a Git URL's Workspace reaches these ports of the host's loopback, and the request lacks `allowHostPorts`: a new container's Definition names them, or an existing container's label holds them ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). The same request with `allowHostPorts` starts it. A refusal for a port the Definition no longer names carries no `hostPorts`, since only a new container drops it. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
-| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
+| `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |
 
 The server closes after `done` or `error`. Phases that do not apply are left out: a Workspace that
 runs already reports only `placing`, `loading-claude` and `installing-claude` where it lacks Claude

@@ -384,7 +384,8 @@ It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips 
 **Its login and its configuration.** A Workspace with the host's login of `gh` gets the host's
 `hosts.yml` alone. `gh` writes that file in place, so a sign-in, a renewal, a switch of accounts, or
 a logout in one Workspace or on the host reaches every other
-([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)). Its folder in the Workspace
+([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). Its folder in the
+Workspace
 belongs to the Workspace's user, and the first `gh auth login` there writes a `config.yml` of its
 own. So aliases and `gh config` live in each Workspace's own `config.yml`, and the host's stays as
 it is.
@@ -622,7 +623,7 @@ clone is in the volume already stays there, whatever `start.cloneInto` says. But
 
 A repository started by its URL may be code nobody on your host has read. Brood therefore keeps
 the host's access from it unless you ask
-([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md),
+([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md),
 [SEC-lifecycle-and-host-commands](adr/SEC-lifecycle-and-host-commands.md),
 [SEC-url-sources-read-within-clone](adr/SEC-url-sources-read-within-clone.md)).
 
@@ -707,7 +708,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 - A path allows no login, no engine's socket, and no other clone, which have rules of their own.
 - A path in your home, or one that holds it, is refused for every source and every choice of
   logins, and no option allows it
-  ([SEC-host-paths-as-kernel-resolves](adr/SEC-host-paths-as-kernel-resolves.md)). Only the
+  ([SEC-home-via-workspace-and-logins](adr/SEC-home-via-workspace-and-logins.md)). Only the
   Workspace folder and what lies in it pass, beside the logins Brood mounts itself. The refusal
   names the definition, the mount, and why: in the home, holds the home, no absolute path, or no
   `HOME`. Drop the mount, or move its folder out of the home. A Workspace folder that is the home
@@ -721,7 +722,7 @@ $ brood up https://github.com/team/hello.git --allow-host-path ~/.cache/npm --al
 ### Logins
 
 A Workspace gets the host's login of Claude Code and of `gh`, or none, each program apart
-([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)):
+([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)):
 
 ```console
 $ brood up ~/src/hello --logins host:claude
@@ -756,7 +757,7 @@ $ brood up https://github.com/team/hello.git --logins none
 ### Trusted sources
 
 A trusted source gives each new Workspace from its Git URLs a login without `--logins`
-([SEC-logins-host-or-none](adr/SEC-logins-host-or-none.md)):
+([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)):
 
 ```console
 $ brood logins trust 'github.com/hivevm/*' host
@@ -889,7 +890,7 @@ renders in software. `bun tauri dev` in the Workspace then opens its window on y
   `--display`.
 - Only a Linux host gives its display. A socket path that changes after your next login leaves the
   container's binds stale until it is created anew
-  ([SEC-host-display-for-workspace](adr/SEC-host-display-for-workspace.md)).
+  ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)).
 
 **Features.** `features` names Features such as `ghcr.io/devcontainers/features/github-cli:1`
 with their options. Brood installs them and their dependencies in order into an image derived

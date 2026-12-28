@@ -572,7 +572,7 @@ fn a_workspace_on_the_hosts_network_starts_and_is_named() {
 #[test]
 #[ignore = "needs a container engine"]
 fn a_mount_of_dots_after_a_link_into_the_home_never_binds_the_home() {
-    // Verifies: SEC-host-paths-as-kernel-resolves
+    // Verifies: SEC-home-via-workspace-and-logins
     // The Workspace folder holds a link `l` to a folder in the home. Its text `<folder>/l/..`
     // names the Workspace folder; the kernel follows `l` first and names the folder that holds
     // the link's target, in the home. Each engine's start records which of them it binds. On

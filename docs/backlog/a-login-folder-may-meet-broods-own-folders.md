@@ -8,10 +8,10 @@ a `GH_CONFIG_DIR` in another Workspace's folder of Claude Code's data passes, si
 The check before the create lets both pass by clause 4.
 
 **Where:** `Held::of` and `Held::refused` in `crates/brood-core/src/home.rs`, `claude::apply` in
-`crates/brood-core/src/claude.rs`; SEC-host-paths-as-kernel-resolves §4.
+`crates/brood-core/src/claude.rs`; SEC-home-via-workspace-and-logins §4.
 
 **Decided:** on 2026-12-26 the maintainer accepted it, since the variable is the host user's own
-choice, and SEC-host-paths-as-kernel-resolves §4 stays as it reads. A later rule would refuse, at
+choice, and SEC-home-via-workspace-and-logins §4 stays as it reads. A later rule would refuse, at
 the plan, a login's folder that meets any of Brood's own folders. The data folder under any
 setting counts among them.
 

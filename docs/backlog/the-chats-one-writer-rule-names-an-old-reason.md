@@ -1,7 +1,7 @@
 # The chat's rule of one writer names a reason from before per-Workspace data
 
 **Observed:** on 2026-12-27, in the normalization of PR #156.
-[API-chat-on-one-open-claude §10](../adr/API-chat-on-one-open-claude.md) says that an `ended`
+[API-chat-holds-one-open-claude §10](../adr/API-chat-holds-one-open-claude.md) says that an `ended`
 conversation "may run in another container that shares the login", and so the web UI warns before
 the first prompt and offers a copy. Since
 [OPS-claude-data-kept-per-workspace §5](../adr/OPS-claude-data-kept-per-workspace.md) and

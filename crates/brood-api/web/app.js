@@ -505,7 +505,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
 
 // The label of a Workspace's logins as a choice to send again, or undefined where it is none: one
 // that cannot be read, such as one that names a profile of an older Brood, is left to the start,
-// which refuses it by the label and says what to do (SEC-logins-host-or-none §5).
+// which refuses it by the label and says what to do (SEC-logins-host-or-none-chosen §5).
 const asChoice = (label) => (isChoice(label) ? label : undefined);
 // The label of a container's choice of git, to send again; undefined where it is none
 // (SEC-git-config-in-a-volume §12, §18).
@@ -620,7 +620,7 @@ $("start-open").addEventListener("click", () => {
 });
 $("start-again").addEventListener("click", () => begin(shownStart.request, shownStart.source, shownStart.label));
 // A start gives no login of its own: the settings do, and *Start again* of a new one takes them up
-// (SEC-logins-host-or-none §12).
+// (SEC-logins-host-or-none-chosen §12).
 $("start-settings").addEventListener("click", () => openSettings(shownStart.loginsAt));
 // The command runs on the host only where the user asks for it, and only the one shown: where the
 // definition changed meanwhile, the start is refused with the new one
@@ -757,7 +757,8 @@ onChange(showGitChoice);
 
 // The logins Brood gives the Workspace where the start names none: for a local folder, those of
 // the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
-// knows (SEC-logins-host-or-none §2, §12, §18). The question they are shown for, and the number
+// knows (SEC-logins-host-or-none-chosen §2, §12, §18). The question they are shown for, and the
+// number
 // of the last one, so that a slow answer another overtook is dropped.
 let usualOf = null;
 let usualAsked = 0;
@@ -1308,7 +1309,8 @@ function still(workspace) {
 }
 
 // Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and,
-// with Remote Control on, those of claude.ai too (API-chat-on-one-open-claude). The history comes
+// with Remote Control on, those of claude.ai too (API-chat-holds-one-open-claude). The history
+// comes
 // from the transcript of Claude Code. The browser keeps each Workspace's options, its conversation,
 // and the prompts not taken up yet, and nothing of the history.
 
@@ -1877,7 +1879,7 @@ function stateShown(name) {
 }
 
 // Whether a prompt must wait: another process writes the conversation, or may
-// (API-conversations-listed-by-transcript §7, API-chat-on-one-open-claude §10).
+// (API-conversations-listed-by-transcript §7, API-chat-holds-one-open-claude §10).
 function isBlocked(name) {
   const known = stateShown(name);
   return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
@@ -2200,7 +2202,7 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
 }
 
 // What the line above the prompt says of Remote Control and of the conversation, and what it offers
-// there (API-chat-on-one-open-claude §7, §10, API-conversations-listed-by-transcript §7).
+// there (API-chat-holds-one-open-claude §7, §10, API-conversations-listed-by-transcript §7).
 function showChatState() {
   const { name } = selected;
   const workspace = selected;
@@ -2616,7 +2618,7 @@ async function attachTo(workspace, chat, session, given = null) {
 
 // Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
 // it does not start, and with `isBlocked` where another process writes the conversation
-// (API-chat-on-one-open-claude §10).
+// (API-chat-holds-one-open-claude §10).
 async function openClaude(workspace, chat) {
   const { name } = workspace;
   const toCopy = () => chat.copy === true && Boolean(chat.conversation);
@@ -3714,7 +3716,7 @@ $("rebuild-workspace").addEventListener("click", () => {
 });
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
-// created (SEC-host-display-for-workspace §5). It asks first, and keeps the logins the container
+// created (SEC-host-display-only-where-asked §5). It asks first, and keeps the logins the container
 // had.
 async function giveDisplay() {
   const workspace = workspaces.find((w) => w.name === selected?.name);

@@ -554,7 +554,7 @@ fn read_settings() -> Result<settings::Kept, settings::SettingsError> {
     Ok(kept)
 }
 
-/// `brood logins`: changes the list of trusted sources (SEC-logins-host-or-none §11, §14).
+/// `brood logins`: changes the list of trusted sources (SEC-logins-host-or-none-chosen §11, §14).
 async fn logins(action: LoginsAction) -> Done {
     let env = |name: &str| std::env::var(name).ok();
     match action {
@@ -662,7 +662,7 @@ async fn up(source: &str, options: start_steps::Options) -> Done {
     let kept = read_settings()?;
     // `start` connects to the engine only after the checks that need none, so that a refused
     // definition starts nothing (API-definition-subset-grown-by-adrs §9,
-    // SEC-logins-host-or-none §3, SEC-engine-socket-kept-out §3).
+    // SEC-logins-host-or-none-chosen §3, SEC-engine-socket-kept-out §3).
     let mut connected = None;
     let slot = &mut connected;
     let connect = move || {
@@ -841,7 +841,7 @@ async fn ls() -> Done {
 /// taken, or the file holds none, the system picks one. The port is then kept in `file`, and a
 /// file that cannot be written is only named.
 /// The file `brood serve` keeps its port in for the next start, in Brood's state folder; `None`
-/// where the host names no state folder (SEC-host-paths-as-kernel-resolves §2).
+/// where the host names no state folder (SEC-home-via-workspace-and-logins §2).
 fn port_file(env: &dyn Fn(&str) -> Option<String>) -> Option<std::path::PathBuf> {
     brood_core::display::state_dir(env).map(|state| state.join("serve-port"))
 }
@@ -2113,7 +2113,7 @@ mod tests {
 
     #[tokio::test]
     async fn serve_keeps_no_port_where_home_is_no_absolute_path() {
-        //! Verifies: SEC-host-paths-as-kernel-resolves
+        //! Verifies: SEC-home-via-workspace-and-logins
         let env_of = |home: &'static str| move |n: &str| (n == "HOME").then(|| home.to_string());
         assert_eq!(
             port_file(&env_of("/home/me")),
