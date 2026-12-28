@@ -2,13 +2,30 @@
 // carries it: each of its controls names its setting in `data-setting`. The host's settings, which
 // the CLI reads too, go through the API: their controls name them in `data-host-setting`
 // (API-settings-file-with-program-keys).
+//
+// The controls are facet's, in its design Compact: each registers its tag as it is imported.
+
+import "/vendor/facet/button.js";
+import "/vendor/facet/field-number.js";
+import "/vendor/facet/field-text.js";
+import "/vendor/facet/icon-button.js";
+import "/vendor/facet/segmented-button.js";
+import "/vendor/facet/select.js";
+import "/vendor/facet/switch.js";
 
 const KEY = "brood.settings";
-const DEFAULTS = { theme: "system", terminalSize: 14, terminalBlink: true, promptSuggestions: true };
+const DEFAULTS = {
+  theme: "system", colors: "baseline", terminalSize: 14, terminalBlink: true, promptSuggestions: true,
+};
+
+// The colours: facet's baseline, or one of the presets of its `themes.css` (facet's ADR 032), as
+// the settings offer them.
+const COLORS = [...document.querySelectorAll('[data-setting="colors"] option')].map((o) => o.value);
 
 // Whether a value read from the storage is one a setting takes; another gives the default.
 const ALLOWED = {
   theme: (v) => ["system", "light", "dark"].includes(v),
+  colors: (v) => COLORS.includes(v),
   terminalSize: (v) => Number.isInteger(v) && v >= 8 && v <= 32,
   terminalBlink: (v) => typeof v === "boolean",
   promptSuggestions: (v) => typeof v === "boolean",
@@ -19,6 +36,15 @@ const controls = [...dialog.querySelectorAll("[data-setting]")];
 const hostControls = [...dialog.querySelectorAll("[data-host-setting]")];
 const sections = [...dialog.querySelectorAll("[data-settings-section]")];
 const listeners = [];
+
+// What a control holds: on or off for a switch, a number for a number field, else its text.
+const isSwitch = (control) => control.localName === "h5-switch";
+const isField = (control) => ["h5-field-text", "h5-field-number"].includes(control.localName);
+
+function show(control, value) {
+  if (isSwitch(control)) control.checked = value ?? false;
+  else control.value = value === null || value === undefined ? "" : String(value);
+}
 
 // The programs whose logins a Workspace can get, as a choice of logins names them.
 const PROGRAMS = { claude: "Claude Code", gh: "GitHub" };
@@ -64,12 +90,10 @@ function apply() {
   // Without the attribute the page follows the system's colours.
   if (settings.theme === "system") delete document.documentElement.dataset.theme;
   else document.documentElement.dataset.theme = settings.theme;
-  for (const control of controls) {
-    const value = settings[control.dataset.setting];
-    if (control.type === "checkbox") control.checked = value;
-    else if (control.type === "radio") control.checked = control.value === value;
-    else control.value = value;
-  }
+  // Without facet's attribute, its baseline holds.
+  if (settings.colors === "baseline") delete document.documentElement.dataset.h5Theme;
+  else document.documentElement.dataset.h5Theme = settings.colors;
+  for (const control of controls) show(control, settings[control.dataset.setting]);
   showTrusted();
   showLogins();
   showGit();
@@ -87,8 +111,8 @@ function change(values) {
 for (const control of controls) {
   control.addEventListener("change", () => {
     const name = control.dataset.setting;
-    const value = control.type === "checkbox" ? control.checked
-      : control.type === "number" ? control.valueAsNumber : control.value;
+    const value = isSwitch(control) ? control.checked
+      : control.localName === "h5-field-number" ? Number(control.value) : control.value;
     // A value the setting does not take leaves it as it was, and the control shows that.
     if (ALLOWED[name](value)) change({ [name]: value });
     else apply();
@@ -116,12 +140,9 @@ function showTelemetry() {
 function applyHost(control, setting) {
   const byVariable = setting && !["built-in", "file"].includes(setting.from);
   control.disabled = !setting || byVariable;
-  if (!isChanging(control.dataset.hostSetting) && !typing.has(control)) {
-    if (control.type === "checkbox") control.checked = setting?.value ?? false;
-    else control.value = setting?.value ?? "";
-  }
+  if (!isChanging(control.dataset.hostSetting) && !typing.has(control)) show(control, setting?.value);
   const row = control.closest("label, .setting");
-  for (const button of row.querySelectorAll("button")) button.disabled = control.disabled;
+  for (const button of row.querySelectorAll("h5-button")) button.disabled = control.disabled;
   row.querySelector("small").textContent = byVariable
     ? `The variable ${setting.from} of brood serve sets this.`
     : "";
@@ -254,11 +275,10 @@ function showTrusted() {
     const row = document.createElement("li");
     const text = document.createElement("span");
     const gets = document.createElement("small");
-    const remove = document.createElement("button");
+    const remove = document.createElement("h5-button");
     gets.className = "muted";
     gets.textContent = `gets ${loginsNamed(logins)}`;
     text.append(`${source} `, gets);
-    remove.type = "button";
     remove.textContent = "Remove";
     remove.addEventListener("click", () => changeTrusted((now) => {
       const left = without(now, source);
@@ -295,8 +315,9 @@ document.getElementById("add-trusted").addEventListener("submit", async (event) 
     + (source.endsWith("/*") ? "This covers every repository there, and each one made later. " : "")
     + "Whoever can write to such a repository can then use these logins.")) return;
   if (await changeTrusted((now) => ({ ...without(now, source), [source]: logins }))) {
-    field.value = "";
-    document.getElementById("trusted-gh").value = "none";
+    // A reset, not an emptied value: facet's field keeps that the user left it, and would show an
+    // empty required field as a problem.
+    event.target.reset();
     trustedGhChosen = false;
   }
 });
@@ -315,7 +336,8 @@ export const isGitChoice = (git) => /^[a-z][a-z0-9-]{0,31}$/.test(git ?? "");
 // Gives `select` the choices of git, and keeps its value where it is one still.
 export function fillGitChoices(select) {
   const choices = gitChoices();
-  if ([...select.options].map((o) => o.value).join() === choices.map(([value]) => value).join()) return;
+  const options = [...select.querySelectorAll("option")];
+  if (options.map((o) => o.value).join() === choices.map(([value]) => value).join()) return;
   const was = select.value;
   select.replaceChildren(...choices.map(([value, text]) => new Option(text, value)));
   select.value = choices.some(([value]) => value === was) ? was : "host";
@@ -339,13 +361,11 @@ function showGit() {
     who.className = "muted";
     who.textContent = `${profile.name} <${profile.email}>${profile.signingKey ? ", with a signing key" : ""}`;
     text.append(`${id} `, who);
-    const edit = document.createElement("button");
-    edit.type = "button";
+    const edit = document.createElement("h5-button");
     edit.textContent = "Edit";
     edit.ariaLabel = `Edit git profile ${id}`;
     edit.addEventListener("click", () => editProfile(id, profile));
-    const remove = document.createElement("button");
-    remove.type = "button";
+    const remove = document.createElement("h5-button");
     remove.textContent = "Remove";
     remove.ariaLabel = `Remove git profile ${id}`;
     // A git profile in use stays: the API says what names it (§15).
@@ -360,6 +380,8 @@ function showGit() {
 
 function editProfile(id, profile = {}) {
   editing = id;
+  // As after a trust: the fields start anew, with nothing the user left in them shown as a problem.
+  profileForm.reset();
   profileField("id").value = id ?? "";
   profileField("id").readOnly = id !== null;
   profileField("name").value = profile.name ?? "";
@@ -400,8 +422,17 @@ profileForm.addEventListener("submit", async (event) => {
 });
 document.getElementById("git-profile-cancel").addEventListener("click", () => editProfile(null));
 
+// Why a setting takes no change stands beside its control, which names it as its description; a
+// switch lies in the label that holds it already.
+for (const [index, control] of hostControls.entries()) {
+  if (isSwitch(control)) continue;
+  const note = control.closest("label, .setting").querySelector("small");
+  note.id ||= `setting-note-${index}`;
+  control.setAttribute("aria-describedby", note.id);
+}
+
 for (const control of hostControls) {
-  if (!["text", "number"].includes(control.type)) continue;
+  if (!isField(control)) continue;
   control.addEventListener("input", () => typing.add(control));
   // Left with no change, the field shows what the API holds.
   control.addEventListener("blur", () => {
@@ -414,8 +445,8 @@ for (const control of hostControls) {
     typing.delete(control);
     // `null` takes a setting back, and so does an emptied text.
     const text = control.value.trim();
-    const value = control.type === "checkbox" ? control.checked
-      : control.type === "number" && text ? control.valueAsNumber : text || null;
+    const value = isSwitch(control) ? control.checked
+      : control.localName === "h5-field-number" && text ? Number(text) : text || null;
     changeHost({ [control.dataset.hostSetting]: value });
   });
 }
@@ -456,15 +487,11 @@ for (const button of sections) {
 export function openSettings(name) {
   if (name) showSection(name);
   askHost();
-  dialog.showModal();
+  dialog.show();
 }
 document.getElementById("open-settings").addEventListener("click", () => openSettings());
 document.getElementById("close-settings").addEventListener("click", () => dialog.close());
 document.getElementById("reset-settings").addEventListener("click", resetSection);
-// A click beside the dialog closes it: only the backdrop has the dialog itself as its target.
-dialog.addEventListener("click", (event) => {
-  if (event.target === dialog) dialog.close();
-});
 
 // Another tab of this browser changed the settings.
 addEventListener("storage", (event) => {

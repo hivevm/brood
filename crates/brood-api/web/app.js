@@ -7,7 +7,19 @@ import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as renderMarkdown } from "/markdown.js";
 import { Held, defaultModel, effortsOf, fixedModels, isHeld, listedModels, modelOf, moreModels, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
-import "/pick.js";
+// facet's components that the page takes (ARC-web-ui-controls-from-facet).
+import "/vendor/facet/button.js";
+import "/vendor/facet/checkbox.js";
+import "/vendor/facet/dialog.js";
+import "/vendor/facet/field-text.js";
+import "/vendor/facet/icon-button.js";
+import "/vendor/facet/menu.js";
+import "/vendor/facet/progress.js";
+import "/vendor/facet/segmented-button.js";
+import "/vendor/facet/select.js";
+import "/vendor/facet/switch.js";
+import "/vendor/facet/tabs.js";
+import "/vendor/facet/tag.js";
 import { isImage } from "/tools.js";
 import { fillGitChoices, hostSettings, isChoice, isGitChoice, loginSources, loginsOf, onChange, openSettings, settings } from "/settings.js";
 
@@ -52,6 +64,29 @@ function element(tag, props = {}, ...children) {
   return node;
 }
 
+// A state as facet's tag, whose tone says what kind of state it is (facet's ADR 023): one that goes
+// on pulses. Its class keeps the state's name.
+const TONES = {
+  running: ["success", true], starting: ["warning", true], done: ["success", false],
+  failed: ["error", false], dead: ["error", false],
+};
+
+function showState(tag, state, text) {
+  const [tone, active] = TONES[state] ?? ["neutral", false];
+  tag.className = `state ${state}`;
+  tag.setAttribute("tone", tone);
+  tag.toggleAttribute("active", active);
+  if (tag.textContent !== text) tag.textContent = text;
+  return tag;
+}
+
+const stateTag = (state, text) => showState(document.createElement("h5-tag"), state, text);
+
+// facet's button with `text`; `variant` as facet's Compact names them: outlined, tonal, filled, or
+// text.
+const facetButton = (text, variant = "outlined", props = {}) =>
+  element("h5-button", { textContent: text, variant, ...props });
+
 // How many of a list run, as the head of a section and of a Compose project shows it.
 function runningOf(items) {
   return items.length ? `${items.filter((x) => x.state === "running").length}/${items.length} running` : "";
@@ -69,7 +104,7 @@ function render() {
       const button = element("button", { type: "button" },
         element("div", { className: "name" },
           element("span", { textContent: s.label }),
-          element("span", { className: `state ${s.state}`, textContent: startStates[s.state] })),
+          stateTag(s.state, startStates[s.state])),
         element("div", { className: "source", textContent: s.source ?? s.request?.source ?? "" }));
       button.setAttribute("aria-current", String(s === shownStart));
       button.addEventListener("click", () => showStart(s));
@@ -85,8 +120,8 @@ function render() {
         element("div", { className: "name" },
           element("span", { textContent: w.name }),
           open
-            ? element("span", { className: `state ${open.state}`, textContent: startStates[open.state] })
-            : element("span", { className: `state ${w.state}`, textContent: w.state })),
+            ? stateTag(open.state, startStates[open.state])
+            : stateTag(w.state, w.state)),
         element("div", { className: "source", textContent: w.source }),
         ...(w.state === "running" ? [element("div", {
           className: "usage",
@@ -111,9 +146,10 @@ function render() {
 
 // The details column of the Workspace selected, as the events stream last told it.
 function renderDetails() {
+  offerInMenu();
   const shown = Boolean(selected) && detailsWanted && !$("workspace").hidden;
   $("details").hidden = !shown;
-  $("toggle-details").setAttribute("aria-pressed", String(shown));
+  $("toggle-details").pressed = shown;
   if (!selected) return;
   const w = workspaces.find((x) => x.name === selected.name) ?? selected;
   $("env-state").textContent = w.state === "running" ? "Running" : w.state;
@@ -149,18 +185,22 @@ $("toggle-details").addEventListener("click", () => {
   if (detailsWanted) loadSessions();
 });
 
-// The menu of the Workspace selected, placed below its button.
-$("menu").addEventListener("beforetoggle", (event) => {
-  if (event.newState !== "open") return;
-  $("show-start").hidden = !startOf(selected);
+// The menus are facet's: a choice clicks its <option>, which carries what it does.
+for (const menu of [$("menu"), $("app-menu")]) {
+  menu.addEventListener("action", (event) => $(event.detail.value).click());
+}
+
+// The menu of the Workspace selected offers what its state allows. facet's menu opens by a click
+// and by the keys, and reads a change of its options at any time, so the state is set whenever the
+// Workspace or its state changes.
+function offerInMenu() {
+  $("show-start").disabled = !selected || !startOf(selected);
   const listedAs = workspaces.find((w) => w.name === selected?.name);
-  $("give-display").hidden = listedAs?.display ?? true;
+  $("give-display").disabled = listedAs?.display ?? true;
   const runs = active(listedAs?.state);
-  $("stop-workspace").hidden = !runs;
-  $("start-workspace").hidden = !listedAs || runs;
-  const at = $("menu-button").getBoundingClientRect();
-  Object.assign($("menu").style, { position: "fixed", inset: "auto", left: `${at.left}px`, top: `${at.bottom + 4}px` });
-});
+  $("stop-workspace").disabled = !runs;
+  $("start-workspace").disabled = !listedAs || runs;
+}
 
 // The middle shows one of these: the placeholder, the form that starts a Workspace, what a start
 // reports, the Workspace, or a container, volume, or network Brood did not start.
@@ -178,26 +218,14 @@ function showMiddle(which) {
     renderObjects("volumes");
     renderObjects("networks");
   }
-  $("new").setAttribute("aria-current", String(which === "new"));
 }
 
-// The menu at the foot of the sidebar opens above its button and closes with a choice.
-$("app-menu").addEventListener("beforetoggle", (event) => {
-  if (event.newState !== "open") return;
-  const at = $("app-menu-button").getBoundingClientRect();
-  Object.assign($("app-menu").style, {
-    left: `${at.left}px`, bottom: `${innerHeight - at.top + 4}px`, width: `${at.width}px`,
-  });
-});
-$("app-menu").addEventListener("click", (event) => {
-  if (event.target.closest("button")) $("app-menu").hidePopover();
-});
 
 // About, in the same menu: what Brood is, and the version of the brood serve that serves the page,
 // asked each time it opens, so that a server restarted with another version shows that one.
 $("open-about").addEventListener("click", async () => {
   $("about-version").textContent = "";
-  $("about").showModal();
+  $("about").show();
   let answered = null;
   try {
     const response = await fetch("/api/v1/version");
@@ -209,7 +237,6 @@ $("open-about").addEventListener("click", async () => {
     ? `brood serve ${answered.version}`
     : "The version is unknown: brood serve did not answer.";
 });
-$("about-close").addEventListener("click", () => $("about").close());
 
 $("new").addEventListener("click", () => {
   showMiddle("new");
@@ -217,10 +244,11 @@ $("new").addEventListener("click", () => {
   $("clone-from").focus();
 });
 
-// The badge of the connection to brood serve: its `state` gives the color, `good`, `waiting`, or
+// The badge of the connection to brood serve: its `state` gives the tone, `good`, `waiting`, or
 // `bad`, and `why` its tooltip.
 function showConnection(state, text, why = "") {
-  connection.dataset.state = state;
+  connection.setAttribute("tone", { good: "success", waiting: "warning", bad: "error" }[state]);
+  connection.toggleAttribute("active", state === "waiting");
   // Written only when it changes, since a screen reader says it each time.
   if (connection.textContent !== text) connection.textContent = text;
   connection.title = why;
@@ -522,8 +550,7 @@ function renderStart() {
   const start = shownStart;
   if (!start) return;
   $("start-title").textContent = start.name ?? start.label;
-  $("start-state").textContent = startStates[start.state];
-  $("start-state").className = `state ${start.state}`;
+  showState($("start-state"), start.state, startStates[start.state]);
   // Until Brood names the source, the source as asked.
   $("start-source").textContent = start.source ?? start.request.source ?? "";
   $("start-open").hidden = start.state === "starting"
@@ -554,7 +581,7 @@ const accessAsked = ({ paths, env }) => [
 function showAccess(access) {
   accessShown = access;
   $("start-access-entries").replaceChildren(...(access ?? []).map((entry) => {
-    const box = element("input", { type: "checkbox", checked: entry.checked });
+    const box = element("h5-checkbox", { checked: entry.checked });
     box.addEventListener("change", () => { entry.checked = box.checked; });
     const label = element("label", { className: "check" });
     label.append(box, ` ${entry.label}`);
@@ -570,7 +597,7 @@ function openStarted() {
     start.withRemote = false;
     if (start === shownStart && start.follow) {
       select(workspace);
-      document.querySelector('[role="tab"][data-tab="claude"]').click();
+      showTab("claude");
     }
     remoteOn(workspace);
   }
@@ -625,7 +652,6 @@ $("start-dismiss").addEventListener("click", () => {
   render();
 });
 $("show-start").addEventListener("click", () => {
-  $("menu").hidePopover();
   const start = selected && startOf(selected);
   if (!start) return;
   start.follow = false;
@@ -671,15 +697,16 @@ function showStartHint() {
   const isFolder = typed && !url;
   const folder = $("folder");
   const path = folder.value.trim();
-  $("folder-label").textContent = url ? "Clone into (optional)" : "Project folder";
-  folder.placeholder = url ? "/home/me/src" : "/home/me/src/app";
+  folder.label = url ? "Clone into (optional)" : "Project folder";
   folder.required = !url;
   showUsualLogins(url);
-  from.setCustomValidity(isFolder ? "Give a Git URL here, and a folder below." : "");
-  folder.setCustomValidity(path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "");
-  $("start-hint").textContent = !url ? "Starts the project in this folder."
+  // facet's field shows its error at once, below it, and the form reads it at the submit.
+  from.error = isFolder ? "Give a Git URL here, and a folder below." : "";
+  folder.error = path && !path.startsWith("/") ? "Give the folder's absolute path on the host." : "";
+  // What the start does is the folder's supporting text, with an example of a path.
+  folder.supporting = !url ? "Starts the project in this folder, such as /home/me/src/app."
     : path ? "Clones the repository into a subfolder of this folder, and starts it."
-      : "Clones the repository into Brood's volume dc-projects, and starts it.";
+      : "Clones the repository into Brood's volume dc-projects, and starts it; or name a folder, such as /home/me/src.";
 }
 
 // The programs the start installs. Until the user changes one, its switch stands as its setting,
@@ -843,8 +870,11 @@ async function listFolders(path) {
     shown.length ? "" : "No folder in here.",
     hidden ? `${hidden} hidden ${hidden === 1 ? "folder is" : "folders are"} left out; type the path to use one.` : "",
   ].filter(Boolean).join(" ");
-  // The first folder has the focus, not the way up.
-  (list.children[answer.parent ? 1 : 0]?.firstChild ?? $("chooser-choose")).focus();
+  // The first folder has the focus, not the way up. facet's button takes it once it shows itself
+  // enabled.
+  const first = list.children[answer.parent ? 1 : 0]?.firstChild;
+  if (first) first.focus();
+  else $("chooser-choose").updateComplete.then(() => $("chooser-choose").focus());
   return true;
 }
 
@@ -854,13 +884,13 @@ let chosen = null;
 // Opens the dialog with `title` at the folder `field` holds, or at the home where that cannot be
 // listed. `done` takes the folder chosen.
 async function chooseFolder(title, field, done) {
-  $("chooser-title").textContent = title;
+  $("folder-chooser").headline = title;
   $("chooser-crumbs").replaceChildren();
   $("chooser-folders").replaceChildren();
   $("chooser-choose").disabled = true;
   chooserAt = null;
   chosen = done;
-  $("folder-chooser").showModal();
+  $("folder-chooser").show();
   const typed = field.value.trim();
   if (typed && await listFolders(typed)) return;
   if ($("folder-chooser").open) listFolders(null);
@@ -890,7 +920,6 @@ $("choose-claude-data").addEventListener("click", () => {
   });
 });
 
-$("chooser-cancel").addEventListener("click", () => $("folder-chooser").close());
 $("chooser-choose").addEventListener("click", () => {
   chosen?.(chooserAt);
   $("folder-chooser").close();
@@ -1021,7 +1050,7 @@ function select(workspace) {
   renderRuns();
   $("workspace").classList.toggle("locked", locked);
   $("locked-note").hidden = !locked;
-  for (const tab of document.querySelectorAll('[role="tab"]')) tab.disabled = locked;
+  $("tabs").disabled = locked;
   showMiddle("workspace");
   render();
   $("title").textContent = workspace.name;
@@ -1048,26 +1077,28 @@ function select(workspace) {
 }
 
 function current() {
-  return document.querySelector('[role="tab"][aria-selected="true"]').dataset.tab;
+  return $("tabs").value;
 }
 
-for (const tab of document.querySelectorAll('[role="tab"]')) {
-  tab.addEventListener("click", () => {
-    for (const other of document.querySelectorAll('[role="tab"]')) {
-      other.setAttribute("aria-selected", String(other === tab));
-      $(`tab-${other.dataset.tab}`).hidden = other !== tab;
-    }
-    if (tab.dataset.tab === "files" && !$("entries").childElementCount) browse(null);
-    if (tab.dataset.tab === "run") loadRunnables();
-    // A hidden tab has no height: the chat scrolls to its newest message, and the prompt takes the
-    // height of its text, when the tab opens.
-    if (tab.dataset.tab === "claude") {
-      fitPrompt();
-      scrollToEnd();
-      lookAtConversation();
-    }
-  });
+// The tabs are facet's; their panels stay the page's own, beside them, since the note of a locked
+// Workspace stands between the two. A choice of the user and one of the page show a tab alike;
+// a locked Workspace shows none.
+function showTab(name) {
+  if ($("tabs").disabled) return;
+  $("tabs").value = name;
+  for (const other of ["terminal", "claude", "files", "run"]) $(`tab-${other}`).hidden = other !== name;
+  if (name === "files" && !$("entries").childElementCount) browse(null);
+  if (name === "run") loadRunnables();
+  // A hidden tab has no height: the chat scrolls to its newest message, and the prompt takes the
+  // height of its text, when the tab opens.
+  if (name === "claude") {
+    fitPrompt();
+    scrollToEnd();
+    lookAtConversation();
+  }
 }
+
+$("tabs").addEventListener("change", () => showTab($("tabs").value));
 
 $("open-shell").addEventListener("click", () => openShell());
 $("new-shell").addEventListener("click", () => openTerminal({}));
@@ -1626,7 +1657,7 @@ function duration(seconds) {
 // built once, since its animation would begin anew with each drawing. What changes in it is not
 // read aloud at each change, as the answer is.
 const working = element("div", { className: "message assistant working" },
-  element("span", { className: "spinner", role: "img", ariaLabel: "Claude Code is working" }, ...Array.from({ length: 4 }, () => element("i"))),
+  Object.assign(element("h5-progress", { ariaLabel: "Claude Code is working" }), { variant: "circular" }),
   element("span", { className: "what", ariaLive: "off" }),
   element("span", { className: "elapsed", ariaLive: "off" }));
 
@@ -1704,7 +1735,8 @@ function pictureNode(src, name, instead) {
   Promise.resolve(src).then((address) => { image.src = address; }, fail);
   button.addEventListener("click", () => {
     $("picture").replaceChildren(element("img", { src: image.src, alt: name }));
-    $("picture").showModal();
+    $("picture").headline = name;
+    $("picture").show();
   });
   return button;
 }
@@ -1892,7 +1924,7 @@ function renderHistory() {
   const metas = held[name]?.metas;
   const nodes = [];
   if (history?.earlier) {
-    const earlier = element("button", { type: "button", className: "earlier", textContent: "Show earlier messages" });
+    const earlier = facetButton("Show earlier messages", "text", { className: "earlier" });
     earlier.addEventListener("click", () => showEarlier(earlier, history));
     nodes.push(earlier);
   }
@@ -1902,7 +1934,7 @@ function renderHistory() {
       toTerminal("Open the terminal", null)));
   }
   if (history?.error) {
-    const again = element("button", { type: "button", textContent: "Try again" });
+    const again = facetButton("Try again");
     again.addEventListener("click", lookAtConversation);
     nodes.push(element("div", { className: "message error" },
       element("div", { className: "markdown", textContent: `The history could not be read: ${history.error}` }), again));
@@ -1944,10 +1976,10 @@ function renderHistory() {
 
 // A button that goes to the tab Terminal, and opens the Session there where one is given.
 function toTerminal(label, info) {
-  const button = element("button", { type: "button", textContent: label });
+  const button = facetButton(label);
   button.addEventListener("click", () => {
     if (info) openSession(info, false);
-    else document.querySelector('[role="tab"][data-tab="terminal"]').click();
+    else showTab("terminal");
   });
   return button;
 }
@@ -1970,7 +2002,7 @@ async function showEarlier(button, history) {
 // part stays while the chat goes on. Below them, a badge says that the chat waits for the user.
 
 const questionNodes = new WeakMap();
-const needsInput = element("div", { className: "needs-input", textContent: "Needs your input" });
+const needsInput = Object.assign(element("h5-tag", { className: "needs-input", textContent: "Needs your input" }), { tone: "warning", active: true });
 
 function renderQuestions() {
   const claude = held[selected.name];
@@ -1997,12 +2029,12 @@ function questionNode(claude, id, request) {
       alert(e.message);
     }
   };
-  const button = (textContent, onClick, className = "") => {
-    const made = element("button", { type: "button", textContent, className });
+  const button = (textContent, onClick, variant = "outlined") => {
+    const made = facetButton(textContent, variant);
     made.addEventListener("click", onClick);
     return made;
   };
-  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }), "quiet");
+  const deny = (label) => button(label, () => respond({ behavior: "deny", message: "The user declined it." }), "text");
   if (request.tool_name === "AskUserQuestion" && Array.isArray(input.questions)) {
     return askingNode(input, (answers) => respond({ behavior: "allow", updatedInput: { ...input, answers } }), deny("Decline"));
   }
@@ -2021,7 +2053,7 @@ function questionNode(claude, id, request) {
   return element("div", { className: "question", role: "group", ariaLabel: "A question of Claude Code" },
     element("div", { className: "body" }, ...parts),
     element("div", { className: "footer" }, deny("Deny"), element("span", { className: "spacer" }),
-      button("Allow", () => respond({ behavior: "allow", updatedInput: input }), "primary")));
+      button("Allow", () => respond({ behavior: "allow", updatedInput: input }), "tonal")));
 }
 
 // The questions of `AskUserQuestion` as one card, as Claude's own: one question at a time, its
@@ -2031,10 +2063,11 @@ function askingNode(input, send, decline) {
   const asked = input.questions.map((question, n) => choiceOf(question, n, () => moved(n)));
   let at = 0;
   const count = element("span", { className: "count" });
-  const previous = element("button", { type: "button", className: "icon", textContent: "‹", ariaLabel: "Previous question" });
-  const next = element("button", { type: "button", className: "icon", textContent: "›", ariaLabel: "Next question" });
+  const chevron = (d, ariaLabel) => element("h5-icon-button", { ariaLabel }, icon(`<path d="${d}"/>`));
+  const previous = chevron("M10 3.5 5.5 8l4.5 4.5", "Previous question");
+  const next = chevron("M6 3.5 10.5 8 6 12.5", "Next question");
   const pager = element("div", { className: "pager", hidden: asked.length < 2 }, previous, count, next);
-  const sendButton = element("button", { type: "button", className: "primary send-answers", textContent: asked.length > 1 ? "Send all" : "Send" });
+  const sendButton = facetButton(asked.length > 1 ? "Send all" : "Send", "filled", { className: "send-answers" });
   const card = element("div", { className: "question asking", role: "group", ariaLabel: "A question of Claude Code", tabIndex: -1 },
     ...asked.map(({ node }) => node),
     element("div", { className: "footer" }, decline, element("span", { className: "spacer" }), pager, sendButton));
@@ -2071,7 +2104,7 @@ function askingNode(input, send, decline) {
   // field goes on to the next question without an answer, and sends where none is left.
   card.addEventListener("keydown", (event) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target.matches("input, textarea")) {
+    if (event.target.matches("input, textarea, h5-field-text")) {
       if (event.key !== "Enter" || event.isComposing) return;
       event.preventDefault();
       const left = open(at);
@@ -2108,7 +2141,8 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
     letter(i), element("span", { className: "text" }, element("span", { className: "label", textContent: option.label }),
       ...(option.description ? [element("span", { className: "about", textContent: option.description })] : [])), mark()));
   rows.forEach((row, i) => { row.dataset.value = listed[i].label; });
-  const field = element("input", { type: "text", hidden: true, placeholder: "Your answer", ariaLabel: `Something else: ${question}` });
+  // facet's field, which shows no placeholder; its name says what it takes.
+  const field = element("h5-field-text", { hidden: true, ariaLabel: `Something else: ${question}` });
   // The field stands beside its row, not in it: a radio's or a checkbox's children are not read.
   const other = element("div", { className: "option other", role, ariaChecked: "false", tabIndex: 0 },
     letter(rows.length), element("span", { className: "text" }, element("span", { className: "label", textContent: "Something else" })), mark());
@@ -2153,7 +2187,7 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
     focus: () => (all.find(isChecked) ?? all[0]).focus(),
     value: () => [...rows.filter(isChecked).map((row) => row.dataset.value), isChecked(other) ? field.value.trim() : ""].filter(Boolean).join(", "),
     node: element("div", { className: "page", role: "group", ariaLabel: `Question ${n + 1}: ${question}` },
-      ...(header ? [element("span", { className: "chip", textContent: header })] : []),
+      ...(header ? [element("h5-tag", { className: "header", textContent: header })] : []),
       element("div", { className: "ask", textContent: question }),
       element("div", { className: "options", role: groupRole, ariaLabel: question }, ...all, field)),
   };
@@ -2176,7 +2210,7 @@ function showChatState() {
   const shown = [];
   const say = (textContent) => shown.push(element("span", { textContent }));
   const offer = (textContent, onClick) => {
-    const button = element("button", { type: "button", textContent });
+    const button = facetButton(textContent);
     button.addEventListener("click", onClick);
     shown.push(button);
   };
@@ -2938,7 +2972,7 @@ function renderAttachments() {
   const name = selected.name;
   const list = attached[name] ?? [];
   $("attachments").replaceChildren(...list.map((f) => {
-    const remove = element("button", { type: "button", textContent: "×", title: "Leave it out", ariaLabel: `Leave ${f.name} out` });
+    const remove = element("h5-icon-button", { title: "Leave it out", ariaLabel: `Leave ${f.name} out` }, icon('<path d="M4 4l8 8M12 4l-8 8"/>'));
     remove.addEventListener("click", () => {
       attached[name] = (attached[name] ?? []).filter((other) => other !== f);
       renderAttachments();
@@ -3314,9 +3348,8 @@ async function loadSessions() {
   if (shown === sessionsShown) return;
   sessionsShown = shown;
   const tool = (label, path, onClick, disabled = false, kind = "") => {
-    const button = element("button", { type: "button", className: `tool ${kind}`.trim(), title: label, disabled });
-    button.setAttribute("aria-label", label);
-    button.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${path}</svg>`;
+    const button = element("h5-icon-button", { className: `tool ${kind}`.trim(), title: label, ariaLabel: label, disabled },
+      icon(path));
     button.addEventListener("click", onClick);
     return button;
   };
@@ -3446,7 +3479,7 @@ function forwardText(f) {
 // (API-sessions-resume-where-stopped §3).
 function openSession(info, watch) {
   if (info.kind === "terminal") {
-    document.querySelector('[role="tab"][data-tab="terminal"]').click();
+    showTab("terminal");
     openTerminal({ session: info.id, watch, isOwn: ownAmong([info], own[selected.name]) !== undefined });
   } else {
     const workspace = selected;
@@ -3461,7 +3494,7 @@ function openSession(info, watch) {
     }
     showProcess(info.id, watch, entry);
     renderRuns();
-    document.querySelector('[role="tab"][data-tab="run"]').click();
+    showTab("run");
   }
 }
 
@@ -3590,7 +3623,6 @@ async function removeContainer(workspace, claudeData = "keep") {
 
 $("stop-workspace").addEventListener("click", async () => {
   const workspace = selected;
-  $("menu").hidePopover();
   if (!workspace) return;
   const path = `/api/v1/workspaces/${encodeURIComponent(workspace.name)}/stop`;
   status.textContent = `stopping ${workspace.name} …`;
@@ -3618,7 +3650,6 @@ $("stop-workspace").addEventListener("click", async () => {
 // Starts the container of a Workspace that stopped, as `brood up` does with its source. The
 // container keeps the display and the logins it was created with.
 function startWorkspace() {
-  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
   if (workspace) begin({ source: workspace.source, into: null, logins: asChoice(workspace.logins), git: asGit(workspace.git) }, workspace.source, workspace.name);
 }
@@ -3629,10 +3660,9 @@ $("locked-start").addEventListener("click", startWorkspace);
 // at first (OPS-claude-data-kept-per-workspace §10).
 $("remove-workspace").addEventListener("click", () => {
   const workspace = selected;
-  $("menu").hidePopover();
   if (!workspace) return;
   const listed = workspaces.find((w) => w.name === workspace.name) ?? workspace;
-  $("remove-title").textContent = `Remove ${workspace.name}?`;
+  $("remove").headline = `Remove ${workspace.name}?`;
   $("remove-source").textContent = workspace.source;
   $("remove-data").hidden = !listed.claudeData;
   $("remove-folder").textContent = listed.claudeData ?? "";
@@ -3641,9 +3671,8 @@ $("remove-workspace").addEventListener("click", () => {
     $("remove").close();
     removeWorkspace(workspace, $("remove-keep").checked || !listed.claudeData ? "keep" : "remove");
   };
-  $("remove").showModal();
+  $("remove").show();
 });
-$("remove-cancel").addEventListener("click", () => $("remove").close());
 
 async function removeWorkspace(workspace, claudeData) {
   const shown = () => still(workspace) && !$("workspace").hidden;
@@ -3662,10 +3691,9 @@ async function removeWorkspace(workspace, claudeData) {
 // Replaces the container of a Workspace with one of its definition as it is now
 // (API-workspace-rebuilt-from-its-definition). The question names what goes with the old one.
 $("rebuild-workspace").addEventListener("click", () => {
-  $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
   if (!workspace) return;
-  $("rebuild-title").textContent = `Rebuild ${workspace.name}?`;
+  $("rebuild").headline = `Rebuild ${workspace.name}?`;
   $("rebuild-source").textContent = workspace.source;
   $("rebuild-conversations").textContent = workspace.claudeData
     ? "Its conversations with Claude Code stay in its own folder of Claude Code's data, or without Claude Code's login in its volume, and the new container gets the one its logins ask for."
@@ -3675,15 +3703,13 @@ $("rebuild-workspace").addEventListener("click", () => {
     $("rebuild").close();
     begin({ rebuild: workspace.name, had: workspace, noCache: $("rebuild-anew").checked }, workspace.source);
   };
-  $("rebuild").showModal();
+  $("rebuild").show();
 });
-$("rebuild-cancel").addEventListener("click", () => $("rebuild").close());
 
 // Rebuilds the Workspace selected with the host's display, which a container gets only when it is
 // created (SEC-host-display-for-workspace §5). It asks first, and keeps the logins the container
 // had.
 async function giveDisplay() {
-  if ($("menu").matches(":popover-open")) $("menu").hidePopover();
   const workspace = workspaces.find((w) => w.name === selected?.name);
   if (!workspace) return;
   const host = await answer("/api/v1/host/display");
@@ -3866,7 +3892,7 @@ function renderPreview() {
   $("preview-name").replaceChildren(element("span", { className: "muted", textContent: name.slice(0, cut) }), name.slice(cut));
   $("preview-name").title = preview.path;
   $("preview-views").hidden = !renders;
-  $("preview-views").querySelector(`[value="${preview.source ? "source" : "rendered"}"]`).checked = true;
+  $("preview-views").value = preview.source ? "source" : "rendered";
   $("preview-download").hidden = !bytes;
   $("preview-copy").hidden = text == null;
   body.scrollTo(0, 0);
@@ -4011,8 +4037,8 @@ for (const kind of ["click", "auxclick"]) {
     if (event.button !== 2) openFile(event, preview.path.slice(0, preview.path.lastIndexOf("/")) || "/");
   });
 }
-$("preview-views").addEventListener("change", (event) => {
-  preview.source = event.target.value === "source";
+$("preview-views").addEventListener("change", () => {
+  preview.source = $("preview-views").value === "source";
   renderPreview();
 });
 $("preview-close").addEventListener("click", () => {
@@ -4020,20 +4046,23 @@ $("preview-close").addEventListener("click", () => {
   // A new answer draws the chat anew, and its links with it.
   (previewOpener?.isConnected ? previewOpener : $("prompt-text")).focus();
 });
+// The preview's copy shows its outcome as the icon in its slot, a check or a cross, and as its
+// name. Its own icon is read once, so a second click in that time does not take the check for it.
+const copyIcon = $("preview-copy").querySelector("svg");
 $("preview-copy").addEventListener("click", async () => {
   const button = $("preview-copy");
-  const say = (text, state) => {
+  const say = (text, mark) => {
     button.title = text;
     button.ariaLabel = text;
-    button.dataset.state = state;
+    button.replaceChildren(mark ? icon(mark) : copyIcon);
   };
   try {
     await navigator.clipboard.writeText(preview.text);
-    say("Copied", "done");
+    say("Copied", '<path d="M3 8.5l3.5 3.5L13 4.5"/>');
   } catch {
-    say("Copy failed", "failed");
+    say("Copy failed", '<path d="M4 4l8 8M12 4l-8 8"/>');
   }
-  setTimeout(() => say("Copy", ""), 1500);
+  setTimeout(() => say("Copy"), 1500);
 });
 $("preview-download").addEventListener("click", () => {
   const href = URL.createObjectURL(new Blob([preview.bytes]));
@@ -4111,7 +4140,7 @@ function showStorage(box, id, url) {
   Object.assign(box, { shownId: id, shown: s, measuring });
   // A repeated measurement shows only once it takes long, so that a quick one does not flicker.
   const running = s?.running && !s.quiet;
-  const button = box.querySelector("button");
+  const button = box.querySelector("h5-button");
   button.disabled = measuring;
   button.textContent = running ? "Measuring…" : s?.at ? "Measure again" : "Measure";
   button.onclick = () => measureStorage(id, url, false);
@@ -4377,9 +4406,8 @@ const runIcons = {
 // The buttons of an entry, as its state allows them.
 function runTools(workspace, entry, state) {
   const button = (kind, label, onClick) => {
-    const b = element("button", { type: "button", className: kind, title: `${label} ${entry.name}`, disabled: state === "stopping" });
-    b.setAttribute("aria-label", `${label} ${entry.name}`);
-    b.innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true">${runIcons[kind]}</svg>`;
+    const b = element("h5-icon-button", { className: kind, title: `${label} ${entry.name}`, ariaLabel: `${label} ${entry.name}`,
+      disabled: state === "stopping" }, icon(runIcons[kind]));
     b.addEventListener("click", () => onClick(workspace, entry));
     return b;
   };
@@ -4415,7 +4443,7 @@ function renderRuns() {
   const rows = runnables.map((entry, i) => [entry, row(entry, states[i])]);
   $("run-launches").replaceChildren(...rows.filter(([e]) => !e.request.task).map(([, li]) => li));
   $("run-tasks").replaceChildren(...rows.filter(([e]) => e.request.task).map(([, li]) => li));
-  if (focused) rows.find(([e]) => e.key === focused)?.[1].querySelector(".run-tools button:not(:disabled), .name")?.focus();
+  if (focused) rows.find(([e]) => e.key === focused)?.[1].querySelector(".run-tools h5-icon-button:not([disabled]), .name")?.focus();
   const at = runnables.findIndex((e) => e.key === chosen);
   $("run-tools").replaceChildren(...(at < 0 ? [] : runTools(workspace, runnables[at], states[at].state)));
 }
@@ -4684,7 +4712,7 @@ function containerButton(c) {
     { type: "button" },
     element("div", { className: "name" },
       element("span", { textContent: name }),
-      element("span", { className: `state ${c.state}`, textContent: c.state })),
+      stateTag(c.state, c.state)),
     ...(name === c.name ? [] : [element("div", { className: "own-name", textContent: c.name })]),
     element("div", { className: "usage" }),
   );
@@ -4792,8 +4820,7 @@ function portText(p) {
 function renderContainer() {
   const c = containers.find((x) => x.id === shownContainer);
   if (!c) {
-    $("container-state").textContent = "gone";
-    $("container-state").className = "state";
+    showState($("container-state"), "gone", "gone");
     showContainerActions(null);
     $("container-storage").hidden = true;
     $("container-log-status").textContent = "The container is no longer there.";
@@ -4801,8 +4828,7 @@ function renderContainer() {
     return;
   }
   $("container-title").textContent = shownName(c);
-  $("container-state").textContent = c.state;
-  $("container-state").className = `state ${c.state}`;
+  showState($("container-state"), c.state, c.state);
   showContainerActions(c);
   const facts = [
     ["Name", shownName(c) === c.name ? null : c.name],
@@ -4985,7 +5011,7 @@ function objectButton(kind, o) {
       element("span", { className: "usage", textContent: objectNote(kind, o) })),
   );
   if (o.brood) {
-    name.append(" ", element("span", { className: "tag", textContent: "Brood" }));
+    name.append(" ", element("h5-tag", { textContent: "Brood" }));
   }
   button.dataset.name = o.name;
   button.addEventListener("click", () => {
@@ -5095,7 +5121,7 @@ function renderObject() {
   const users = o.containers.map((c) => {
     if (c.brood) {
       return element("li", {}, element("span", { textContent: c.name }),
-        " ", element("span", { className: "tag", textContent: "Brood" }));
+        " ", element("h5-tag", { textContent: "Brood" }));
     }
     const known = containers.find((x) => x.id === c.id);
     const name = known ? shownName(known) : c.name;

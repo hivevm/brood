@@ -124,7 +124,8 @@ function blocks(lines, depth = 0) {
 }
 
 function codeBlock(code, language) {
-  const copy = node("button", { type: "button", className: "copy", textContent: "Copy" });
+  // facet's button, which the page registers (ARC-web-ui-controls-from-facet).
+  const copy = node("h5-button", { variant: "text", textContent: "Copy" });
   copy.addEventListener("click", async () => {
     try {
       await navigator.clipboard.writeText(code);

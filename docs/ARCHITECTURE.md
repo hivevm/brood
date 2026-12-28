@@ -271,12 +271,15 @@ The seven crates and the edges allowed between them are
   `web/` is plain scripts without a build step: `app.js` the page, `claude.js` the chat on one open
   Claude Code ([API-chat-on-one-open-claude](adr/API-chat-on-one-open-claude.md)),
   `conversations.js`, `tools.js`, and `markdown.js` what the chat shows, `markdown.js` building
-  nodes and parsing no HTML, `pick.js` the page's own menus and segments, `settings.js` the settings
-  dialog, and `vendor/` xterm and the font. `app.js` also holds the dialog *About*, which shows the
-  version that `GET /api/v1/version` reports of this `brood serve`. The chat's menus offer the
-  models and effort levels that the Workspace's Claude Code names in its answer to `initialize`,
-  and a fixed list until it has answered. A chat whose conversation Claude Code no longer has
-  begins anew.
+  nodes and parsing no HTML, `settings.js` the settings dialog, and
+  `vendor/` xterm and facet's browser bundle, whose components the page takes up where facet has
+  one and whose typeface and colour roles the page's surfaces, text, lines, and accent follow
+  ([ARC-web-ui-controls-from-facet](adr/ARC-web-ui-controls-from-facet.md)); `build.rs` embeds the
+  scripts, style sheets, and typeface files that the bundle's `SHA256SUMS` lists. `app.js` also
+  holds the dialog *About*, which shows the version that `GET /api/v1/version` reports of this
+  `brood serve`. The chat's menus offer the models and effort levels that the Workspace's Claude
+  Code names in its answer to `initialize`, and a fixed list until it has answered. A chat whose
+  conversation Claude Code no longer has begins anew.
 - **brood-cli** — the `brood` binary, which joins core, client, and API. Its module `session`
   drives a Session from brood's own streams: a command's from standard input, output, and error,
   a terminal's from the local terminal. It maps how brood left a Session to its exit status, and

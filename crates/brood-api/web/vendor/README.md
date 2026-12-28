@@ -7,11 +7,17 @@ Files of pinned releases, unchanged, each checked against `SHA256SUMS` by a test
 |------|---------|---------|------|
 | `xterm.mjs`, `xterm.css` | `@xterm/xterm` | 6.0.0 | <https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz>, `lib/xterm.mjs` and `css/xterm.css` |
 | `addon-fit.mjs` | `@xterm/addon-fit` | 0.11.0 | <https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz>, `lib/addon-fit.mjs` |
-| `hanken-grotesk-*.woff2` | `@fontsource-variable/hanken-grotesk` | 5.3.1 | <https://registry.npmjs.org/@fontsource-variable/hanken-grotesk/-/hanken-grotesk-5.3.1.tgz>, the same names in `files/` |
+| `facet/` | facet, design Compact, with Lit and the typeface Inter | 0.1.0-rc.4 | <https://github.com/hivevm/facet/releases/download/v0.1.0-rc.4/facet-compact-0.1.0-rc.4.tar.gz>, unpacked |
 
-The scripts are MIT-licensed; their licenses are `LICENSE-xterm` and `LICENSE-addon-fit`. The font
-Hanken Grotesk is under the SIL Open Font License 1.1, in `LICENSE-hanken-grotesk`. Its parts for
-Cyrillic and Vietnamese are left out, so such letters show in the system's font.
+The scripts are MIT-licensed; their licenses are `LICENSE-xterm` and `LICENSE-addon-fit`. The
+page's typeface is facet's, Inter, which its bundle carries with its licence.
+
+facet's browser bundle is the folder `facet/`, unpacked from its archive and checked against the
+release's `SHA256SUMS`; the bundle's own `SHA256SUMS` in the folder records every other file, and
+`build.rs` embeds what a page loads from it. facet is under the Apache License 2.0 (`facet/LICENSE`,
+`facet/NOTICE`), Lit under the BSD 3-Clause licence (`facet/licenses/`), and Inter under the SIL
+Open Font License 1.1 (`facet/fonts/Inter-OFL.txt`). To update facet, replace the folder with the
+new release's in one reviewed change.
 
 To update a file, replace it with that of the new release, and its line in `SHA256SUMS` and in this
 table, in one reviewed change.

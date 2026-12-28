@@ -1,42 +1,37 @@
-/* The font of the page, but for code. Its ranges are those of the package it comes from. */
-@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-normal.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-ext-wght-italic.woff2") format("woff2"); unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
-@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-@font-face { font-family: "Hanken Grotesk"; font-style: italic; font-weight: 100 900; font-display: swap; src: url("/vendor/hanken-grotesk-latin-wght-italic.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
-
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#ffffff, #262624);
-  --sidebar: light-dark(#f9f9f8, #1f1e1d);
-  --panel: light-dark(#ffffff, #30302e);
-  --sunken: light-dark(#f4f4f2, #1f1e1d);
-  --text: light-dark(#1f1f1e, #ecebe6);
-  --muted: light-dark(#73726c, #a3a29b);
-  --line: light-dark(#e6e5e1, #3a3a37);
-  --hover: light-dark(#efeeeb, #333331);
-  --selected: light-dark(#e8e7e3, #3b3b38);
-  --strong: light-dark(#1f1f1e, #ecebe6);
-  --on-strong: light-dark(#ffffff, #1f1e1d);
-  --running: light-dark(#2e8b57, #5fbf86);
-  --danger: light-dark(#b3261e, #f2827a);
-  --bar-cpu: light-dark(#3b78d8, #6f9ff0);
-  --bar-memory: light-dark(#d9773b, #ec9a66);
-  --send: light-dark(#c6613f, #d97757);
-  --check: light-dark(#2f7de1, #6f9ff0);
-  --waiting: light-dark(#7a5200, #f0c862);
-  --waiting-tint: #f5b800;
-  --off: light-dark(#c4c3bd, #5a5a55);
-  --link: light-dark(#1a5fb4, #7fabf2);
+  /* The surfaces, text, and lines are facet Compact's roles, which facet's ADR 021 offers a page
+     for its own panels, so the page and its components share one look. */
+  --bg: var(--h5-compact-surface);
+  --sidebar: var(--h5-compact-sunken);
+  --panel: var(--h5-compact-container);
+  --sunken: var(--h5-compact-sunken);
+  --text: var(--h5-compact-on-surface);
+  --muted: var(--h5-compact-on-surface-muted);
+  --line: var(--h5-compact-outline);
+  --hover: color-mix(in srgb, var(--h5-compact-fill) 60%, var(--h5-compact-surface));
+  --selected: var(--h5-compact-fill);
+  /* The states, the accents, and the marks of the page's own parts are facet's roles too, so that
+     they follow the colours chosen (ARC-web-ui-controls-from-facet §3). */
+  --running: var(--h5-compact-success);
+  --danger: var(--h5-compact-error);
+  --bar-cpu: var(--h5-compact-accent);
+  --bar-memory: var(--h5-compact-on-surface-muted);
+  --send: var(--h5-compact-accent);
+  --check: var(--h5-compact-accent);
+  --link: var(--h5-compact-accent);
   --radius: 0.6rem;
   /* The messages are as wide as the prompt. */
   --chat-width: 48rem;
-  font-family: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  /* facet's typeface, as its components name it. */
+  font-family: Inter, Roboto, system-ui, sans-serif;
   font-size: 15px;
 }
 
-/* The setting Theme: each `light-dark()` above follows the scheme, the system's without it. */
-:root[data-theme="light"] { color-scheme: light; }
-:root[data-theme="dark"] { color-scheme: dark; }
+/* The setting Theme: each `light-dark()` above follows the scheme, the system's without it.
+   `html` outweighs the `color-scheme` of a preset of facet's themes.css, whatever their order. */
+html:root[data-theme="light"] { color-scheme: light; }
+html:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 
@@ -65,7 +60,7 @@ svg circle { fill: currentColor; stroke: none; }
 
 ul { list-style: none; margin: 0; padding: 0; }
 
-input, textarea, select {
+textarea {
   font: inherit;
   color: inherit;
   background: var(--panel);
@@ -74,7 +69,7 @@ input, textarea, select {
   padding: 0.5rem 0.65rem;
 }
 
-input:focus-visible, textarea:focus-visible, select:focus-visible { outline: 2px solid var(--selected); border-color: var(--muted); }
+textarea:focus-visible { outline: 2px solid var(--selected); border-color: var(--muted); }
 
 button {
   font: inherit;
@@ -87,19 +82,7 @@ button {
 }
 
 button:hover { background: var(--hover); }
-button[type="submit"], button.primary { background: var(--strong); color: var(--on-strong); border-color: var(--strong); }
 button:disabled { opacity: 0.55; cursor: progress; }
-
-button.icon {
-  display: inline-grid;
-  place-items: center;
-  padding: 0.35rem;
-  border-color: transparent;
-  background: transparent;
-  color: var(--muted);
-}
-
-button.icon:hover, button.icon[aria-pressed="true"] { background: var(--hover); color: var(--text); }
 
 pre {
   margin: 0;
@@ -138,26 +121,12 @@ pre {
 
 h1 {
   margin: 0;
-  font: 600 1.45rem/1 "Hanken Grotesk", system-ui, sans-serif;
+  font-weight: 600; font-size: 1.45rem; line-height: 1;
   letter-spacing: -0.01em;
 }
 
 #sidebar h1 { display: flex; align-items: center; gap: 0.45rem; }
 #sidebar h1 img { width: 1.6rem; height: 1.6rem; }
-
-.pill {
-  font-size: 0.72rem;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.1rem 0.5rem;
-}
-
-/* The connection's badge: a light tint of the color of its state. */
-#connection { color: var(--state); border-color: color-mix(in srgb, var(--tint, var(--state)) 45%, transparent); background: color-mix(in srgb, var(--tint, var(--state)) 14%, transparent); }
-#connection[data-state="good"] { --state: light-dark(#1f7043, #5fbf86); }
-#connection[data-state="waiting"] { --state: var(--waiting); --tint: var(--waiting-tint); }
-#connection[data-state="bad"] { --state: var(--danger); }
 
 .item, #workspaces button, .engine button {
   all: unset;
@@ -229,7 +198,8 @@ h1 {
 .name { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.state {
+/* The dot of a Session, the one state shown without a word: facet's tags show the others. */
+span.state {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -237,7 +207,7 @@ h1 {
   color: var(--muted);
 }
 
-.state::before {
+span.state::before {
   content: "";
   width: 0.45rem;
   height: 0.45rem;
@@ -245,13 +215,8 @@ h1 {
   border: 1.5px solid currentColor;
 }
 
-.state.running { color: var(--running); }
-.state.running::before { background: currentColor; }
-.state.starting { color: var(--bar-memory); }
-.state.starting::before { border-right-color: transparent; animation: turn 1s linear infinite; }
-.state.failed { color: var(--danger); }
-@keyframes turn { to { transform: rotate(1turn); } }
-@media (prefers-reduced-motion: reduce) { .state.starting::before { animation: none; } }
+span.state.running { color: var(--running); }
+span.state.running::before { background: currentColor; }
 
 #workspaces .usage, .engine .usage { margin-top: 0.1rem; }
 /* The engine's name of a container that is listed under the name of its project. */
@@ -275,20 +240,9 @@ h1 {
   border-top: 1px solid var(--line);
 }
 
-#app-menu-button { width: calc(100% + 1rem); margin: 0.5rem -0.5rem 0; }
-#app-menu-button span { flex: 1; }
-#app-menu-button svg:last-child { color: var(--muted); }
-#app-menu {
-  position: fixed;
-  inset: auto;
-  margin: 0;
-  padding: 0.3rem;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
-}
+/* facet's menu at the foot of the sidebar: its button as wide as the sidebar's column. */
+#app-menu-button { display: block; margin: 0.5rem -0.5rem 0; }
+#app-menu-button::part(button) { width: 100%; }
 
 #brood-usage { margin: 0; }
 #engine-cpus { margin: 0 0 0.5rem; }
@@ -325,71 +279,49 @@ main {
 
 #start {
   display: grid;
-  gap: 0.45rem;
+  gap: 0.6rem;
   max-width: 36rem;
   margin: 0 auto;
 }
 
-#start h2 { margin: 0 0 0.8rem; font: 500 1.6rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
-#start > label { font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
-#start-hint { margin: 0; }
-.with-button { display: flex; gap: 0.45rem; }
-.with-button input { flex: 1; min-width: 0; }
+#start h2 { margin: 0 0 0.8rem; font-weight: 500; font-size: 1.6rem; line-height: 1.2; }
+#start > h5-field-text, #start > h5-select { width: 100%; }
 #add-trusted, #git-profile { display: grid; }
-#add-trusted button { justify-self: end; margin-top: 0.6rem; }
-#add-trusted input[type="text"], #add-trusted input:not([type]) { width: 100%; }
 #git-profile { gap: 0.45rem; }
-#git-profile input { width: 100%; }
 #git-profile p { margin: 0; font-size: 0.8rem; }
 #git-profile .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
-#git-profile button[hidden] { display: none; }
-#start-git-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0 0 0.6rem; }
-#start-git-row span { font-size: 0.85rem; color: var(--muted); }
-#start-git-row .pick { flex: 0 0 12rem; }
-.settings .setting .with-button { flex: 0 0 auto; }
 
-#folder-chooser, #rebuild, #about {
-  width: min(36rem, calc(100vw - 2rem));
-  padding: 1.1rem;
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+/* facet's dialogs: the page sets how wide each is, and the look of what it holds. */
+#folder-chooser::part(container), #rebuild::part(container), #remove::part(container), #about::part(container) {
+  width: min(36rem, 100vw - 2rem); max-width: none;
 }
-#folder-chooser::backdrop, #rebuild::backdrop, #about::backdrop { background: rgb(0 0 0 / 0.35); }
-#folder-chooser h2, #rebuild h2, #about h2 { margin: 0 0 0.6rem; font: 500 1.25rem/1.2 "Hanken Grotesk", system-ui, sans-serif; }
 #folder-chooser .entries { height: min(22rem, 50vh); margin-top: 0.5rem; }
-#folder-chooser p, #rebuild p, #about p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
-#folder-chooser .row, #rebuild .row, #about .row { display: flex; justify-content: flex-end; gap: 0.5rem; }
-#rebuild .row, #about .row { margin-top: 1rem; }
+:is(#folder-chooser, #rebuild, #remove, #about) p { min-height: 1.2rem; margin: 0.5rem 0; overflow-wrap: anywhere; }
+/* As high as facet's checkbox with its room to point at, so that the dialog's content does not scroll. */
+.check:has(h5-checkbox) { min-height: 1.75rem; }
+#about a { color: var(--link); }
 #start fieldset { margin: 0.6rem 0 0; padding: 0.3rem 0.8rem 0.6rem; border: 1px solid var(--line); border-radius: 0.6rem; }
 #start legend { padding: 0 0.3rem; font-size: 0.85rem; color: var(--muted); }
-#start-logins { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: 0.6rem 0; }
-#start-logins button { flex: none; }
+/* The note and the way to the settings on one line; the switch of gh's login below them. */
+#start-logins { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 1rem; margin: 0.6rem 0; }
+#start-logins h5-button { grid-row: 1; grid-column: 2; }
+#start-gh-login-row { grid-column: 1 / -1; }
 #logins-note { margin: 0; font-size: 0.8rem; }
 #logins-note:empty { display: none; }
 #start .row { display: flex; justify-content: flex-end; margin-top: 0.5rem; }
 
-/* The settings: the sections on the left, the one chosen on the right. The dialog has no padding, so
-   that a click on it is one on the backdrop. */
+/* The settings: the sections on the left, the one chosen on the right, in facet's dialog. */
 
-#settings {
-  width: min(48rem, calc(100vw - 2rem));
-  padding: 0;
-  color: var(--text);
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-}
-#settings::backdrop { background: rgb(0 0 0 / 0.35); }
+#settings::part(container) { width: min(48rem, 100vw - 2rem); max-width: none; }
+/* Beside the headline, which lies in the dialog's shadow root. */
+#close-settings { position: absolute; top: 0.6rem; right: 0.6rem; }
 
 .settings {
   display: grid;
-  grid-template: "head head" auto "nav panes" minmax(0, 1fr) "foot foot" auto / 12rem minmax(0, 1fr);
-  height: min(32rem, calc(100vh - 4rem));
+  grid-template: "nav panes" minmax(0, 1fr) "foot foot" auto / 12rem minmax(0, 1fr);
+  /* Below the dialog's headline and inside its frame, which leaves 7 rem of the window. */
+  height: min(32rem, calc(100dvh - 7rem));
 }
-.settings > header { grid-area: head; display: flex; align-items: center; justify-content: space-between; padding: 0.7rem 1rem; border-bottom: 1px solid var(--line); }
-.settings > header h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 .settings > nav { grid-area: nav; padding: 0.6rem; border-right: 1px solid var(--line); overflow-y: auto; }
 .settings > nav .item { margin-bottom: 0.1rem; }
 .settings > nav .item[aria-current="true"] { background: var(--selected); }
@@ -398,9 +330,20 @@ main {
 .settings h3 { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
 .settings label, .settings .setting { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.2rem; border-bottom: 1px solid var(--line); }
 .settings label:last-child, .settings .setting:last-child { border-bottom: 0; }
-.settings input[type="number"] { width: 11rem; }
-.settings .setting .pick { flex: 0 0 15rem; }
-.settings input[type="text"] { flex: 0 0 15rem; width: 15rem; }
+/* facet's controls: the design is Compact's; the page sets only where each stands. A page's own
+   `hidden` must win over a control's `display`. */
+:is(h5-button, h5-icon-button, h5-switch, h5-field-text, h5-field-number, h5-select, h5-segmented-button)[hidden] { display: none; }
+/* An icon of a segment or a menu's item is facet's copy in its shadow root, which the rule of svg
+   does not reach. */
+:is(h5-segmented-button, h5-menu)::part(icon) { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.settings .setting.field { display: block; padding: 0.6rem 0; }
+.settings .setting.field > :is(h5-field-text, h5-field-number, h5-select) { width: 100%; }
+/* A field with a button: the button beside the field's label, as high as its input. */
+.with-button { display: flex; align-items: flex-start; gap: 0.5rem; }
+.with-button h5-field-text { flex: 1; min-width: 0; }
+.with-button h5-button { margin-top: 1.25rem; }
+#add-trusted h5-field-text, #git-profile h5-field-text { width: 100%; }
+#add-trusted .row { display: flex; justify-content: flex-end; margin-top: 0.6rem; }
 .trusted-list { list-style: none; margin: 0.6rem 0; padding: 0; }
 .trusted-list li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.3rem 0; }
 :is(.settings label, .settings .setting) small { display: block; color: var(--muted); }
@@ -410,54 +353,10 @@ main {
 .settings .error { color: var(--danger); font-size: 0.85rem; }
 .settings .error:empty { display: none; }
 
-/* One choice out of a few, each an icon or a word: the radio button lies unseen over it. */
-:is(.settings, #preview, #start) .segments { display: flex; padding: 1px; background: var(--selected); border: 1px solid var(--line); border-radius: 0.5rem; }
-:is(.settings, #preview, #start) .segments label { position: relative; display: flex; align-items: center; justify-content: center; width: 1.75rem; min-height: 1.6rem; border: 0; border-radius: 0.4rem; }
-:is(.settings, #preview, #start) .segments label:has(:checked) { background: var(--panel); box-shadow: 0 0 0 1px var(--line); }
-:is(.settings, #preview, #start) .segments label:has(:focus-visible) { outline: 2px solid var(--muted); }
-:is(.settings, #preview, #start) .segments input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
-
 @media (max-width: 40rem) {
-  .settings { grid-template: "head" auto "nav" auto "panes" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
+  .settings { grid-template: "nav" auto "panes" minmax(0, 1fr) "foot" auto / minmax(0, 1fr); }
   .settings > nav { display: flex; border-right: 0; border-bottom: 1px solid var(--line); }
 }
-
-:is(.settings, #start) :is(.segments, .pick)[hidden] { display: none; }
-:is(.settings, #start) .segments label:has(:checked) { color: var(--text); }
-:is(.settings, #start) .segments label:has(span) { width: auto; padding: 0 0.7rem; font-size: 0.85rem; white-space: nowrap; }
-.segments:has(:disabled) { opacity: 0.55; }
-
-/* What is on or off is a switch. What is picked out of a list, or asked for once, is a box to check. */
-input:is([type="checkbox"], [type="radio"]) {
-  appearance: none;
-  position: relative;
-  flex: none;
-  width: 1.1rem;
-  height: 1.1rem;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--muted);
-  border-radius: 0.3rem;
-  cursor: pointer;
-}
-input[type="radio"] { border-radius: 50%; }
-input:is([type="checkbox"], [type="radio"]):focus-visible { outline: 2px solid var(--muted); outline-offset: 2px; }
-input:is([type="checkbox"], [type="radio"]):disabled { opacity: 0.55; cursor: default; }
-input[type="checkbox"]:checked { background: var(--check); border-color: var(--check); }
-input[type="checkbox"]:not([role="switch"]):checked::before { content: ""; position: absolute; left: 0.32rem; top: 0.1rem; width: 0.3rem; height: 0.58rem; border: solid #ffffff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-input[type="radio"]:checked { border: 0.32rem solid var(--check); }
-input[role="switch"] { width: 2.1rem; height: 1.2rem; background: var(--off); border: 0; border-radius: 1rem; transition: background 0.15s; }
-input[role="switch"]::before { content: ""; position: absolute; left: 0.15rem; top: 0.15rem; width: 0.9rem; height: 0.9rem; background: #ffffff; border-radius: 50%; box-shadow: 0 1px 2px rgb(0 0 0 / 0.25); transition: translate 0.15s; }
-input[role="switch"]:checked::before { translate: 0.9rem; }
-@media (prefers-reduced-motion: reduce) { input[role="switch"], input[role="switch"]::before { transition: none; } }
-/* The system's colours would hide the state. */
-@media (forced-colors: active) { input:is([type="checkbox"], [type="radio"]) { appearance: auto; } input::before { display: none; } .segments label:has(:checked) { outline: 2px solid; } }
-
-/* A choice with a menu, from pick.js. */
-.pick { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; min-width: 0; padding: 0.4rem 0.6rem; background: var(--sunken); text-align: left; }
-.pick .label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pick svg { color: var(--muted); }
-.pick:disabled { cursor: default; }
 
 .toggle { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.2rem; font-size: 0.85rem; }
 .check { display: flex; align-items: center; gap: 0.45rem; font-size: 0.85rem; color: var(--muted); margin-top: 0.4rem; }
@@ -470,7 +369,7 @@ input[role="switch"]:checked::before { translate: 0.9rem; }
 #start-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #start-log { flex: 1; min-height: 0; overflow-y: auto; padding: 1rem 1.25rem; }
 .start-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.75rem 1.25rem; }
-.start-actions:not(:has(button:not([hidden]))) { display: none; }
+.start-actions:not(:has(h5-button:not([hidden]))) { display: none; }
 .phases { margin: 0; padding-left: 1.8rem; font-size: 0.85rem; color: var(--muted); }
 .phases li { margin: 0.15rem 0; }
 .phases .output { margin: 0.25rem 0 0.5rem -1.8rem; max-height: 24rem; font-size: 0.75rem; }
@@ -498,43 +397,15 @@ input[role="switch"]:checked::before { translate: 0.9rem; }
 .heading { display: flex; align-items: center; gap: 0.25rem; min-width: 0; }
 #title { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-#menu {
-  inset: auto;
-  margin: 0;
-  padding: 0.3rem;
-  min-width: 10rem;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
-  box-shadow: 0 6px 24px rgb(0 0 0 / 0.12);
-}
-
-#menu button { all: unset; box-sizing: border-box; display: block; width: 100%; padding: 0.4rem 0.6rem; border-radius: 0.4rem; cursor: pointer; }
-#menu button[hidden] { display: none; }
-#menu button:hover, #menu button:focus-visible { background: var(--hover); }
-#remove-workspace, #container-remove { color: var(--danger); }
-
-[role="tablist"] {
+.tabbar {
   display: flex;
   align-items: center;
-  gap: 0.15rem;
+  gap: 0.75rem;
   padding: 0 1rem;
-  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 -1px var(--line);
 }
 
-[role="tab"] {
-  border: none;
-  border-bottom: 2px solid transparent;
-  border-radius: 0;
-  background: transparent;
-  color: var(--muted);
-  padding: 0.55rem 0.6rem;
-}
-
-[role="tab"]:hover { background: transparent; color: var(--text); }
-[role="tab"]:disabled { color: var(--muted); cursor: default; }
-[role="tab"][aria-selected="true"] { color: var(--text); border-bottom-color: var(--strong); }
+#tabs { flex: none; }
 
 #status {
   margin-left: auto;
@@ -570,7 +441,6 @@ input[role="switch"]:checked::before { translate: 0.9rem; }
 
 /* Claude: the chat above, the composer below, and under it a quiet line as in Claude Code. */
 
-button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
 #chat { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; display: flex; flex-direction: column; }
 #chat-empty { margin: auto; color: var(--muted); }
@@ -602,7 +472,6 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .question .ask { font-size: 1rem; line-height: 1.45; }
 .question .about { display: block; font-size: 0.85rem; color: var(--muted); }
 .question pre { max-height: 16rem; overflow: auto; font-size: 0.8rem; white-space: pre-wrap; }
-.question .chip { align-self: flex-start; padding: 0.05rem 0.5rem; font-size: 0.75rem; color: var(--muted); background: var(--sunken); border: 1px solid var(--line); border-radius: 1rem; }
 .question .options { display: flex; flex-direction: column; gap: 0.15rem; margin: 0.2rem -0.4rem 0; }
 .question .option { display: flex; align-items: flex-start; gap: 0.7rem; padding: 0.5rem 0.5rem; border-radius: 0.5rem; cursor: pointer; }
 .question .option:hover, .question .option:focus-visible { background: var(--hover); outline: none; }
@@ -611,23 +480,17 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .question .option[aria-checked="true"] .letter { color: var(--text); border-color: var(--muted); }
 .question .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; padding-top: 0.12rem; }
 .question .label { font-weight: 500; }
-.question .options > input[hidden] { display: none; }
-.question .options > input { width: calc(100% - 2.7rem); margin: 0 0.5rem 0.3rem 2.7rem; padding: 0.25rem 0.5rem; font: inherit; }
+.question .options > h5-field-text:not([hidden]) { display: block; margin: 0 0.5rem 0.3rem 2.7rem; }
 .question .mark { flex: none; width: 1rem; padding-top: 0.12rem; color: var(--check); font-weight: 600; visibility: hidden; }
 .question .option[aria-checked="true"] .mark { visibility: visible; }
 .question .footer { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem 0.75rem 0.6rem; }
 .question .footer .spacer { flex: 1; }
-.question .footer button { flex: none; white-space: nowrap; }
-.question .footer button.primary { padding: 0.35rem 0.95rem; font-weight: 500; }
-.question button.quiet { border-color: transparent; background: transparent; color: var(--muted); }
-.question button.quiet:hover { background: var(--hover); color: var(--text); }
 .question button:disabled { opacity: 0.45; cursor: default; }
 .question .pager { display: flex; align-items: center; gap: 0.15rem; font-size: 0.85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .question .pager[hidden] { display: none; }
-.question .pager button { padding: 0.1rem 0.45rem; font-size: 1rem; line-height: 1; }
-/* That the chat waits for the user: amber, as the connection's badge while it waits. */
-.needs-input { align-self: flex-start; display: inline-flex; align-items: center; gap: 0.4rem; margin-top: -0.5rem; padding: 0.15rem 0.6rem; font-size: 0.75rem; font-weight: 500; color: var(--waiting); background: color-mix(in srgb, var(--waiting-tint) 14%, transparent); border: 1px solid color-mix(in srgb, var(--waiting-tint) 45%, transparent); border-radius: 1rem; }
-.needs-input::before { content: ""; width: 0.4rem; height: 0.4rem; border-radius: 50%; background: var(--waiting-tint); }
+/* That the chat waits for the user, and a question's header: facet's tags, kept to their width. */
+.needs-input, .question .header { align-self: flex-start; }
+.needs-input { margin-top: -0.5rem; }
 .message.steps { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.85rem; color: var(--muted); }
 .step { min-width: 0; }
 .step summary { display: flex; align-items: center; gap: 0.5rem; list-style: none; cursor: pointer; border-radius: 0.3rem; }
@@ -660,7 +523,6 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
 #chat-state[hidden] { display: none; }
 #chat-state span { flex: 1 1 16rem; }
-#chat-state button { padding: 0.2rem 0.6rem; }
 
 .message.user { display: flex; justify-content: flex-end; }
 
@@ -687,14 +549,8 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 .working .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .working .elapsed { flex: none; font-variant-numeric: tabular-nums; }
 
-.spinner { display: grid; flex: none; grid-template-columns: 1fr 1fr; width: 0.85rem; height: 0.85rem; animation: turn 2.4s linear infinite; }
-.spinner i { width: 0.25rem; height: 0.25rem; place-self: center; border-radius: 50%; background: var(--send); animation: pulse 1.2s ease-in-out infinite; }
-.spinner i:nth-child(2) { animation-delay: 0.15s; }
-.spinner i:nth-child(4) { animation-delay: 0.3s; }
-.spinner i:nth-child(3) { animation-delay: 0.45s; }
-
 @keyframes pulse { 50% { opacity: 0.3; } }
-@media (prefers-reduced-motion: reduce) { .spinner, .spinner i, .step[data-state="running"] summary::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .step[data-state="running"] summary::before { animation: none; } }
 
 :is(.thought, .report) { font-size: 0.85rem; color: var(--muted); }
 :is(.thought, .report) summary { display: flex; align-items: center; gap: 0.3rem; width: fit-content; list-style: none; cursor: pointer; }
@@ -740,8 +596,6 @@ button.small { font-size: 0.8rem; padding: 0.2rem 0.6rem; }
 
 .markdown .code { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .markdown .code-head { display: flex; justify-content: space-between; align-items: center; padding: 0.25rem 0.4rem 0.25rem 0.75rem; font-size: 0.75rem; color: var(--muted); background: var(--sunken); border-bottom: 1px solid var(--line); }
-.markdown .code-head .copy { font-size: 0.75rem; padding: 0.1rem 0.5rem; background: transparent; border-color: transparent; color: var(--muted); }
-.markdown .code-head .copy:hover { background: var(--hover); color: var(--text); }
 .markdown .code pre { border: none; border-radius: 0; white-space: pre; }
 .markdown .code pre code { padding: 0; border: none; background: none; font-size: 0.85rem; }
 
@@ -793,11 +647,9 @@ button.send {
   border-radius: 0.55rem;
 }
 
-button[type="submit"].send { background: var(--send); border-color: var(--send); color: #ffffff; }
+button[type="submit"].send { background: var(--send); border-color: var(--send); color: var(--h5-compact-on-accent); }
 button[type="submit"].send:hover { filter: brightness(0.93); }
 
-button.attach { background: transparent; border-color: transparent; color: var(--muted); }
-button.attach:hover { background: var(--hover); color: var(--text); }
 
 .prompt-foot {
   display: flex;
@@ -879,9 +731,8 @@ button.picture:focus-visible { outline: 2px solid var(--muted); outline-offset: 
 .attachments li img { max-width: 8rem; max-height: 4rem; border: 1px solid var(--line); border-radius: 0.5rem; }
 button.file { padding: 0; font-size: inherit; background: none; border: 0; overflow-wrap: anywhere; text-align: left; }
 button.file:hover { text-decoration: underline; }
-#picture { max-width: 96vw; max-height: 96vh; padding: 0; background: none; border: 0; cursor: zoom-out; }
-#picture img { display: block; max-width: 96vw; max-height: 96vh; border-radius: 0.5rem; background: var(--panel); }
-#picture::backdrop { background: rgb(0 0 0 / 0.6); }
+#picture::part(container) { width: auto; max-width: 96vw; cursor: zoom-out; }
+#picture img { display: block; max-width: calc(96vw - 2rem); max-height: calc(96vh - 6rem); border-radius: 0.5rem; }
 #preview-body > img { display: block; max-width: calc(100% - 2rem); margin: 1rem; }
 
 .attachments, .slash {
@@ -907,7 +758,6 @@ button.file:hover { text-decoration: underline; }
 }
 .attachments li.uploading { color: var(--muted); }
 .attachments li.failed { color: var(--danger); }
-.attachments li button { padding: 0 0.35rem; font-size: 0.8rem; background: transparent; border-color: transparent; }
 .message .files { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: flex-end; gap: 0.3rem; list-style: none; margin: 0.3rem 0 0; padding: 0; }
 .message .files li { padding-right: 0.6rem; color: var(--muted); }
 .message.sent .files { flex-direction: column; justify-content: flex-start; gap: 0.5rem; }
@@ -926,7 +776,6 @@ button.file:hover { text-decoration: underline; }
 .slash li[aria-selected="true"], .slash li:hover { background: var(--hover); }
 .slash li .name { font-family: ui-monospace, "SF Mono", Menlo, monospace; }
 .slash li .what { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 
 /* Run and Files. */
 
@@ -961,16 +810,15 @@ button.file:hover { text-decoration: underline; }
 .run .name small.failed { color: var(--danger); }
 .run .name small.live { color: var(--running); }
 .run-tools { display: flex; flex: none; gap: 0.1rem; }
-.run-tools button { display: inline-grid; place-items: center; width: 1.7rem; height: 1.7rem; padding: 0; border: none; border-radius: 0.35rem; background: transparent; color: var(--muted); }
-.run-tools button:hover:not(:disabled) { background: var(--panel); color: var(--text); }
-.run-tools button:disabled { opacity: 0.4; cursor: default; }
-.run-tools .start:not(:disabled), .run-tools .restart:not(:disabled) { color: var(--running); }
-.run-tools .stop:not(:disabled) { color: var(--danger); }
+/* facet's icon button colours its container; the icon in its slot is the page's own and takes the
+   colour of what it does. */
+.run-tools :is(.start, .restart):not([disabled]) svg { color: var(--running); }
+.run-tools .stop:not([disabled]) svg { color: var(--danger); }
 .run-view { display: flex; flex-direction: column; gap: 0.6rem; min-width: 0; min-height: 0; }
 .run-head { display: flex; align-items: center; gap: 0.75rem; min-height: 1.7rem; }
 .run-note { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; margin: 0; padding: 0.5rem 0.75rem; border: 1px solid var(--line); border-radius: var(--radius); font-size: 0.85rem; }
 .run-note[hidden] { display: none; }
-.run-note button { flex: none; }
+.run-note h5-button { flex: none; }
 @media (max-width: 48rem) { .runs { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); } .run-lists { max-height: 35vh; } }
 #run-out { max-height: 40%; overflow-y: auto; flex: none; }
 #run-out:empty { display: none; }
@@ -983,8 +831,6 @@ button.file:hover { text-decoration: underline; }
 #preview[hidden], #preview header > [hidden] { display: none; }
 #preview header { display: flex; align-items: center; gap: 0.25rem; padding: 0.4rem 0.75rem 0.4rem 1.25rem; border-bottom: 1px solid var(--line); }
 #preview-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
-#preview-copy[data-state="done"] { color: var(--running); }
-#preview-copy[data-state="failed"] { color: var(--danger); }
 #preview-body { flex: 1; min-width: 0; overflow: auto; }
 /* A stroke for each heading, the one read now in color; many share the height there is. Under the
    pointer or the focus they open over the text to a list of the headings. */
@@ -1072,9 +918,10 @@ button.file:hover { text-decoration: underline; }
   color: var(--muted);
 }
 
-.storage h2 button { color: var(--text); font-weight: 400; }
-/* A quick measurement by itself does not flicker. */
-.storage h2 button:disabled { transition: opacity 0s 1s; }
+/* A text button's padding is its target, 12 px in Compact; its word lines up with the column's
+   edge. */
+.storage h2 h5-button { margin-inline-end: -12px; }
+#refresh-run { margin-inline-start: -12px; }
 .storage dl { display: grid; grid-template-columns: 1fr auto; gap: 0.3rem 0.75rem; margin: 0 0 0.4rem; font-size: 0.85rem; }
 .storage dl:empty { display: none; }
 .storage dt { color: var(--muted); }
@@ -1087,8 +934,6 @@ button.file:hover { text-decoration: underline; }
 .compact .forward.error { color: var(--danger); }
 
 #details h2.with-tool { display: flex; align-items: center; justify-content: space-between; }
-button.small-icon { padding: 0.2rem; }
-button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 
 .session { display: flex; align-items: flex-start; gap: 0.5rem; padding: 0.3rem 0; }
 .session .state { margin-top: 0.3rem; }
@@ -1096,23 +941,8 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 .session .command { font-family: ui-monospace, monospace; font-size: 0.8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .session .muted { font-size: 0.72rem; }
 .session .tools { display: flex; gap: 0.1rem; flex: none; }
-
-.session .tool {
-  display: inline-grid;
-  place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
-  padding: 0;
-  border: none;
-  border-radius: 0.35rem;
-  background: transparent;
-  color: var(--muted);
-}
-
-.session .tool svg { width: 0.85rem; height: 0.85rem; }
-.session .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.session .tool.end:hover:not(:disabled) { color: var(--danger); }
-.session .tool:disabled { opacity: 0.3; cursor: default; }
+.session .tool:hover:not([disabled]) svg { color: var(--h5-compact-on-surface); }
+.session .tool.end:hover:not([disabled]) svg { color: var(--danger); }
 
 #no-sessions:empty, #no-forwards[hidden] { display: none; }
 #details p.muted { margin: 0; }
@@ -1156,7 +986,7 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 .engine .project.holds-current:not([open]) summary { background: var(--selected); }
 .engine .project ul { margin: 0.1rem 0 0.3rem 0.6rem; padding-left: 0.4rem; border-left: 1px solid var(--line); }
 
-/* A volume or network shown in the middle, and the tag of what Brood created. */
+/* A volume or network shown in the middle. */
 #object { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #object[hidden] { display: none; }
 #object-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.9rem; }
@@ -1164,14 +994,6 @@ button.small-icon svg { width: 0.85rem; height: 0.85rem; }
 #object-facts dd { margin: 0; overflow-wrap: anywhere; }
 #object-users { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
 #object-users li { margin: 0.15rem 0; }
-.tag {
-  font-size: 0.65rem;
-  padding: 0 0.35rem;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  vertical-align: middle;
-}
 button.link { all: unset; cursor: pointer; color: var(--accent, inherit); text-decoration: underline; }
 button.link:focus-visible { outline: 2px solid currentColor; }
 .name .usage { margin-top: 0; flex: none; }

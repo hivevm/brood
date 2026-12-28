@@ -1125,7 +1125,6 @@ async fn the_first_page_sets_the_cookie_the_pages_own_requests_carry() {
         "/claude.js",
         "/conversations.js",
         "/tools.js",
-        "/pick.js",
         "/settings.js",
         "/style.css",
         "/icon.svg",
@@ -1211,20 +1210,24 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 
 #[test]
 fn the_vendored_files_match_their_recorded_checksums() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
-    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    let mut checked = 0;
-    for line in sums.lines() {
-        let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
-        let output = std::process::Command::new("sha256sum")
-            .arg(dir.join(file))
-            .output()
-            .expect("run sha256sum");
-        let actual = String::from_utf8_lossy(&output.stdout);
-        assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
-        checked += 1;
+    //! Verifies: ARC-web-ui-controls-from-facet
+    // facet's bundle comes with its own `SHA256SUMS`, of every file in it.
+    for (folder, files) in [("web/vendor", 3), ("web/vendor/facet", 127)] {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
+        let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
+        let mut checked = 0;
+        for line in sums.lines() {
+            let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
+            let output = std::process::Command::new("sha256sum")
+                .arg(dir.join(file))
+                .output()
+                .expect("run sha256sum");
+            let actual = String::from_utf8_lossy(&output.stdout);
+            assert_eq!(actual.split(' ').next(), Some(sum), "{file}");
+            checked += 1;
+        }
+        assert_eq!(checked, files, "{folder}");
     }
-    assert_eq!(checked, 7);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1364,11 +1367,22 @@ async fn closing_the_terminal_detaches_and_its_shell_runs_on() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_served_files_are_the_vendored_releases() {
+    //! Verifies: ARC-web-ui-controls-from-facet
     let served = Served::start(Fake::default()).await;
     let cookie = format!("brood_token_{}={}", served.address.port(), served.token);
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
-    let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
-    for line in sums.lines() {
+    let vendor = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("web/vendor");
+    let sums = std::fs::read_to_string(vendor.join("SHA256SUMS")).unwrap();
+    // Of facet's bundle, what a page loads: its scripts, its style sheets, and its typeface.
+    let facet = std::fs::read_to_string(vendor.join("facet/SHA256SUMS")).unwrap();
+    let facet = facet
+        .lines()
+        .filter(|line| {
+            [".js", ".css", ".woff2"]
+                .iter()
+                .any(|ext| line.ends_with(ext))
+        })
+        .map(|line| line.replacen("  ", "  facet/", 1));
+    for line in sums.lines().map(str::to_string).chain(facet) {
         let (sum, file) = line.split_once("  ").expect("a line of sha256sum");
         let (status, _, body) = served
             .get(&format!("/vendor/{file}"), &[("Cookie", &cookie)])
@@ -6031,7 +6045,6 @@ fn the_web_uis_scripts_declare_no_top_level_name_twice() {
         ("claude.js", include_str!("../web/claude.js")),
         ("conversations.js", include_str!("../web/conversations.js")),
         ("tools.js", include_str!("../web/tools.js")),
-        ("pick.js", include_str!("../web/pick.js")),
         ("settings.js", include_str!("../web/settings.js")),
     ] {
         let mut seen = std::collections::HashSet::new();
