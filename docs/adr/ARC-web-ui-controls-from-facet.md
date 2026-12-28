@@ -35,8 +35,8 @@ and chose there:
 
 The pilot rebuilt the settings dialog on facet v0.1.0-rc.1 and found five gaps, which facet closed
 in v0.1.0-rc.2 (its issues #22 to #26, ADRs 026 to 029). The page tests pass on it and on
-v0.1.0-rc.4, and screenshots of each section, before and after, showed the differences the
-maintainer accepted.
+v0.1.0-rc.5, and screenshots of each section on v0.1.0-rc.4, before and after, showed the
+differences the maintainer accepted.
 
 ## Decision
 
@@ -102,7 +102,7 @@ None.
 
 ## Sources / Prior art
 
-- facet, its README and its ADRs 019 to 032, at tag v0.1.0-rc.4 —
+- facet, its README and its ADRs 019 to 035, at tag v0.1.0-rc.5 —
   <https://github.com/hivevm/facet>.
 - facet's ADR 022, the browser bundle and the typeface, and ADR 027, the name and the
   description from the page.
@@ -131,8 +131,9 @@ None.
   row with the label beside it.
 - Follow-ups: the acceptance of this decision once facet publishes a release that is no
   pre-release, and Brood vendors it; until then Brood vendors facet's latest pre-release.
-- Follow-ups: the moving of the settings' navigation (facet's #39), the composer's text area and
-  its send (#44, #42), the chat's menus (#41), and Remote, once facet has what they need.
+- Follow-ups: the moving of the settings' navigation (facet's #39), the composer's text area
+  (#44), the chat's menus (#41), the lists of entries to open (#47), and the path of folders
+  (#48), once facet has what they need.
 - Follow-ups: a check with screen readers, which facet keeps as an issue of its own.
 
 ## Enforcement
