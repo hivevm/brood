@@ -109,7 +109,7 @@ pub struct Plan {
     pub request: Request,
     /// What the settings filled in beside the request.
     pub filled: Filled,
-    /// Where the host's display is read from; this process's own by default.
+    /// Where the host's display is read from: by the variables of the caller that made the plan.
     pub display_reader: crate::display::Reader,
     /// The host user's IDs, which the remote user takes where the source is bound from a host
     /// folder (ARC-host-ids-for-remote-user §1); `None` off Linux and for root.
@@ -517,7 +517,7 @@ impl Prepared {
             kind,
             request,
             filled,
-            display_reader: crate::display::Reader::default(),
+            display_reader: crate::display::Reader::of(env),
             host_ids: HostIds::of_this_user(),
         }
     }
@@ -1102,7 +1102,7 @@ pub async fn plan_url_with<B: Backend>(
         },
         request,
         filled,
-        display_reader: crate::display::Reader::default(),
+        display_reader: crate::display::Reader::of(env),
         host_ids: None,
     })
 }

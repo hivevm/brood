@@ -322,4 +322,117 @@ mod tests {
         let filled = settled(Options::default()).unwrap().filled;
         assert!(filled.telemetry.is_empty() && filled.collector_port.is_none());
     }
+
+    /// The reads of this process's environment `brood-core` keeps, each as the file and the
+    /// line that reads it. A start, a rebuild, and a removal read the host's variables by the env
+    /// closure of their caller; these read what belongs to the process. A program `brood-core`
+    /// runs, such as `xauth` or `git`, still inherits the process's environment, which this list
+    /// does not see.
+    const PROCESS_READS: [(&str, &str); 6] = [
+        // The engine this process connects to.
+        (
+            "docker.rs",
+            r#"let host = std::env::var("DOCKER_HOST").ok();"#,
+        ),
+        // The browser of this process's user.
+        (
+            "opener.rs",
+            r#"open_with(&program(std::env::var("BROWSER").ok()), url)"#,
+        ),
+        // Where this binary finds its Brood Servers.
+        (
+            "place.rs",
+            r#"named: std::env::var_os("BROOD_SERVER_DIR").map(PathBuf::from),"#,
+        ),
+        // The current Workspace, which only the CLI asks for.
+        (
+            "workspace.rs",
+            r#"current_file_in(std::env::var_os("XDG_STATE_HOME"), std::env::var_os("HOME"))"#,
+        ),
+        // Two tests put a fake program first in the PATH of a child process.
+        (
+            "features.rs",
+            r#"std::env::var("PATH").unwrap_or_default()"#,
+        ),
+        (
+            "features.rs",
+            r#"std::env::var("PATH").unwrap_or_default()"#,
+        ),
+    ];
+
+    /// Each line of `text` that reads this process's environment, by number and text. A call
+    /// followed by an escaped quote stands inside a string, and a comment reads nothing. An import
+    /// of the function itself, such as `use std::env::var;` or `use std::env::{var, var_os};`, is
+    /// not found.
+    fn process_reads(text: &str) -> Vec<(usize, String)> {
+        // `env::var` also finds `env::var_os(` and `env::vars(`, and a read through `use std::env`.
+        let reads = ["env::var"];
+        text.lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim_start().starts_with("//"))
+            .filter(|(_, line)| {
+                reads.iter().any(|read| {
+                    line.match_indices(read).any(|(at, _)| {
+                        let rest = &line[at + read.len()..];
+                        let rest = rest
+                            .strip_prefix("_os")
+                            .or(rest.strip_prefix('s'))
+                            .unwrap_or(rest);
+                        !rest.strip_prefix('(').unwrap_or(rest).starts_with("\\\"")
+                    })
+                })
+            })
+            .map(|(number, line)| (number + 1, line.trim().to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_read_of_the_process_environment_is_found_but_not_in_a_string_or_a_comment() {
+        let text = "let a = std::env::var(\"HOME\");\n\
+                    let b = \"std::env::var_os(\\\"HOME\\\")\";\n\
+                    // std::env::var(\"HOME\")\n\
+                    let c = std::env::var_os(name);\n\
+                    let d = env::var(\"HOME\");\n\
+                    let e = std::env::vars();\n";
+        assert_eq!(
+            process_reads(text),
+            [
+                (1, "let a = std::env::var(\"HOME\");".to_string()),
+                (4, "let c = std::env::var_os(name);".to_string()),
+                (5, "let d = env::var(\"HOME\");".to_string()),
+                (6, "let e = std::env::vars();".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn brood_core_reads_the_process_environment_only_where_it_is_named() {
+        //! Verifies: SEC-host-display-for-workspace G-28
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut kept: Vec<(&str, &str)> = PROCESS_READS.to_vec();
+        let mut found = Vec::new();
+        for file in crate::paths::source_files::sources(&src) {
+            let name = file.strip_prefix(&src).unwrap().display().to_string();
+            let text = std::fs::read_to_string(&file).unwrap();
+            // This file's tests hold the reads they name and look for.
+            let text = if name == "start_steps.rs" {
+                crate::paths::source_files::before_tests(&text)
+            } else {
+                &text
+            };
+            for (number, line) in process_reads(text) {
+                match kept.iter().position(|(f, l)| *f == name && *l == line) {
+                    Some(at) => {
+                        kept.remove(at);
+                    }
+                    None => found.push(format!("{}:{number}: {line}", file.display())),
+                }
+            }
+        }
+        assert!(
+            found.is_empty(),
+            "read the caller's variables by its env closure, or name the read in PROCESS_READS: {found:#?}"
+        );
+        assert!(kept.is_empty(), "named but no longer read: {kept:#?}");
+    }
 }

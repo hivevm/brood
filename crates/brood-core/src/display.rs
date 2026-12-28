@@ -178,34 +178,90 @@ pub fn give(spec: &mut ContainerSpec, display: &Display, keep_groups: bool) {
     crate::labels::give_display(&mut spec.labels);
 }
 
-/// Where a start reads the host's display from: this process's environment and files, those of
-/// `brood up` or of the `brood serve` that starts it; in a test, a display of the test's own.
+/// The variables the display is read by, and its cookie written by: those of the caller of a
+/// start or a rebuild, as its env closure gives them.
+const READ: [&str; 5] = [
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_STATE_HOME",
+    "HOME",
+];
+
+/// The caller's values of the variables in `READ`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Vars(Vec<(&'static str, String)>);
+
+impl Vars {
+    /// The values `env` gives.
+    pub fn of(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        Self(
+            READ.iter()
+                .filter_map(|name| env(name).map(|value| (*name, value)))
+                .collect(),
+        )
+    }
+
+    fn get(&self, name: &str) -> Option<String> {
+        self.0
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, value)| value.clone())
+    }
+}
+
+/// Where a start reads the host's display from: the caller's variables and this host's files,
+/// those of `brood up` or of the `brood serve` that starts it; in a test, a display of the test's
+/// own.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reader {
-    #[default]
-    Host,
+    Host(Vars),
     /// The display read, or why the host has none.
     #[cfg(test)]
     Given(Result<Display, String>),
 }
 
 impl Reader {
+    /// The host's display by the variables `env` gives.
+    pub fn of(env: &dyn Fn(&str) -> Option<String>) -> Self {
+        Self::Host(Vars::of(env))
+    }
+
     /// The host's display for the Workspace `name`.
     fn read(&self, name: &str) -> Result<Display, CoreError> {
+        self.read_by(name, &|p: &Path| p.exists(), &host_gpu, &host_cookie)
+    }
+
+    fn read_by(
+        &self,
+        name: &str,
+        exists: &dyn Fn(&Path) -> bool,
+        gpu: &dyn Fn() -> Vec<(String, u32)>,
+        cookie: &dyn Fn(&str, &Path) -> Result<(), String>,
+    ) -> Result<Display, CoreError> {
         match self {
-            Self::Host => {
-                let env = |n: &str| std::env::var(n).ok();
+            Self::Host(vars) => {
+                let env = |n: &str| vars.get(n);
                 let host = Host {
                     env: &env,
-                    exists: &|p: &Path| p.exists(),
-                    gpu: &host_gpu,
-                    cookie: &host_cookie,
+                    exists,
+                    gpu,
+                    cookie,
                     state: state_dir(&env),
                 };
                 of_host(name, &host).map_err(CoreError::Workspace)
             }
             #[cfg(test)]
             Self::Given(display) => display.clone().map_err(CoreError::Workspace),
+        }
+    }
+
+    /// The variables its cookie is written again by; none for a display of a test's own.
+    fn vars(&self) -> Vars {
+        match self {
+            Self::Host(vars) => vars.clone(),
+            #[cfg(test)]
+            Self::Given(_) => Vars::default(),
         }
     }
 }
@@ -215,6 +271,8 @@ impl Reader {
 pub struct Start {
     name: String,
     display: Option<Display>,
+    /// The caller's variables, which the cookie is written again by.
+    vars: Vars,
 }
 
 /// Begins the start of `plan`, which goes on by `step`, before anything is pulled or created.
@@ -266,6 +324,7 @@ pub fn start(
     Ok(Start {
         name: plan.name.clone(),
         display,
+        vars: plan.display_reader.vars(),
     })
 }
 
@@ -276,16 +335,12 @@ impl Start {
     /// decides, since a start need not ask for the display again. One that a removal past Brood
     /// left behind gets a new cookie too, in a file no container mounts.
     pub fn refresh(&self) {
-        let env = |n: &str| std::env::var(n).ok();
-        self.refresh_with(&env, &host_cookie);
+        self.refresh_with(&host_cookie);
     }
 
-    fn refresh_with(
-        &self,
-        env: &dyn Fn(&str) -> Option<String>,
-        cookie: &dyn Fn(&str, &Path) -> Result<(), String>,
-    ) {
-        let Some(state) = state_dir(env) else {
+    fn refresh_with(&self, cookie: &dyn Fn(&str, &Path) -> Result<(), String>) {
+        let env = |n: &str| self.vars.get(n);
+        let Some(state) = state_dir(&env) else {
             return;
         };
         let file = cookie_file(&state, &self.name);
@@ -543,11 +598,89 @@ mod tests {
             let start = Start {
                 name: name.into(),
                 display: None,
+                vars: Reader::of(&env).vars(),
             };
-            start.refresh_with(&env, &cookie);
+            start.refresh_with(&cookie);
         }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "new of :0");
         assert!(!cookie_file(&state.join("brood"), "beta").exists());
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// A cookie writer that writes only below `state` and records each file it is asked to
+    /// write, so that a test sees a file in any other folder without writing it there.
+    fn cookie_below<'a>(
+        state: &'a Path,
+        asked: &'a std::cell::RefCell<Vec<PathBuf>>,
+    ) -> impl Fn(&str, &Path) -> Result<(), String> + 'a {
+        move |display: &str, file: &Path| {
+            asked.borrow_mut().push(file.to_path_buf());
+            if !file.starts_with(state) {
+                return Err(format!(
+                    "{} is not below {}",
+                    file.display(),
+                    state.display()
+                ));
+            }
+            std::fs::create_dir_all(file.parent().unwrap()).map_err(|e| e.to_string())?;
+            std::fs::write(file, format!("new of {display}")).map_err(|e| e.to_string())
+        }
+    }
+
+    #[test]
+    fn a_start_writes_the_cookie_in_the_state_folder_of_the_callers_variables() {
+        let state =
+            std::env::temp_dir().join(format!("brood-cookie-caller-{}", std::process::id()));
+        let name = format!("caller-{}", std::process::id());
+        let home = state.display().to_string();
+        let env = |n: &str| match n {
+            "XDG_STATE_HOME" => Some(home.clone()),
+            "DISPLAY" => Some(":0".into()),
+            _ => None,
+        };
+        let asked = std::cell::RefCell::new(Vec::new());
+        let cookie = cookie_below(&state, &asked);
+        let display = Reader::of(&env)
+            .read_by(&name, &|_| true, &Vec::new, &cookie)
+            .unwrap();
+        let file = cookie_file(&state.join("brood"), &name);
+        assert!(
+            display.env.iter().any(|e| e.starts_with("XAUTHORITY=")),
+            "{display:?}"
+        );
+        assert_eq!(*asked.borrow(), std::slice::from_ref(&file));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new of :0");
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_start_again_writes_the_cookie_in_the_state_folder_of_the_callers_variables() {
+        let state = std::env::temp_dir().join(format!("brood-cookie-again-{}", std::process::id()));
+        let name = format!("again-{}", std::process::id());
+        let file = cookie_file(&state.join("brood"), &name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "old").unwrap();
+        let home = state.display().to_string();
+        let env = |n: &str| match n {
+            "XDG_STATE_HOME" => Some(home.clone()),
+            "DISPLAY" => Some(":0".into()),
+            name => crate::workspace::tests::no_env(name),
+        };
+        let source =
+            crate::workspace::tests::folder("display-again", &name, r#"{ "image": "debian" }"#);
+        let plan = crate::workspace::plan(&source, &env).unwrap();
+        let start = start(
+            &plan,
+            &Step::Start(Default::default()),
+            false,
+            Some(true),
+            &|_| {},
+        )
+        .unwrap();
+        let asked = std::cell::RefCell::new(Vec::new());
+        start.refresh_with(&cookie_below(&state, &asked));
+        assert_eq!(*asked.borrow(), std::slice::from_ref(&file));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new of :0");
         let _ = std::fs::remove_dir_all(&state);
     }
 
