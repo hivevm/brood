@@ -1,4 +1,4 @@
-# facet 0.1.0-rc.5, compact design, for the browser
+# facet 0.1.0, compact design, for the browser
 
 ES modules that a browser loads as they are, with Lit included. See "Without a bundler" in the README of facet.
 

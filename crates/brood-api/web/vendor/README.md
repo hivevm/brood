@@ -7,7 +7,7 @@ Files of pinned releases, unchanged, each checked against `SHA256SUMS` by a test
 |------|---------|---------|------|
 | `xterm.mjs`, `xterm.css` | `@xterm/xterm` | 6.0.0 | <https://registry.npmjs.org/@xterm/xterm/-/xterm-6.0.0.tgz>, `lib/xterm.mjs` and `css/xterm.css` |
 | `addon-fit.mjs` | `@xterm/addon-fit` | 0.11.0 | <https://registry.npmjs.org/@xterm/addon-fit/-/addon-fit-0.11.0.tgz>, `lib/addon-fit.mjs` |
-| `facet/` | facet, design Compact, with Lit and the typeface Inter | 0.1.0-rc.5 | <https://github.com/hivevm/facet/releases/download/v0.1.0-rc.5/facet-compact-0.1.0-rc.5.tar.gz>, unpacked |
+| `facet/` | facet, design Compact, with Lit and the typeface Inter | 0.1.0 | <https://github.com/hivevm/facet/releases/download/v0.1.0/facet-compact-0.1.0.tar.gz>, unpacked |
 
 The scripts are MIT-licensed; their licenses are `LICENSE-xterm` and `LICENSE-addon-fit`. The
 page's typeface is facet's, Inter, which its bundle carries with its licence.

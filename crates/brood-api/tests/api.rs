@@ -1212,7 +1212,7 @@ async fn a_terminal_of_a_stopped_or_unknown_workspace_is_refused() {
 fn the_vendored_files_match_their_recorded_checksums() {
     //! Verifies: ARC-web-ui-controls-from-facet
     // facet's bundle comes with its own `SHA256SUMS`, of every file in it.
-    for (folder, files) in [("web/vendor", 3), ("web/vendor/facet", 127)] {
+    for (folder, files) in [("web/vendor", 3), ("web/vendor/facet", 132)] {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(folder);
         let sums = std::fs::read_to_string(dir.join("SHA256SUMS")).unwrap();
         let mut checked = 0;
