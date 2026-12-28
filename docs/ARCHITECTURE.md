@@ -6,7 +6,7 @@
 > is updated in the same change as the structure it describes
 > ([NUC-documents-are-fixed](adr/NUC-documents-are-fixed.md)).
 >
-> **Last design revision:** 2026-12-25, due after 50 changes. The number is this project's to set
+> **Last design revision:** 2026-12-28, due after 50 changes. The number is this project's to set
 > ([NUC-design-is-revised §4](adr/NUC-design-is-revised.md)).
 
 ## Context
@@ -295,19 +295,22 @@ The seven crates and the edges allowed between them are
 - **The test pattern** — `crates/brood-client/tests/handshake.rs`: the client and the server's
   service in one process, joined by `tokio::io::duplex` in place of the Exec Tunnel. Where a test
   needs several tunnels to one server, as for Sessions, it shares one service through
-  `serve_shared`, as `crates/brood-client/tests/sessions.rs` does. What
-  crosses a real engine is an `#[ignore]` test, such as `exec_tunnel.rs` or `workspaces.rs` under
-  `crates/brood-cli/tests/`, or `engine.rs` under `crates/brood-api/tests/`. It runs through
-  `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine
-  and skips it. The jobs `integration`, `podman`, and `kiri` of CI require it, each on its own
-  engine, and the weekly workflow `idle-tunnel` runs it with `--idle`. The core is tested through a
-  fake `Backend`, its test module `fake`. The page tests of
-  `crates/brood-api/tests/page/mod.rs`, a module of the API tests, drive the page in a headless
-  Chromium over the DevTools protocol; they skip where no browser is found, and fail so in CI.
-  `crates/brood-cli/tests/handbook.rs` holds the handbook's tables to the commands and properties
-  `brood` has. A test meets a host folder that does not answer through `bounded::hold` of
-  `brood-core`, which holds every bounded read below that folder under a short bound, counted
-  apart from the process's reads.
+  `serve_shared`, as `crates/brood-client/tests/sessions.rs` does. What crosses a real engine is an
+  `#[ignore]` test, such as `exec_tunnel.rs` or `workspaces.rs` under `crates/brood-cli/tests/`, or
+  `engine.rs` under `crates/brood-api/tests/`. Such a test names what it makes by `unique::name` of
+  `crates/brood-cli/tests/unique/mod.rs`, which the tests of `brood-api` include by its path, and
+  `unique_names.rs` refuses one named by the process id alone. It runs through
+  `scripts/check-integration.sh` wherever `docker info` answers; the Dev Container has no engine and
+  skips it. The jobs `integration`, `podman`, and `kiri` of CI require it, each on its own engine,
+  and the weekly workflow `idle-tunnel` runs it with `--idle`. The core is tested through a fake
+  `Backend`, its test module `fake`. The page tests of `crates/brood-api/tests/page/mod.rs`, a
+  module of the API tests, drive the page in a headless Chromium over the DevTools protocol; they
+  skip where no browser is found, and fail so in CI. The API tests wait through `wait` of
+  `crates/brood-api/tests/wait/`, for the state they read next, and its `check` refuses a sleep of
+  theirs outside it that names nothing it outlasts. `crates/brood-cli/tests/handbook.rs` holds the
+  handbook's tables to the commands and properties `brood` has. A test meets a host folder that does
+  not answer through `bounded::hold` of `brood-core`, which holds every bounded read below that
+  folder under a short bound, counted apart from the process's reads.
 
 ## How it runs
 
@@ -719,24 +722,24 @@ in the label `brood.collector-port`, which the brood daemon holds as a host port
 variables into a new container beside those of the Definition, which win
 ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)).
 
-`brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, the
-guard `ending` of `brood-core` has the Sessions of a running one listed through a tunnel, and the
-CLI asks on a terminal, or refuses elsewhere, where any runs. `ending` refuses too where they
-cannot be listed: in a paused Workspace, or where the Brood Server is not reached or does not
-answer within 10 seconds; each UI adds its own option to the reason, `--force` or `force=true`.
-Then, where the Workspace has a folder of Claude Code's data, the CLI asks on a terminal whether
-to remove that folder too, and keeps it on an empty answer or where no terminal asks;
-`--claude-data keep|remove` answers ahead. The module `removal` of `brood-core` then chains the
-steps once for both UIs. It removes the container through the Backend, which keeps the volume
-`dc-projects` and the derived images, and clears the file of the current Workspace, which the
-caller's env closure names, where it names this one. It then removes the volume `brood-git-<name>`
-where it bears the label `brood.source`, without a question; a fault is said, and stops nothing
-else. Once the container is gone, on `remove`, it removes that folder, and the volume
-`brood-claude-<name>` where Brood's label marks it. A folder that cannot be removed is an error
-that names what went: `brood rm` exits non-zero with it, and the API answers `500`. The API's
-`DELETE` does the same with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the
-module `claude_data` of `brood-api`, list the kept folders with their Workspace or none, and
-remove one whose Workspace is gone through `removal` too
+`brood rm <name> [--force]` finds the Workspace by its label. Unless `--force` is given, the guard
+`ending` of `brood-core` has the Sessions of a running one listed through a tunnel, and the CLI asks
+on a terminal, or refuses elsewhere, where any runs. `ending` refuses too where they cannot be
+listed: in a paused Workspace, or where the Brood Server is not reached or does not answer within 10
+seconds; each UI adds its own option to the reason, `--force` or `force=true`. Then, where the
+Workspace has a folder of Claude Code's data, the CLI asks on a terminal whether to remove that
+folder too, and keeps it on an empty answer or where no terminal asks; `--claude-data keep|remove`
+answers ahead. The module `removal` of `brood-core` then chains the steps once for both UIs. It
+removes the container through the Backend, which keeps the volume `dc-projects` and the derived
+images, and clears the file of the current Workspace, which the caller's env closure names, where it
+names this one, and the display's cookie in the state folder those variables name. It then removes
+the volume `brood-git-<name>` where it bears the label `brood.source`, without a question; a fault
+is said, and stops nothing else. Once the container is gone, on `remove`, it removes that folder,
+and the volume `brood-claude-<name>` where Brood's label marks it. A folder that cannot be removed
+is an error that names what went: `brood rm` exits non-zero with it, and the API answers `500`. The
+API's `DELETE` does the same with `force` and `claudeData`. `brood claude-data ls` and `rm`, and the
+module `claude_data` of `brood-api`, list the kept folders with their Workspace or none, and remove
+one whose Workspace is gone through `removal` too
 ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md),
 [ARC-start-removal-steps-shared](adr/ARC-start-removal-steps-shared.md)).
 
