@@ -29,8 +29,8 @@ name: Checks
 # nuc.toml needs, ships preinstalled on the GitHub-hosted runner image, and so does rustup, which
 # installs the release rust-toolchain.toml pins. The Chrome that the tests of the web UI's page run
 # in ships with that image too. The git hooks hand their work to nuc, and nuc gate runs the
-# checks, so each job installs nuc first, from a release no older
-# than nuc.toml requires, verified against its checksum (NUC-hooks-run-nuc §4). The Action of
+# checks, so each job installs nuc first, from a release no older than nuc.toml requires, verified
+# against its checksum (NUC-hooks-and-index-run-nuc §4). The Action of
 # hivevm/nuc-tools is not used: its major tag, the one form
 # SEC-actions-pinned-checked-by-adapter §1 allows here, moves to a new nuc unseen, and turned these
 # jobs red on main on 2026-12-15. The jobs read NUC_VERSION and NUC_SHA256 below, which move by
@@ -79,15 +79,17 @@ permissions:
   contents: read
 
 env:
-  NUC_VERSION: 0.15.0
-  NUC_SHA256: fbec3862538e5bec63d906715383683f91ee05525f1e30f479fb7688736fdd04
+  NUC_VERSION: 0.16.2
+  NUC_SHA256: 4972496279ad570830ad9b47f99d6c95a224890500e89aa98e049a57ab190b40
 
 # Cancel a pull request's superseded runs: a new push makes the previous run's verdict irrelevant,
 # while a queued run keeps a required check pending. Runs on 'main' are never cancelled — every
 # commit there keeps a result of its own, and the event name keeps a scheduled run out of the group
 # of the pushes.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name }}-${{
+    github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -199,7 +201,8 @@ jobs:
       - name: Serve Podman's API, rootless
         if: matrix.mode == 'rootless'
         run: |
-          rm -fv "$HOME/.docker/config.json" "$HOME/.dockercfg" "$HOME/.config/containers/auth.json" \
+          rm -fv "$HOME/.docker/config.json" "$HOME/.dockercfg" \
+            "$HOME/.config/containers/auth.json" \
             "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/containers/auth.json"
           socket="$RUNNER_TEMP/podman-user.sock"
           podman system service --time=0 "unix://$socket" &
