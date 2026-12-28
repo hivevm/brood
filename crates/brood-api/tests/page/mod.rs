@@ -3342,6 +3342,12 @@ async fn the_scheme_and_colours_kept_hold_before_the_settings_module_runs() {
     )
     .await;
     page.reload().await;
+    // The module did not run: app.js imports it, so none of facet's components is defined.
+    assert_eq!(
+        page.ask("customElements.get('h5-switch') === undefined")
+            .await,
+        Ok(json!(true))
+    );
     assert_eq!(
         page.ask(
             "[document.documentElement.dataset.theme, document.documentElement.dataset.h5Theme]"
