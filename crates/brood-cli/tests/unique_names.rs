@@ -2,6 +2,8 @@
 //! name and the process id. A name of a prefix and the process id alone met another test's in CI,
 //! and the two tests removed each other's container.
 
+#[path = "../../brood-core/src/source_files.rs"]
+mod source_files;
 mod unique;
 
 use std::path::{Path, PathBuf};
@@ -38,21 +40,12 @@ fn two_tests_get_two_names_for_one_case_and_each_the_same_in_every_call() {
 /// The tests of `source` that build a name from the process id, each with its line, numbered from
 /// 1. A comment does not count.
 fn by_process_id(source: &str) -> Vec<(String, usize)> {
-    let mut test = String::new();
+    let lines: Vec<&str> = source.lines().collect();
     let mut found = Vec::new();
-    for (at, line) in source.lines().enumerate() {
-        let code = line.trim_start();
-        if code.starts_with("//") {
-            continue;
-        }
-        if let Some((_, rest)) = code.split_once("fn ") {
-            let name = rest
-                .split(|c: char| !c.is_alphanumeric() && c != '_')
-                .next();
-            test = name.unwrap_or_default().to_string();
-        }
-        if code.contains("process::id()") {
-            found.push((test.clone(), at + 1));
+    for (at, line) in lines.iter().enumerate() {
+        if !source_files::is_comment(line) && line.contains("process::id()") {
+            let test = source_files::function_of(&lines, at).unwrap_or_default();
+            found.push((test.to_string(), at + 1));
         }
     }
     found
@@ -93,18 +86,11 @@ fn each_case_of_the_check_of_names_finds_its_tests() {
 
 /// The engine tests under `folder` and its folders: each source with a test that needs an engine.
 fn engine_tests(folder: &Path, found: &mut Vec<PathBuf>) {
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            engine_tests(&path, found);
-        } else if path.extension().is_some_and(|e| e == "rs")
-            && std::fs::read_to_string(&path)
-                .unwrap()
-                .contains("#[ignore = \"needs a container engine\"]")
-        {
-            found.push(path);
-        }
-    }
+    found.extend(source_files::sources(folder).into_iter().filter(|path| {
+        std::fs::read_to_string(path)
+            .unwrap()
+            .contains("#[ignore = \"needs a container engine\"]")
+    }));
 }
 
 #[test]

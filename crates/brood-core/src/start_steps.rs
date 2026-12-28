@@ -369,7 +369,7 @@ mod tests {
         let reads = ["env::var"];
         text.lines()
             .enumerate()
-            .filter(|(_, line)| !line.trim_start().starts_with("//"))
+            .filter(|(_, line)| !crate::source_files::is_comment(line))
             .filter(|(_, line)| {
                 reads.iter().any(|read| {
                     line.match_indices(read).any(|(at, _)| {
@@ -411,12 +411,12 @@ mod tests {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut kept: Vec<(&str, &str)> = PROCESS_READS.to_vec();
         let mut found = Vec::new();
-        for file in crate::paths::source_files::sources(&src) {
+        for file in crate::source_files::sources(&src) {
             let name = file.strip_prefix(&src).unwrap().display().to_string();
             let text = std::fs::read_to_string(&file).unwrap();
             // This file's tests hold the reads they name and look for.
             let text = if name == "start_steps.rs" {
-                crate::paths::source_files::before_tests(&text)
+                crate::source_files::before_tests(&text)
             } else {
                 &text
             };

@@ -593,22 +593,7 @@ mod tests {
             "brood-proto/src/lib.rs",
         ];
         let needle = format!("\"{PREFIX}");
-        let mut files = Vec::new();
-        let mut folders: Vec<PathBuf> = std::fs::read_dir(&crates)
-            .unwrap()
-            .map(|entry| entry.unwrap().path().join("src"))
-            .filter(|src| src.is_dir())
-            .collect();
-        while let Some(folder) = folders.pop() {
-            for entry in std::fs::read_dir(&folder).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    folders.push(path);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    files.push(path);
-                }
-            }
-        }
+        let files = crate::source_files::crate_sources(&crates);
         assert!(files.len() > 20, "{files:?}");
         let mut hits = Vec::new();
         for file in files {

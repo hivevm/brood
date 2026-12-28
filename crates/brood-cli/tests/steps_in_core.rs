@@ -2,7 +2,10 @@
 //! brood-api names a part of them, so each UI calls the one module that chains them.
 //! Verifies: ARC-start-removal-steps-shared
 
-use std::path::{Path, PathBuf};
+#[path = "../../brood-core/src/source_files.rs"]
+mod source_files;
+
+use std::path::Path;
 
 /// The parts of the steps that only brood-core may call, as a UI's source would name them, with
 /// the whitespace taken out (ARC-start-removal-steps-shared §5).
@@ -21,19 +24,7 @@ const PARTS: &[&str] = &[
     ".settled()",
 ];
 
-/// Each `.rs` file under `dir`, its subfolders included.
-fn sources(dir: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for entry in std::fs::read_dir(dir).unwrap().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            found.extend(sources(&path));
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
-        }
-    }
-    found
-}
+use source_files::sources;
 
 /// Each part of `PARTS` that `text` names, without its whitespace.
 fn named(text: &str) -> Vec<&'static str> {

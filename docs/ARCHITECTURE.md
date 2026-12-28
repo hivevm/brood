@@ -310,10 +310,13 @@ The seven crates and the edges allowed between them are
   module of the API tests, drive the page in a headless Chromium over the DevTools protocol; they
   skip where no browser is found, and fail so in CI. The API tests wait through `wait` of
   `crates/brood-api/tests/wait/`, for the state they read next, and its `check` refuses a sleep of
-  theirs outside it that names nothing it outlasts. `crates/brood-cli/tests/handbook.rs` holds the
-  handbook's tables to the commands and properties `brood` has. A test meets a host folder that does
-  not answer through `bounded::hold` of `brood-core`, which holds every bounded read below that
-  folder under a short bound, counted apart from the process's reads.
+  theirs outside it that names nothing it outlasts. A test that decides a rule by reading Brood's
+  sources as text reads them through `crates/brood-core/src/source_files.rs`, a test module of
+  `brood-core` that the tests of `brood-cli` and `brood-api` include by its path.
+  `crates/brood-cli/tests/handbook.rs` holds the handbook's tables to the commands and properties
+  `brood` has. A test meets a host folder that does not answer through `bounded::hold` of
+  `brood-core`, which holds every bounded read below that folder under a short bound, counted apart
+  from the process's reads.
 
 ## How it runs
 
