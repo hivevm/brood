@@ -29,7 +29,9 @@ until a second project needs them. Small deviations from today's look are accept
 
 **State:** this entry holds what is known, and changes as the work goes on.
 
-- Issues in hivevm/facet: none posted yet. Drafted: the delivery without a bundler.
+- Issues in hivevm/facet: #9, a self-contained browser bundle for pages without a bundler,
+  posted on 2026-12-28. Lit stays outside facet's npm packages, so that a project shares one copy
+  with facet; the bundle carries it, and so has no runtime dependency.
 - facet: no release yet; read at commit 652a98b on 2026-12-28.
 
 **Where:** `crates/brood-api/web/`;
