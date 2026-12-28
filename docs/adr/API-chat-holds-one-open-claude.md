@@ -74,12 +74,13 @@ existing process stream. Remote Control is switched on in that same process.
    Claude Code refuses the flag, the web UI must start it again without the flag.
 10. **One writer.** The web UI must open a process only on a conversation that is `ended`, or on a
     copy. Each Workspace keeps its own transcripts, by
-    [OPS-claude-data-kept-per-workspace §5](OPS-claude-data-kept-per-workspace.md), so no other
+    [OPS-claude-data-kept-per-workspace §5](OPS-claude-data-kept-per-workspace.md) and
+    [OPS-claude-data-kept-per-workspace §8](OPS-claude-data-kept-per-workspace.md), so no other
     container writes them.
     - An `ended` conversation may still run in a Claude Code of the same container that Brood did
       not start, such as one in a terminal.
-    - So the web UI must say this before the first prompt in a conversation opened from the list.
-      It must offer the copy there too, with the host's login or without.
+    - So the web UI must say this, with the host's login or without, before the first prompt in a
+      conversation opened from the list. It must offer the copy there too.
 11. **Remote Control in a terminal.** The terminal endpoint must take `remoteControl`, `resume`, and
     `fork` as before, for other clients. It must add `--fork-session` unless `fork=false` is given.
     The web UI must not use it for *Remote*.

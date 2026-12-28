@@ -138,8 +138,7 @@ None.
   as tests in one process, may meet the cap.
 - Negative / trade-offs: the bound is fixed. A slow mount that answers after 11 seconds fails
   every start of it.
-- Negative / trade-offs: the checks of a start still read its folder outside the budget.
-- Follow-ups: the reads of a start's checks within the budget.
+- Follow-ups: none.
 
 ## Enforcement
 

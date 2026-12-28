@@ -85,7 +85,6 @@ share the file, and each change holds without a new start of `brood serve`.
      `claude.dataFolder` gives and which values it refuses.
    - [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) decides what the
      keys `telemetry.*` and `claude.telemetry*` do, and the variables they set in a container.
-   - Where that ADR says the settings `claude.*`, it means the keys `claude.telemetry*` alone.
    - `claude.dataFolder` is no setting of the telemetry. That ADR does not decide it.
    - *The next container* is the next one Brood creates, by a start or a rebuild.
    - A further key may come without an ADR only where it gives a default to an option that exists.
@@ -267,10 +266,7 @@ None.
   Code, `logins.gh` to GitHub, and `logins.trusted` to the Git sources. The table says it.
 - Negative / trade-offs: the section *Git sources* and the section of git have near names. The
   first concerns Git URLs and their logins, the second the git configuration.
-- Follow-ups: [OPS-one-collector-shown-per-signal](OPS-one-collector-shown-per-signal.md) claims
-  the settings `claude.*` in its *Applies to* and its clauses 2, 8, and 10. Since
-  `claude.dataFolder` came, that wording takes in a key it does not decide. Clause 2 here reads it
-  as `claude.telemetry*`. A later revision of that ADR narrows the wording.
+- Follow-ups: none.
 
 ## Enforcement
 
