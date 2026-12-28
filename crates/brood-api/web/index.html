@@ -9,6 +9,16 @@
   <link rel="stylesheet" href="/vendor/facet/theme.css">
   <link rel="stylesheet" href="/vendor/facet/themes.css">
   <link rel="stylesheet" href="/style.css">
+  <script>
+    // The scheme and the colours chosen in the settings, set before the page is first drawn.
+    // settings.js checks them once it runs, and sets the default in place of one it refuses.
+    try {
+      const kept = JSON.parse(localStorage.getItem("brood.settings")) ?? {};
+      const root = document.documentElement;
+      if (["light", "dark"].includes(kept.theme)) root.dataset.theme = kept.theme;
+      if (/^[a-z][a-z-]*$/.test(kept.colors ?? "") && kept.colors !== "baseline") root.dataset.h5Theme = kept.colors;
+    } catch { /* Not ours: the defaults hold. */ }
+  </script>
 </head>
 <body>
   <aside id="sidebar">
