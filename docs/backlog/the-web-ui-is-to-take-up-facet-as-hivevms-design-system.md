@@ -44,7 +44,10 @@ until a second project needs them.
     three stepped surfaces lighter in dark, and, as questions, a neutral filled button and a
     fully rounded status pill. Where Compact is better today, as in contrast and the focus ring,
     nothing was proposed.
-  - Next, to draft: menus with submenus, checkable items, and icons; an icon button that toggles.
+  - #11, menus with submenus, checkable items, and icons, and #12, an icon button with a toggle
+    state, posted on 2026-12-28 as proposals for facet as a whole, not for Compact alone; where
+    each belongs, as a component or a variant, is for facet to decide.
+  - Next: answers from facet, and a release of facet that meets them.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
 - facet: no release yet; read at commit 652a98b on 2026-12-28.
