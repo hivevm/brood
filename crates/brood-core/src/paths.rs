@@ -111,8 +111,7 @@ pub(crate) fn without_dots(path: &Path) -> PathBuf {
 /// A mount's target, a path in the container, without `.`, a doubled slash, and a trailing slash:
 /// two targets are one where these are equal. A `..` stays as written. The one rule for the place
 /// of a login (SEC-logins-host-or-none-chosen §3) and for a Feature's mount against the
-/// Definition's
-/// (API-definition-subset-grown-by-adrs §11).
+/// Definition's (API-definition-subset-grown-by-adrs §11).
 pub(crate) fn without_single_dots(target: &str) -> PathBuf {
     Path::new(target)
         .components()
@@ -122,8 +121,7 @@ pub(crate) fn without_single_dots(target: &str) -> PathBuf {
 
 /// Creates each missing folder with the mode `0700`, since the engine binds no missing source
 /// (SEC-logins-host-or-none-chosen §3). A folder that exists keeps its mode; missing parents get
-/// the usual
-/// one.
+/// the usual one.
 pub(crate) fn create_missing(folders: &[PathBuf]) -> Result<(), CoreError> {
     use std::os::unix::fs::DirBuilderExt;
     for folder in folders.iter().filter(|f| !f.exists()) {

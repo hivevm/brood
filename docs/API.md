@@ -447,7 +447,7 @@ The user's settings, which give options of `brood` and of this API their default
 ```
 
 `telemetryIsOn` says whether a collector is named, by a setting, a variable, or `--otlp`. Only then
-a new container gets the variables of the settings `telemetry.*` and `claude.*`
+a new container gets the variables of the settings `telemetry.*` and `claude.telemetry*`
 ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md)). `from` is
 `built-in`, `file`, or the name of the variable of `brood serve` that wins over the file. Only
 `telemetry.otlp` has such a variable: `OTEL_EXPORTER_OTLP_ENDPOINT`, or `OTEL_SDK_DISABLED`. An
@@ -546,8 +546,8 @@ an engine that is not reached through a local socket. An engine that fails is an
 ### `GET /api/v1/host/display`
 
 Whether this host has a display to give a Workspace, read from the environment of `brood serve`
-([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). `reason` says why
-not:
+([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)).
+`reason` says why not:
 
 ```json
 { "available": false, "reason": "the host has neither a Wayland socket nor a local X11 display to give" }

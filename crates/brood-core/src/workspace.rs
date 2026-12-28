@@ -587,8 +587,7 @@ async fn host_shortfalls<B: Backend>(backend: &B, definition: &Definition) -> Ve
 
 /// Which logins that `choice` gives the host holds no file of, as a sentence: the Workspace starts
 /// all the same, and the user signs in there or on the host (SEC-logins-host-or-none-chosen §9). It
-/// tests
-/// for the file alone and reads nothing of it (§10).
+/// tests for the file alone and reads nothing of it (§10).
 fn missing_logins(choice: &Logins, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     // Brood makes `gh`'s `hosts.yml` empty where it is missing, so an empty one holds no login.
     let lacks = |login: Login| {
@@ -2453,9 +2452,8 @@ async fn remote_user<B: Backend>(
 
 /// Each of `folders`, and each folder above one, that the image of `spec` lacks, from the top
 /// down: the engine makes them as root for the mounts in them (SEC-logins-host-or-none-chosen §3).
-/// The
-/// stat goes to a container of the image alone, without a mount, which never starts: the engine's
-/// stat of a container makes the targets of its binds first.
+/// The stat goes to a container of the image alone, without a mount, which never starts: the
+/// engine's stat of a container makes the targets of its binds first.
 async fn made_by_engine<B: Backend>(
     backend: &B,
     spec: &ContainerSpec,

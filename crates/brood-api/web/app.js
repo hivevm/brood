@@ -758,8 +758,7 @@ onChange(showGitChoice);
 // The logins Brood gives the Workspace where the start names none: for a local folder, those of
 // the settings, gh's by its GitHub remote; for a Git URL, those of a trusted source whose clone it
 // knows (SEC-logins-host-or-none-chosen §2, §12, §18). The question they are shown for, and the
-// number
-// of the last one, so that a slow answer another overtook is dropped.
+// number of the last one, so that a slow answer another overtook is dropped.
 let usualOf = null;
 let usualAsked = 0;
 // What the start gives without a choice, and why.
@@ -1310,9 +1309,8 @@ function still(workspace) {
 
 // Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and,
 // with Remote Control on, those of claude.ai too (API-chat-holds-one-open-claude). The history
-// comes
-// from the transcript of Claude Code. The browser keeps each Workspace's options, its conversation,
-// and the prompts not taken up yet, and nothing of the history.
+// comes from the transcript of Claude Code. The browser keeps each Workspace's options, its
+// conversation, and the prompts not taken up yet, and nothing of the history.
 
 const chats = {};
 // The Claude Code this page holds open for the chat of each Workspace, by its name.

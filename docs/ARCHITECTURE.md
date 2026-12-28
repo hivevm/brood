@@ -184,8 +184,7 @@ The seven crates and the edges allowed between them are
   reads the host's Wayland socket, X11 display, and GPU for a container that asks for them, gives
   them to it, and writes and removes its X11 cookie
   ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)), and its module
-  `opener`
-  opens a URL in the host's browser
+  `opener` opens a URL in the host's browser
   ([API-host-browser-opened-on-request](adr/API-host-browser-opened-on-request.md)). It speaks no
   gRPC.
 - **brood-client** — `Connection`: the HTTP/2 client over an Exec Tunnel, the Handshake, and one
@@ -222,8 +221,7 @@ The seven crates and the edges allowed between them are
   `logins` answers which logins a start without a choice gives, and why: the trusted source, or a
   local folder's GitHub remote, which presets the start form's switch of `gh`'s login. It never
   answers a login ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). Its
-  module
-  `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
+  module `start_preview` answers whether a source is a Git URL, the folder it clones into, and the
   Workspace's name and folder, by `start_steps::named` of `brood-core`, which the start names them
   by too, a relative folder, which a start refuses, by its text alone and without a read, so that
   the start form of the page works out none of them; without an answer, the page
@@ -500,10 +498,9 @@ The files and processes services ride the same tunnel (G-4):
    is given, the module `claude` adds a bind of the host's folder, and for `gh` of its `hosts.yml`
    alone. It leaves out the Definition's own mounts of a login's folder or at its place, and names
    them ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). The module
-   `git_config`
-   ends it where the Definition sets git's variables or mounts at, in, or around `/brood/git`, and
-   gives `GIT_CONFIG_SYSTEM` of the choice, and `gh` as git's helper where the login of `gh` is
-   given; a new container mounts the volume `brood-git-<name>`, read-only
+   `git_config` ends it where the Definition sets git's variables or mounts at, in, or around
+   `/brood/git`, and gives `GIT_CONFIG_SYSTEM` of the choice, and `gh` as git's helper where the
+   login of `gh` is given; a new container mounts the volume `brood-git-<name>`, read-only
    ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)). For a new
    container of a Git URL, the module `host_access` then names each path of the host left in its
    mounts, and each variable of the host it reads, that the start does not allow by name. One
@@ -519,9 +516,8 @@ The files and processes services ride the same tunnel (G-4):
    ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). The host's display
    is asked for by `--display`, and for a local folder also by `customizations.brood.display`
    ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). Before it
-   creates or
-   starts a container, it compares `hostRequirements` with the CPUs and memory the engine offers,
-   and names a shortfall in a phase
+   creates or starts a container, it compares `hostRequirements` with the CPUs and memory the engine
+   offers, and names a shortfall in a phase
    ([API-host-requirements-checked-not-enforced](adr/API-host-requirements-checked-not-enforced.md)).
 2. It lists the containers labelled `brood.workspace`. Where the folder's own container says by its
    label `brood.from-url` that it is of a Git URL, step 1 runs again by the rules of one. A

@@ -484,8 +484,7 @@ impl Kept {
     /// The logins a new Workspace gets where its start names none, and what gives them: the
     /// trusted source of the Git URL `url`; or, for the local folder `folder`, the sentence of
     /// `logins.gh` `auto` (SEC-logins-host-or-none-chosen §2, §18). A clone that Brood does not
-    /// know
-    /// gets none all the same.
+    /// know gets none all the same.
     pub fn usual_logins(&self, url: Option<&str>, folder: Option<&Path>) -> Usual {
         let Some(url) = url else {
             let (logins, by_remote) = self.defaults().of_folder(folder);

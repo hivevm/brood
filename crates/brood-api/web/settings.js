@@ -125,7 +125,7 @@ for (const control of controls) {
 export const hostSettings = {};
 let telemetryIsOn = false;
 
-// Says that the `claude.*` keys reach no container while telemetry is off
+// Says that the `claude.telemetry*` keys reach no container while telemetry is off
 // (OPS-one-collector-shown-per-signal §10).
 function showTelemetry() {
   const note = telemetryIsOn ? ""
@@ -233,8 +233,7 @@ const changeHost = (changes) =>
 
 // The login of Claude Code by default: a switch of `logins.claude`, which leaves `logins.gh`, a
 // choice of the section of GitHub, as it is (SEC-logins-host-or-none-chosen §12). On is the
-// built-in
-// value, which is not written down.
+// built-in value, which is not written down.
 const claudeLogin = dialog.querySelector('[data-login-switch="claude"]');
 
 function showLogins() {

@@ -162,8 +162,7 @@ pub fn wanted(plan: &Plan) -> bool {
 
 /// Gives `spec` the host's `display`: its binds, its variables, its devices with their groups,
 /// and the label that records it (SEC-host-display-only-where-asked §2 to §5). Under rootless
-/// Podman
-/// (`keep_groups`) the user keeps the host's groups in place of their numbers.
+/// Podman (`keep_groups`) the user keeps the host's groups in place of their numbers.
 pub fn give(spec: &mut ContainerSpec, display: &Display, keep_groups: bool) {
     spec.mounts.extend(display.mounts.iter().cloned());
     spec.env.extend(display.env.iter().cloned());

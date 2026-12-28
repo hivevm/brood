@@ -385,10 +385,9 @@ It does so whether or not the Workspace gets the login of `gh`. `--no-gh` skips 
 `hosts.yml` alone. `gh` writes that file in place, so a sign-in, a renewal, a switch of accounts, or
 a logout in one Workspace or on the host reaches every other
 ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). Its folder in the
-Workspace
-belongs to the Workspace's user, and the first `gh auth login` there writes a `config.yml` of its
-own. So aliases and `gh config` live in each Workspace's own `config.yml`, and the host's stays as
-it is.
+Workspace belongs to the Workspace's user, and the first `gh auth login` there writes a `config.yml`
+of its own. So aliases and `gh config` live in each Workspace's own `config.yml`, and the host's
+stays as it is.
 
 **In place of a Feature.** Where a definition names the Feature
 `ghcr.io/devcontainers/features/github-cli` and Brood brings `gh`, Brood leaves that Feature out. So
