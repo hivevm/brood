@@ -1,6 +1,6 @@
 # ARC-web-ui-controls-from-facet: The controls of the web UI come from facet, hivevm's design system, in its design Compact
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/web/`, `crates/brood-api/build.rs`, every control of the web UI
