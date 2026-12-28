@@ -1,4 +1,5 @@
 import {
+  r2,
   i3,
   b,
   i4,
@@ -16,7 +17,11 @@ import {
 // components/actions/icon-button/spec/design.compact.json
 var design_compact_default = {
   sizes: { default: { height: 28, padding: 6, icon: 16, radius: 6 } },
-  variants: { standard: { icon: "on-surface-muted" } },
+  variants: {
+    standard: { icon: "on-surface-muted" },
+    filled: { container: "accent-strong", icon: "on-accent" }
+  },
+  tones: { error: { standard: { icon: "error" }, filled: { container: "error-strong", icon: "on-error" } } },
   pressed: { standard: { container: "accent", icon: "on-accent" } },
   minTouchTarget: 24,
   anatomy: [
@@ -32,12 +37,13 @@ var design_compact_default = {
     { name: "Corner radius", size: "radius", part: "container", style: "border-top-left-radius" }
   ],
   states: {
-    enabled: "Default appearance, no visible container",
+    enabled: "Default appearance. standard without a visible container; filled in accent-strong, for the one action of a view that is an icon alone. tonal and outlined look standard",
     hovered: "Container in the icon color at 10 %",
     focused: "Focus ring of 2 px in accent, for keyboard focus only",
     pressed: "Container in the icon color at 18 %",
     disabled: "The whole component at 45 % opacity",
-    toggled: "With toggle and on: container in accent, icon in on-accent. Off: as enabled"
+    toned: 'tone="error": an action that destroys. standard with the icon in error, filled in error-strong. A toggle takes no tone',
+    toggled: "With toggle and on: container in accent, icon in on-accent. Off: as standard, also when filled"
   }
 };
 // components/actions/icon-button/element.ts
@@ -47,6 +53,7 @@ class IconButtonElement extends ControlElement {
     variant: { reflect: true },
     size: { reflect: true },
     type: {},
+    tone: { reflect: true },
     toggle: { type: Boolean, reflect: true },
     pressed: { type: Boolean, reflect: true },
     hasPressedIcon: { state: true }
@@ -64,6 +71,7 @@ class IconButtonElement extends ControlElement {
     this.variant = variant;
     this.size = "s";
     this.type = "button";
+    this.tone = null;
     this.toggle = false;
     this.pressed = false;
     this.hasPressedIcon = false;
@@ -109,6 +117,12 @@ class IconButtonElement extends ControlElement {
 // components/actions/icon-button/renderers/compact.ts
 var d = design_compact_default.sizes.default;
 var on = design_compact_default.pressed.standard;
+var filled = design_compact_default.variants.filled;
+var error = design_compact_default.tones.error;
+var solid = (host, v) => `
+  :host(${host}) [part="container"] { background: ${color(v.container)}; color: ${color(v.icon)}; }
+  :host(${host}:not([disabled]):hover) [part="container"] { background: ${tint(`var(--h5-compact-${v.container})`, 10)}; }
+  :host(${host}:not([disabled]):active) [part="container"] { background: ${tint(`var(--h5-compact-${v.container})`, 18)}; }`;
 
 class H5IconButton2 extends IconButtonElement {
   constructor() {
@@ -117,7 +131,7 @@ class H5IconButton2 extends IconButtonElement {
   render() {
     return b`<span part="container"><span part="icon">${this.icon()}</span></span>`;
   }
-  static styles = [i3`
+  static styles = [r2(solid('[variant="filled"]:not([toggle])', filled) + solid('[variant="filled"][tone="error"]:not([toggle])', error.filled) + `:host(:not([variant="filled"])[tone="error"]:not([toggle])) [part="container"] { color: ${color(error.standard.icon)}; }`), i3`
     :host { display: inline-flex; flex: none; vertical-align: middle; cursor: pointer; outline: none; -webkit-tap-highlight-color: transparent; }
     [part="container"] { display: flex; box-sizing: border-box; width: ${px(d.height)}; height: ${px(d.height)}; padding: ${px(d.padding)};
       border-radius: ${px(d.radius)}; color: ${color(design_compact_default.variants.standard.icon)}; }

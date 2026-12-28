@@ -20,7 +20,7 @@ import {
 var design_compact_default = {
   sizes: { default: { height: 28, padding: 6, radius: 8, menuPadding: 4, menuMaxHeight: 280, minWidth: 96, itemHeight: 28, itemPadding: 6, itemFontSize: 14, itemRadius: 4, labelSize: 12, iconSize: 16, gap: 8, supportingSize: 12 } },
   variants: {
-    menu: { container: "container", outline: "outline", text: "on-surface", group: "on-surface-muted", active: "fill", supporting: "on-surface-muted" }
+    menu: { container: "container", outline: "outline", text: "on-surface", group: "on-surface-muted", active: "fill", supporting: "on-surface-muted", error: "error" }
   },
   anatomy: [
     { name: "Container", part: "menu", side: "left", ring: true, at: 0.75 },
@@ -240,7 +240,7 @@ class MenuBehavior extends ListBehavior {
 }
 
 // components/others/menu/element.ts
-var ATTRIBUTES = ["value", "label", "disabled", "selected", "supporting", "slot", "data-supporting", "data-check", "data-keep-open"];
+var ATTRIBUTES = ["value", "label", "disabled", "selected", "supporting", "slot", "data-supporting", "data-tone", "data-check", "data-keep-open"];
 function readMenu(host) {
   const sources = new Map;
   const walk = (container, group) => [...container.children].flatMap((child) => {
@@ -254,7 +254,8 @@ function readMenu(host) {
         check: group.check,
         checked: !!group.check && child.hasAttribute("selected"),
         keepOpen: group.keepOpen,
-        items: null
+        items: null,
+        ...child.dataset.tone === "error" ? { tone: "error" } : {}
       };
       sources.set(item, child);
       return [item];
@@ -435,7 +436,7 @@ class MenuElement extends FacetElement {
     const expanded = submenu ? String(this.path.length > path.length && this.path.slice(0, path.length).join("-") === id) : A;
     const entry = b`<div part="option" id="item-${id}" role=${role} tabindex="-1" aria-disabled=${item.disabled}
       aria-checked=${item.check ? String(item.checked) : A} aria-haspopup=${submenu ? "menu" : A} aria-expanded=${expanded}
-      aria-labelledby="label-${id}" aria-describedby=${item.supporting ? `supporting-${id}` : A}
+      aria-labelledby="label-${id}" aria-describedby=${item.supporting ? `supporting-${id}` : A} data-tone=${item.tone ?? A}
       class="${item.check ? "checkable" : ""} ${icon ? "has-icon" : ""} ${submenu ? "has-submenu" : ""} ${item.supporting ? "two-line" : ""}"
       style=${submenu ? `anchor-name: --item-${id}` : A}
       @click=${() => this.behavior.choose(index, depth)}
@@ -579,6 +580,8 @@ class H5Menu2 extends MenuElement {
     [part="option"] { outline: none; }
     [part="option"]:focus-visible, [part="option"][aria-expanded="true"] { background: ${color(menu.active)}; }
     [part="supporting"] { color: ${color(menu.supporting)}; }
+    /* An action that destroys (ADR 035): its label and icon. */
+    [part="option"][data-tone="error"] { color: ${color(menu.error)}; }
     @media (forced-colors: active) { [part="option"]:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }
   `];
 }

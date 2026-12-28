@@ -354,7 +354,7 @@ class FieldColorElement extends PickerFieldElement {
 }
 // components/shared/pickers/color-picker/spec/design.compact.json
 var design_compact_default2 = {
-  sizes: { default: { padding: 12, labelSize: 12, labelLineHeight: 16, sliderHeight: 24, sliderGap: 4, track: 8, handle: 16, panelWidth: 240, panelRadius: 8, modelHeight: 24, modelInset: 2, modelRadius: 6, modelSize: 12, modelGap: 8, numberWidth: 48, numberHeight: 20, numberRadius: 4, preview: 16, previewRadius: 4, footerGap: 8 } },
+  sizes: { default: { padding: 12, labelSize: 12, labelLineHeight: 16, sliderHeight: 24, sliderGap: 4, track: 8, handle: 16, panelWidth: 240, panelRadius: 8, modelHeight: 24, modelInset: 2, modelRadius: 6, modelSize: 12, modelGap: 8, numberWidth: 48, numberHeight: 24, numberRadius: 4, preview: 16, previewRadius: 4, footerGap: 8 } },
   variants: {
     picker: { container: "container", outline: "outline", label: "on-surface", handle: "surface", handleOutline: "on-surface", models: "fill", modelCurrent: "raised", number: "on-surface", numberOutline: "outline-strong", numberFocus: "accent" }
   },

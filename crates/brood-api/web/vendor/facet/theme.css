@@ -16,6 +16,8 @@
   --h5-compact-accent-strong: #9c4323; /* accent 40 */
   --h5-compact-on-accent: #ffffff; /* accent 100 */
   --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-error-strong: #ba1a1a; /* error 40 */
+  --h5-compact-on-error: #ffffff; /* error 100 */
   --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
   --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
   --h5-compact-track: #85847e; /* neutral 55 */

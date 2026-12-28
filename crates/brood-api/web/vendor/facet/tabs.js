@@ -1,6 +1,6 @@
 import {
   H5Tabs2
-} from "./chunks/0gfz7etp.js";
+} from "./chunks/f4sef478.js";
 import"./chunks/7cgx8k3d.js";
 import"./chunks/jpbq8dsq.js";
 export {
