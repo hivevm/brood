@@ -403,7 +403,7 @@ impl Owned {
 mod tests {
     //! Verifies: SEC-host-paths-as-kernel-resolves API-host-folder-reads-bounded
     use super::*;
-    use crate::paths::source_files::{before_tests, sources};
+    use crate::source_files::{before_tests, sources};
     use std::sync::Mutex;
 
     /// A scratch home with both logins, and a Workspace folder apart from it.

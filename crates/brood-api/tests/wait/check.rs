@@ -14,6 +14,8 @@
 
 use std::path::Path;
 
+use crate::source_files::{function_of, is_comment, sources_but};
+
 /// The calls of a sleep in Rust.
 const CALLS: [&str; 4] = [
     "tokio::time::sleep(",
@@ -28,24 +30,6 @@ const DELAYS: [(&str, &str); 2] = [("api.rs", "usage"), ("page/mod.rs", "page_af
 
 /// What the line before an allowed sleep that keeps a time begins with.
 const OUTLASTS: &str = "// Outlasts:";
-
-/// The name of the function that the line at `at` of `lines` lies in, where one is declared before.
-/// A comment does not declare one, nor a `fn ` inside a string on its line.
-fn function_of<'a>(lines: &[&'a str], at: usize) -> Option<&'a str> {
-    lines[..=at].iter().rev().find_map(|line| {
-        if line.trim_start().starts_with("//") {
-            return None;
-        }
-        let (at, _) = line
-            .match_indices("fn ")
-            .find(|(at, _)| line[..*at].matches('"').count() % 2 == 0)?;
-        let rest = &line[at + "fn ".len()..];
-        let name: &str = rest
-            .split(|c: char| !c.is_alphanumeric() && c != '_')
-            .next()?;
-        (!name.is_empty()).then_some(name)
-    })
-}
 
 /// Whether `line` holds a `sleep <seconds>` of a command that more of the command follows; `next`
 /// is the line after it, which goes on a command that ends at the end of `line`.
@@ -90,7 +74,7 @@ fn bare_sleeps(file: &str, source: &str) -> Vec<usize> {
     (0..lines.len())
         .filter(|&at| {
             let line = lines[at];
-            if line.trim_start().starts_with("//") {
+            if is_comment(line) {
                 return false;
             }
             if line.trim_start().starts_with("use ") && line.contains("::sleep") {
@@ -207,26 +191,10 @@ fn each_case_of_the_check_of_sleeps_finds_its_lines() {
     }
 }
 
-/// The Rust sources under `folder` and its folders, but `skipped`.
-fn sources(folder: &Path, skipped: &Path, found: &mut Vec<std::path::PathBuf>) {
-    for entry in std::fs::read_dir(folder).unwrap() {
-        let path = entry.unwrap().path();
-        if path == skipped {
-            continue;
-        }
-        if path.is_dir() {
-            sources(&path, skipped, found);
-        } else if path.extension().is_some_and(|e| e == "rs") {
-            found.push(path);
-        }
-    }
-}
-
 #[test]
 fn no_test_of_the_api_waits_by_a_bare_sleep() {
     let tests = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
-    let mut paths = Vec::new();
-    sources(&tests, &tests.join("wait"), &mut paths);
+    let paths = sources_but(&tests, &[&tests.join("wait")]);
     let mut found = Vec::new();
     for path in paths {
         let source = std::fs::read_to_string(&path).unwrap();

@@ -8,6 +8,8 @@
 mod common;
 
 mod page;
+#[path = "../../brood-core/src/source_files.rs"]
+mod source_files;
 mod wait;
 
 use std::collections::HashMap;
