@@ -68,9 +68,20 @@ not_gates = [".github/workflows/idle-tunnel.yml", ".github/workflows/release.yml
 
 # The lanes of a change by its paths (NUC-changes-take-three-lanes §1): a change of routine paths
 # alone gets no review, and one that touches a risky path gets a review of its design note first.
+# Brood's risky paths are those that decide what of the host a Workspace reaches, and the release
+# that publishes the archive.
 [lanes]
 routine = [".devcontainer/devcontainer-lock.json"]
-risky = []
+risky = [
+  ".github/workflows/release.yml",
+  "crates/brood-core/src/home.rs",
+  "crates/brood-core/src/host_access.rs",
+  "crates/brood-core/src/mount_rules.rs",
+  "crates/brood-core/src/paths.rs",
+  "crates/brood-core/src/socket.rs",
+  "crates/brood-core/src/trust.rs",
+  "scripts/build-release.sh",
+]
 
 # The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
 # under .agents/ and .github/scripts/, and ShellCheck on those scripts. This project has no setup,
