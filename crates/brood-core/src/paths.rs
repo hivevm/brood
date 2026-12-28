@@ -160,54 +160,10 @@ pub(crate) fn create_missing_files(files: &[PathBuf]) -> Result<(), CoreError> {
 }
 
 #[cfg(test)]
-pub(crate) mod source_files {
-    //! The source files of `brood-core`, for the tests that read them for what they call.
-    use std::path::{Path, PathBuf};
-
-    /// The text of a source file before its module of tests: the first `mod` whose line follows a
-    /// `#[cfg(...)]` that names `test`.
-    pub(crate) fn before_tests(text: &str) -> &str {
-        let lines: Vec<(usize, &str)> = text
-            .lines()
-            .scan(0, |offset, line| {
-                let start = *offset;
-                *offset += line.len() + 1;
-                Some((start, line))
-            })
-            .collect();
-        let at = lines
-            .windows(2)
-            .find(|pair| {
-                let (cfg, item) = (pair[0].1, pair[1].1);
-                cfg.starts_with("#[cfg(")
-                    && cfg.contains("test")
-                    && item.contains("mod ")
-                    && item.trim_end().ends_with('{')
-            })
-            .map_or(text.len(), |pair| pair[0].0);
-        &text[..at]
-    }
-
-    /// Each `.rs` file under `dir`, its subfolders included.
-    pub(crate) fn sources(dir: &Path) -> Vec<PathBuf> {
-        let mut found = Vec::new();
-        for entry in std::fs::read_dir(dir).unwrap().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                found.extend(sources(&path));
-            } else if path.extension().is_some_and(|e| e == "rs") {
-                found.push(path);
-            }
-        }
-        found
-    }
-}
-
-#[cfg(test)]
 mod tests {
     //! Verifies: SEC-host-paths-as-kernel-resolves
-    use super::source_files::{before_tests, sources};
     use super::*;
+    use crate::source_files::{before_tests, is_comment, sources};
 
     /// A scratch folder of `case`, its links resolved, removed with its guard.
     struct Root(PathBuf);
@@ -481,7 +437,7 @@ mod tests {
                 let text = std::fs::read_to_string(&file).unwrap();
                 let code: String = before_tests(&text)
                     .lines()
-                    .filter(|line| !line.trim_start().starts_with("//"))
+                    .filter(|line| !is_comment(line))
                     .map(|line| format!("{line}\n"))
                     .collect();
                 for test in tests_of_a_variable(&code) {

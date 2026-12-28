@@ -59,9 +59,8 @@ fn each_case_of_the_check_finds_its_lines() {
 fn no_page_test_navigates_from_a_script_it_evaluates() {
     let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/page");
     let mut found = Vec::new();
-    for entry in std::fs::read_dir(&here).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_none_or(|e| e != "rs") || path.ends_with("navigation.rs") {
+    for path in crate::source_files::sources(&here) {
+        if path == here.join("navigation.rs") {
             continue;
         }
         let source = std::fs::read_to_string(&path).unwrap();

@@ -212,24 +212,16 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         // The Backends' own `create_volume`, and this module.
         let skipped = ["own_volume.rs", "docker.rs", "fake.rs", "lib.rs"];
-        let mut stack = vec![src];
         let mut elsewhere = Vec::new();
-        while let Some(dir) = stack.pop() {
-            for entry in std::fs::read_dir(&dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    stack.push(path);
-                    continue;
-                }
-                let file = path.file_name().unwrap().to_string_lossy().into_owned();
-                if !file.ends_with(".rs") || skipped.contains(&file.as_str()) {
-                    continue;
-                }
-                let text = std::fs::read_to_string(&path).unwrap();
-                for (at, line) in text.lines().enumerate() {
-                    if line.contains("create_volume(") && !line.contains("create_volume(VOLUME") {
-                        elsewhere.push(format!("{}:{}: {}", path.display(), at + 1, line.trim()));
-                    }
+        for path in crate::source_files::sources(&src) {
+            let file = path.file_name().unwrap().to_string_lossy().into_owned();
+            if skipped.contains(&file.as_str()) {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap();
+            for (at, line) in text.lines().enumerate() {
+                if line.contains("create_volume(") && !line.contains("create_volume(VOLUME") {
+                    elsewhere.push(format!("{}:{}: {}", path.display(), at + 1, line.trim()));
                 }
             }
         }
