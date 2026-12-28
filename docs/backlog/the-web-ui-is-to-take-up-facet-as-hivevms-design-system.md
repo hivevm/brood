@@ -40,8 +40,11 @@ until a second project needs them.
   - #9, a self-contained browser bundle for pages without a bundler, posted on 2026-12-28, with
     a comment that each design ships its typeface and that nothing of facet refers to a file
     elsewhere.
-  - Next, to draft: Brood's differences from Compact as a proposal for Compact's defaults; menus
-    with submenus, checkable items, and icons; an icon button that toggles.
+  - #10, a proposal for Compact's defaults, posted on 2026-12-28: a terracotta baseline theme,
+    three stepped surfaces lighter in dark, and, as questions, a neutral filled button and a
+    fully rounded status pill. Where Compact is better today, as in contrast and the focus ring,
+    nothing was proposed.
+  - Next, to draft: menus with submenus, checkable items, and icons; an icon button that toggles.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
 - facet: no release yet; read at commit 652a98b on 2026-12-28.
