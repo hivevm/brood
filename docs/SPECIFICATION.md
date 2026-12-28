@@ -280,6 +280,8 @@ rediscovered as a rejected alternative in an ADR.
   ([NUC-container-hides-host-daemon §2](adr/NUC-container-hides-host-daemon.md)), Features pinned by
   a lockfile ([NUC-container-hides-host-daemon §3](adr/NUC-container-hides-host-daemon.md)), and one
   path per project ([NUC-container-hides-host-daemon §5](adr/NUC-container-hides-host-daemon.md)).
+- Web UI: its controls come from hivevm's design system facet, which Brood shares with other
+  hivevm projects ([ARC-web-ui-controls-from-facet](adr/ARC-web-ui-controls-from-facet.md)).
 - Team: one maintainer with coding agents. GitHub hosts the code and CI.
 
 ## Threats & Forbidden Actions
