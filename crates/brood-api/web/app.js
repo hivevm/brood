@@ -8,8 +8,10 @@ import { render as renderMarkdown } from "/markdown.js";
 import { Held, defaultModel, effortsOf, fixedModels, isHeld, listedModels, modelOf, moreModels, start as startHeld } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 // facet's components that the page takes (ARC-web-ui-controls-from-facet).
+import "/vendor/facet/breadcrumbs.js";
 import "/vendor/facet/button.js";
 import "/vendor/facet/checkbox.js";
+import "/vendor/facet/entry-list.js";
 import "/vendor/facet/dialog.js";
 import "/vendor/facet/field-text.js";
 import "/vendor/facet/icon-button.js";
@@ -92,7 +94,25 @@ function runningOf(items) {
   return items.length ? `${items.filter((x) => x.state === "running").length}/${items.length} running` : "";
 }
 
+// The parts of the path of `folder` for facet's breadcrumbs, from the root: each the folder it
+// leads to, the last the folder shown.
+function crumbsOf(folder) {
+  const parts = folder.split("/").filter(Boolean);
+  return ["/", ...parts].map((part, i) =>
+    element("option", { value: `/${parts.slice(0, i).join("/")}`, textContent: part }));
+}
+$("crumbs").addEventListener("action", (event) => browse(event.detail.value));
+$("chooser-crumbs").addEventListener("action", (event) => listFolders(event.detail.value));
+
 // The list of Workspaces, kept live by the events stream.
+
+// An entry of the list of Workspaces in facet's entry list: its name, its state as the tag, and
+// where it comes from as the second line; `current` while it is the one shown.
+function workspaceEntry(name, tag, source, current) {
+  tag.slot = "tag";
+  return element("h5-entry", { value: name, current },
+    name, tag, element("span", { slot: "supporting", textContent: source }));
+}
 
 function render() {
   // A start stands in the list by itself until the engine shows its Workspace.
@@ -101,39 +121,27 @@ function render() {
   $("count-workspaces").textContent = runningOf(workspaces);
   list.replaceChildren(
     ...alone.map((s) => {
-      const button = element("button", { type: "button" },
-        element("div", { className: "name" },
-          element("span", { textContent: s.label }),
-          stateTag(s.state, startStates[s.state])),
-        element("div", { className: "source", textContent: s.source ?? s.request?.source ?? "" }));
-      button.setAttribute("aria-current", String(s === shownStart));
-      button.addEventListener("click", () => showStart(s));
-      return element("li", {}, button);
+      const entry = workspaceEntry(s.label, stateTag(s.state, startStates[s.state]),
+        s.source ?? s.request?.source ?? "", s === shownStart);
+      entry.addEventListener("action", () => showStart(s));
+      return entry;
     }),
     ...workspaces.map((w) => {
       const start = startOf(w);
       // After a rebuild that failed or was called off, its container runs on as it was.
       const open = start && start.state !== "done" && !(start.request.rebuild && start.state === "failed") ? start : null;
-      const button = element(
-        "button",
-        { type: "button" },
-        element("div", { className: "name" },
-          element("span", { textContent: w.name }),
-          open
-            ? stateTag(open.state, startStates[open.state])
-            : stateTag(w.state, w.state)),
-        element("div", { className: "source", textContent: w.source }),
-        ...(w.state === "running" ? [element("div", {
-          className: "usage",
-          textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
-        })] : []),
-      );
-      button.setAttribute("aria-current", String(shownStart
-        ? start === shownStart
-        : w.name === selected?.name && !shownContainer && !shownObject));
-      button.dataset.name = w.name;
-      button.addEventListener("click", () => (open ? showStart(open) : select(w)));
-      return element("li", {}, button);
+      const entry = workspaceEntry(w.name,
+        open ? stateTag(open.state, startStates[open.state]) : stateTag(w.state, w.state),
+        w.source,
+        shownStart ? start === shownStart : w.name === selected?.name && !shownContainer && !shownObject);
+      entry.dataset.name = w.name;
+      if (w.state === "running") {
+        entry.append(element("span", {
+          slot: "figures", className: "usage", textContent: usage[w.name] ? usageLine(usage[w.name]) : "",
+        }));
+      }
+      entry.addEventListener("action", () => (open ? showStart(open) : select(w)));
+      return entry;
     }),
   );
   renderDetails();
@@ -851,29 +859,27 @@ async function listFolders(path) {
   chooserAt = answer.path;
   $("chooser-choose").disabled = false;
   const step = (text, to) => {
-    const button = element("button", { type: "button", textContent: text });
-    button.addEventListener("click", () => listFolders(to));
-    return button;
+    const entry = element("h5-entry", { value: to, textContent: text });
+    entry.addEventListener("action", () => listFolders(to));
+    return entry;
   };
-  const parts = answer.path.split("/").filter(Boolean);
-  $("chooser-crumbs").replaceChildren(
-    step("/", "/"), ...parts.map((part, i) => step(part, `/${parts.slice(0, i + 1).join("/")}`)));
+  $("chooser-crumbs").replaceChildren(...crumbsOf(answer.path));
   const inside = answer.path === "/" ? "/" : `${answer.path}/`;
   const shown = answer.folders.filter((name) => !name.startsWith("."));
   const list = $("chooser-folders");
   list.replaceChildren(
-    ...(answer.parent ? [element("li", {}, step("..", answer.parent))] : []),
-    ...shown.map((name) => element("li", {}, step(`${name}/`, inside + name))));
+    ...(answer.parent ? [step("..", answer.parent)] : []),
+    ...shown.map((name) => step(`${name}/`, inside + name)));
   list.scrollTop = 0;
   const hidden = answer.folders.length - shown.length;
   note.textContent = [
     shown.length ? "" : "No folder in here.",
     hidden ? `${hidden} hidden ${hidden === 1 ? "folder is" : "folders are"} left out; type the path to use one.` : "",
   ].filter(Boolean).join(" ");
-  // The first folder has the focus, not the way up. facet's button takes it once it shows itself
-  // enabled.
-  const first = list.children[answer.parent ? 1 : 0]?.firstChild;
-  if (first) first.focus();
+  // The first folder has the focus, not the way up. facet's entry and button take it once they
+  // are drawn, the button once it shows itself enabled.
+  const first = list.children[answer.parent ? 1 : 0];
+  if (first) first.updateComplete.then(() => first.focus());
   else $("chooser-choose").updateComplete.then(() => $("chooser-choose").focus());
   return true;
 }
@@ -3739,23 +3745,14 @@ async function browse(path) {
     return false;
   }
   const folder = answer.path;
-  const parts = folder.split("/").filter(Boolean);
-  $("crumbs").replaceChildren(
-    ...["/", ...parts].map((part, i) => {
-      const target = i === 0 ? "/" : `/${parts.slice(0, i).join("/")}`;
-      const crumb = element("button", { type: "button", textContent: i === 0 ? "/" : part });
-      crumb.addEventListener("click", () => browse(target));
-      return crumb;
-    }),
-  );
+  $("crumbs").replaceChildren(...crumbsOf(folder));
   const join = (name) => (folder === "/" ? `/${name}` : `${folder}/${name}`);
   $("entries").replaceChildren(
     ...answer.entries.map((entry) => {
       const label = entry.kind === "directory" ? `${entry.name}/` : entry.name;
-      const button = element("button", { type: "button" },
-        element("span", { textContent: label }),
-        element("span", { className: "size", textContent: entry.kind === "file" ? size(entry.size) : "" }));
-      button.addEventListener("click", async () => {
+      const item = element("h5-entry", { value: join(entry.name) }, label,
+        ...(entry.kind === "file" ? [element("span", { slot: "figures", textContent: size(entry.size) })] : []));
+      item.addEventListener("action", async () => {
         const path = join(entry.name);
         if (entry.kind === "directory") {
           browse(path);
@@ -3767,7 +3764,7 @@ async function browse(path) {
           show(path);
         }
       });
-      return element("li", {}, button);
+      return item;
     }),
   );
   return true;
@@ -4225,9 +4222,9 @@ setInterval(measureByItself, 1000);
 
 // Writes the counts into the list in place, so that the focus and a click in progress stay.
 function showUsage() {
-  for (const button of list.querySelectorAll("button[data-name]")) {
-    const line = button.querySelector(".usage");
-    const u = usage[button.dataset.name];
+  for (const entry of list.querySelectorAll("h5-entry[data-name]")) {
+    const line = entry.querySelector(".usage");
+    const u = usage[entry.dataset.name];
     if (line) line.textContent = u ? usageLine(u) : "";
   }
 }
@@ -4430,21 +4427,20 @@ function renderRuns() {
   const shown = JSON.stringify([workspace.name, chosen, runnables, states]);
   if (shown === runsShown) return;
   runsShown = shown;
-  const focused = document.activeElement?.closest?.(".run")?.dataset.key;
+  const focused = document.activeElement?.closest?.(".run")?.value;
   const row = (entry, { state, text }) => {
-    const about = element("small", { className: `muted ${state}`, textContent: text || entry.about });
-    const name = element("button", { type: "button", className: "name", title: entry.about },
-      element("span", { textContent: entry.name }), about);
-    name.addEventListener("click", () => chooseRun(workspace, entry));
-    const li = element("li", { className: entry.key === chosen ? "run shown" : "run" },
-      name, element("span", { className: "run-tools" }, ...runTools(workspace, entry, state)));
-    li.dataset.key = entry.key;
-    return li;
+    const item = element("h5-entry", { className: "run", value: entry.key, current: entry.key === chosen, title: entry.about },
+      entry.name,
+      element("span", { slot: "supporting", className: state, textContent: text || entry.about }),
+      element("span", { slot: "actions", className: "run-tools" }, ...runTools(workspace, entry, state)));
+    item.addEventListener("action", () => chooseRun(workspace, entry));
+    return item;
   };
   const rows = runnables.map((entry, i) => [entry, row(entry, states[i])]);
   $("run-launches").replaceChildren(...rows.filter(([e]) => !e.request.task).map(([, li]) => li));
   $("run-tasks").replaceChildren(...rows.filter(([e]) => e.request.task).map(([, li]) => li));
-  if (focused) rows.find(([e]) => e.key === focused)?.[1].querySelector(".run-tools h5-icon-button:not([disabled]), .name")?.focus();
+  const again = focused && rows.find(([e]) => e.key === focused)?.[1];
+  if (again) again.updateComplete.then(() => again.focus());
   const at = runnables.findIndex((e) => e.key === chosen);
   $("run-tools").replaceChildren(...(at < 0 ? [] : runTools(workspace, runnables[at], states[at].state)));
 }
@@ -4706,20 +4702,28 @@ for (const section of document.querySelectorAll("#sidebar details.section")) {
   });
 }
 
-function containerButton(c) {
+// A Compose project's group in facet's entry list, folded where the user folded it under `key`;
+// `count` stands beside its name. A folded group marks by itself that it holds the entry shown.
+function projectGroup(project, key, count, entries) {
+  const group = element("h5-entry-group", { label: project, foldable: true, open: !foldedProjects.has(key) },
+    element("span", { slot: "count", textContent: count }), ...entries);
+  group.dataset.project = project;
+  group.addEventListener("toggle", () => {
+    if (group.open) foldedProjects.delete(key); else foldedProjects.add(key);
+    localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
+  });
+  return group;
+}
+
+function containerEntry(c) {
   const name = shownName(c);
-  const button = element(
-    "button",
-    { type: "button" },
-    element("div", { className: "name" },
-      element("span", { textContent: name }),
-      stateTag(c.state, c.state)),
-    ...(name === c.name ? [] : [element("div", { className: "own-name", textContent: c.name })]),
-    element("div", { className: "usage" }),
-  );
-  button.dataset.id = c.id;
-  button.addEventListener("click", () => showContainer(c.id));
-  return element("li", {}, button);
+  const tag = stateTag(c.state, c.state);
+  tag.slot = "tag";
+  const entry = element("h5-entry", { value: c.id }, name, tag,
+    ...(name === c.name ? [] : [element("span", { slot: "supporting", textContent: c.name })]),
+    element("div", { slot: "figures", className: "usage" }));
+  entry.addEventListener("action", () => showContainer(c.id));
+  return entry;
 }
 
 function renderContainers() {
@@ -4734,37 +4738,17 @@ function renderContainers() {
       .sort((a, b) => shownName(a).localeCompare(shownName(b), undefined, { sensitivity: "base" }));
     const projects = [...new Set(containers.map(composeProject).filter(Boolean))].sort();
     $("containers").replaceChildren(
-      ...alone.map(containerButton),
+      ...alone.map(containerEntry),
       ...projects.map((project) => {
         const members = containers.filter((c) => composeProject(c) === project);
-        const group = element(
-          "details",
-          { className: "project", open: !foldedProjects.has(project) },
-          element("summary", {},
-            element("span", { textContent: project }),
-            element("span", { className: "muted", textContent: runningOf(members) })),
-          element("ul", {}, ...members.map(containerButton)),
-        );
-        group.dataset.project = project;
-        // A group built open fires a toggle too; only a change of the fold is written.
-        group.addEventListener("toggle", () => {
-          if (group.open !== foldedProjects.has(project)) return;
-          if (group.open) foldedProjects.delete(project); else foldedProjects.add(project);
-          localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
-        });
-        return element("li", {}, group);
+        return projectGroup(project, project, runningOf(members), members.map(containerEntry));
       }),
     );
   }
-  for (const button of $("containers").querySelectorAll("button[data-id]")) {
-    const c = containers.find((x) => x.id === button.dataset.id);
-    button.setAttribute("aria-current", String(c?.id === shownContainer));
-    showMiniUsage(button.querySelector(".usage"), c?.usage);
-  }
-  // A folded group marks that it holds the container shown.
-  for (const group of $("containers").querySelectorAll("details.project")) {
-    const holds = containers.some((c) => c.id === shownContainer && composeProject(c) === group.dataset.project);
-    group.classList.toggle("holds-current", holds);
+  for (const entry of $("containers").querySelectorAll("h5-entry")) {
+    const c = containers.find((x) => x.id === entry.value);
+    entry.current = c?.id === shownContainer;
+    showMiniUsage(entry.querySelector(".usage"), c?.usage);
   }
   if (shownContainer) renderContainer();
 }
@@ -5002,20 +4986,11 @@ function objectNote(kind, o) {
   return o.size == null ? "" : amount(o.size);
 }
 
-function objectButton(kind, o) {
-  const name = element("span", { textContent: o.name });
-  const button = element(
-    "button",
-    { type: "button" },
-    element("div", { className: "name" },
-      name,
-      element("span", { className: "usage", textContent: objectNote(kind, o) })),
-  );
-  if (o.brood) {
-    name.append(" ", element("h5-tag", { textContent: "Brood" }));
-  }
-  button.dataset.name = o.name;
-  button.addEventListener("click", () => {
+function objectEntry(kind, o) {
+  const entry = element("h5-entry", { value: o.name }, o.name,
+    ...(o.brood ? [element("h5-tag", { slot: "tag", textContent: "Brood" })] : []),
+    element("span", { slot: "figures", className: "usage", textContent: objectNote(kind, o) }));
+  entry.addEventListener("action", () => {
     shownObject = { kind, name: o.name };
     showMiddle("object");
     render();
@@ -5023,7 +4998,7 @@ function objectButton(kind, o) {
     renderObjects("volumes");
     renderObjects("networks");
   });
-  return element("li", {}, button);
+  return entry;
 }
 
 // The list is built again only when what it shows changes. Those started alone come first; those
@@ -5042,36 +5017,18 @@ function renderObjects(kind) {
     const alone = items.filter((o) => !composeProject(o));
     const projects = [...new Set(items.map(composeProject).filter(Boolean))].sort();
     list.replaceChildren(
-      ...alone.map((o) => objectButton(kind, o)),
+      ...alone.map((o) => objectEntry(kind, o)),
       ...projects.map((project) => {
         const members = items.filter((o) => composeProject(o) === project);
         // The fold of a project's volumes is kept apart from that of its containers.
-        const key = `${kind}:${project}`;
-        const group = element(
-          "details",
-          { className: "project", open: !foldedProjects.has(key) },
-          element("summary", {},
-            element("span", { textContent: project }),
-            element("span", { className: "muted", textContent: String(members.length) })),
-          element("ul", {}, ...members.map((o) => objectButton(kind, o))),
-        );
-        group.dataset.project = project;
-        group.addEventListener("toggle", () => {
-          if (group.open !== foldedProjects.has(key)) return;
-          if (group.open) foldedProjects.delete(key); else foldedProjects.add(key);
-          localStorage.setItem("brood.folded", JSON.stringify([...foldedProjects]));
-        });
-        return element("li", {}, group);
+        return projectGroup(project, `${kind}:${project}`, String(members.length),
+          members.map((o) => objectEntry(kind, o)));
       }),
     );
   }
   const shown = shownObject?.kind === kind ? shownObject.name : null;
-  for (const button of list.querySelectorAll("button[data-name]")) {
-    button.setAttribute("aria-current", String(button.dataset.name === shown));
-  }
-  for (const group of list.querySelectorAll("details.project")) {
-    const holds = items.some((o) => o.name === shown && composeProject(o) === group.dataset.project);
-    group.classList.toggle("holds-current", holds);
+  for (const entry of list.querySelectorAll("h5-entry")) {
+    entry.current = entry.value === shown;
   }
   if (shownObject?.kind === kind) renderObject();
 }
@@ -5094,7 +5051,7 @@ function renderObject() {
   if (!o) {
     $("object-facts").replaceChildren(element("dt", { textContent: "State" }),
       element("dd", { textContent: "no longer there" }));
-    $("object-users").replaceChildren();
+    showUsers([]);
     return;
   }
   const facts = kind === "volumes"
@@ -5119,20 +5076,25 @@ function renderObject() {
   $("object-facts").replaceChildren(
     ...facts.filter(([, value]) => value)
       .flatMap(([label, value]) => [element("dt", { textContent: label }), element("dd", { textContent: value })]));
-  const users = o.containers.map((c) => {
-    if (c.brood) {
-      return element("li", {}, element("span", { textContent: c.name }),
-        " ", element("h5-tag", { textContent: "Brood" }));
-    }
+  showUsers(o.containers);
+}
+
+// The containers that use the volume or network shown: the others as facet's entries, which open
+// their container, and Brood's own by name beneath them, since they open nothing.
+function showUsers(users) {
+  $("object-users").replaceChildren(...users.filter((c) => !c.brood).map((c) => {
     const known = containers.find((x) => x.id === c.id);
     const name = known ? shownName(known) : c.name;
-    const text = name === c.name ? name : `${name} (${c.name})`;
-    const link = element("button", { type: "button", className: "link", textContent: text });
-    link.addEventListener("click", () => showContainer(c.id));
-    return element("li", {}, link);
-  });
-  $("object-users").replaceChildren(
-    ...(users.length ? users : [element("li", { className: "muted", textContent: "No container." })]));
+    const entry = element("h5-entry", { value: c.id }, name,
+      ...(name === c.name ? [] : [element("span", { slot: "supporting", textContent: c.name })]));
+    entry.addEventListener("action", () => showContainer(c.id));
+    return entry;
+  }));
+  const own = users.filter((c) => c.brood);
+  $("object-brood-users").replaceChildren(...own.flatMap((c) =>
+    [element("span", { textContent: c.name }), element("h5-tag", { textContent: "Brood" })]));
+  $("object-brood-users").hidden = !own.length;
+  $("no-object-users").hidden = users.length > 0;
 }
 
 watch();
