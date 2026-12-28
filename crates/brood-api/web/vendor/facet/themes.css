@@ -1,0 +1,107 @@
+/* The presets of the compact design. Load after theme.css and set one on the root: <html data-h5-theme="blue">. */
+/* Without the attribute, the theme of theme.css applies. Behind each color: its tonal palette and tone, in light and dark. */
+/* Presets: blue, slate, forest, violet, cobalt */
+/* Compact theme: accent #2f7de1, neutrals warm */
+:root[data-h5-theme="blue"] {
+  color-scheme: light dark;
+  --h5-compact-sunken: light-dark(#f3f1e9, #1e1e1a); /* neutral 95, neutral 11 */
+  --h5-compact-surface: light-dark(#f9f6ef, #262622); /* neutral 97, neutral 15 */
+  --h5-compact-container: light-dark(#fefcf9, #31312c); /* neutral 99, neutral 20 */
+  --h5-compact-on-surface: light-dark(#1c1c18, #e5e2db); /* neutral 10, neutral 90 */
+  --h5-compact-on-surface-muted: light-dark(#5f5e59, #adaba5); /* neutral 40, neutral 70 */
+  --h5-compact-outline: light-dark(#e5e2db, #474742); /* neutral 90, neutral 30 */
+  --h5-compact-outline-strong: #85847e; /* neutral 55 */
+  --h5-compact-fill: light-dark(#e5e2db, #3c3c37); /* neutral 90, neutral 25 */
+  --h5-compact-raised: light-dark(#ffffff, #5f5e59); /* neutral 100, neutral 40 */
+  --h5-compact-accent: light-dark(#2476da, #4890f6); /* accent 50, accent 60 */
+  --h5-compact-accent-strong: #005db7; /* accent 40 */
+  --h5-compact-on-accent: #ffffff; /* accent 100 */
+  --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
+  --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
+  --h5-compact-track: #85847e; /* neutral 55 */
+}
+
+/* Compact theme: accent #4a6fa5, neutrals cool */
+:root[data-h5-theme="slate"] {
+  color-scheme: light dark;
+  --h5-compact-sunken: light-dark(#f0f0f5, #1c1e21); /* neutral 95, neutral 11 */
+  --h5-compact-surface: light-dark(#f6f6fb, #24262a); /* neutral 97, neutral 15 */
+  --h5-compact-container: light-dark(#fdfbff, #2f3034); /* neutral 99, neutral 20 */
+  --h5-compact-on-surface: light-dark(#1a1c1f, #e2e2e7); /* neutral 10, neutral 90 */
+  --h5-compact-on-surface-muted: light-dark(#5d5e63, #aaabb0); /* neutral 40, neutral 70 */
+  --h5-compact-outline: light-dark(#e2e2e7, #45474b); /* neutral 90, neutral 30 */
+  --h5-compact-outline-strong: #838388; /* neutral 55 */
+  --h5-compact-fill: light-dark(#e2e2e7, #3a3b40); /* neutral 90, neutral 25 */
+  --h5-compact-raised: light-dark(#ffffff, #5d5e63); /* neutral 100, neutral 40 */
+  --h5-compact-accent: light-dark(#5378af, #6e92ca); /* accent 50, accent 60 */
+  --h5-compact-accent-strong: #395f94; /* accent 40 */
+  --h5-compact-on-accent: #ffffff; /* accent 100 */
+  --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
+  --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
+  --h5-compact-track: #838388; /* neutral 55 */
+}
+
+/* Compact theme: accent #2e7d4f, neutrals warm */
+:root[data-h5-theme="forest"] {
+  color-scheme: light dark;
+  --h5-compact-sunken: light-dark(#f3f1e9, #1e1e1a); /* neutral 95, neutral 11 */
+  --h5-compact-surface: light-dark(#f9f6ef, #262622); /* neutral 97, neutral 15 */
+  --h5-compact-container: light-dark(#fefcf9, #31312c); /* neutral 99, neutral 20 */
+  --h5-compact-on-surface: light-dark(#1c1c18, #e5e2db); /* neutral 10, neutral 90 */
+  --h5-compact-on-surface-muted: light-dark(#5f5e59, #adaba5); /* neutral 40, neutral 70 */
+  --h5-compact-outline: light-dark(#e5e2db, #474742); /* neutral 90, neutral 30 */
+  --h5-compact-outline-strong: #85847e; /* neutral 55 */
+  --h5-compact-fill: light-dark(#e5e2db, #3c3c37); /* neutral 90, neutral 25 */
+  --h5-compact-raised: light-dark(#ffffff, #5f5e59); /* neutral 100, neutral 40 */
+  --h5-compact-accent: light-dark(#378657, #52a06f); /* accent 50, accent 60 */
+  --h5-compact-accent-strong: #196c40; /* accent 40 */
+  --h5-compact-on-accent: #ffffff; /* accent 100 */
+  --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
+  --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
+  --h5-compact-track: #85847e; /* neutral 55 */
+}
+
+/* Compact theme: accent #7a5af5, neutrals accent */
+:root[data-h5-theme="violet"] {
+  color-scheme: light dark;
+  --h5-compact-sunken: light-dark(#f4eff7, #1e1d22); /* neutral 95, neutral 11 */
+  --h5-compact-surface: light-dark(#faf5fd, #26252b); /* neutral 97, neutral 15 */
+  --h5-compact-container: light-dark(#fffbff, #312f36); /* neutral 99, neutral 20 */
+  --h5-compact-on-surface: light-dark(#1c1b20, #e6e1e9); /* neutral 10, neutral 90 */
+  --h5-compact-on-surface-muted: light-dark(#605d64, #aeaab1); /* neutral 40, neutral 70 */
+  --h5-compact-outline: light-dark(#e6e1e9, #48464c); /* neutral 90, neutral 30 */
+  --h5-compact-outline-strong: #86828a; /* neutral 55 */
+  --h5-compact-fill: light-dark(#e6e1e9, #3c3a41); /* neutral 90, neutral 25 */
+  --h5-compact-raised: light-dark(#ffffff, #605d64); /* neutral 100, neutral 40 */
+  --h5-compact-accent: light-dark(#7b5bf6, #957cff); /* accent 50, accent 60 */
+  --h5-compact-accent-strong: #623fdc; /* accent 40 */
+  --h5-compact-on-accent: #ffffff; /* accent 100 */
+  --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
+  --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
+  --h5-compact-track: #86828a; /* neutral 55 */
+}
+
+/* Compact theme: accent #2f7de1, neutrals soft */
+:root[data-h5-theme="cobalt"] {
+  color-scheme: light dark;
+  --h5-compact-sunken: light-dark(#f4f0ed, #1e1e1c); /* neutral 95, neutral 11 */
+  --h5-compact-surface: light-dark(#f9f6f2, #262624); /* neutral 97, neutral 15 */
+  --h5-compact-container: light-dark(#fefcfa, #31302e); /* neutral 99, neutral 20 */
+  --h5-compact-on-surface: light-dark(#1c1c1a, #e5e2df); /* neutral 10, neutral 90 */
+  --h5-compact-on-surface-muted: light-dark(#5f5e5c, #adaba8); /* neutral 40, neutral 70 */
+  --h5-compact-outline: light-dark(#e5e2df, #484744); /* neutral 90, neutral 30 */
+  --h5-compact-outline-strong: #858381; /* neutral 55 */
+  --h5-compact-fill: light-dark(#e5e2df, #3c3b39); /* neutral 90, neutral 25 */
+  --h5-compact-raised: light-dark(#ffffff, #5f5e5c); /* neutral 100, neutral 40 */
+  --h5-compact-accent: light-dark(#2476da, #4890f6); /* accent 50, accent 60 */
+  --h5-compact-accent-strong: #005db7; /* accent 40 */
+  --h5-compact-on-accent: #ffffff; /* accent 100 */
+  --h5-compact-error: light-dark(#ba1a1a, #ff897d); /* error 40, error 70 */
+  --h5-compact-success: light-dark(#296b2a, #76bb6f); /* success 40, success 70 */
+  --h5-compact-warning: light-dark(#825500, #e89c00); /* warning 40, warning 70 */
+  --h5-compact-track: #858381; /* neutral 55 */
+}

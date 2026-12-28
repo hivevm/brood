@@ -29,3 +29,7 @@
 # text. Nothing relies on a merge on GitHub reading this line: a branch takes up main locally before
 # its pull request merges.
 docs/adr/README.md merge=adr-index
+
+# facet's browser bundle, unpacked unchanged from its release: a tool wrote it, and its checksums
+# hold it as it came (crates/brood-api/web/vendor/README.md).
+crates/brood-api/web/vendor/facet/** linguist-generated linguist-vendored
