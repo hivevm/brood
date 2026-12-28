@@ -6,6 +6,7 @@
 // The controls are facet's, in its design Compact: each registers its tag as it is imported.
 
 import "/vendor/facet/button.js";
+import "/vendor/facet/entry-list.js";
 import "/vendor/facet/field-number.js";
 import "/vendor/facet/field-text.js";
 import "/vendor/facet/icon-button.js";
@@ -459,7 +460,7 @@ function showSection(name) {
   for (const button of sections) {
     const shown = button.dataset.settingsSection === name;
     const pane = document.getElementById(`settings-${button.dataset.settingsSection}`);
-    button.setAttribute("aria-current", shown);
+    button.current = shown;
     pane.hidden = !shown;
     if (shown) section = pane;
   }
@@ -480,7 +481,7 @@ function resetSection() {
 }
 
 for (const button of sections) {
-  button.addEventListener("click", () => showSection(button.dataset.settingsSection));
+  button.addEventListener("action", () => showSection(button.dataset.settingsSection));
 }
 
 // Opens the dialog, at the section `name` where one is given.

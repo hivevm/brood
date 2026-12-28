@@ -18,22 +18,22 @@
     </header>
     <details class="section" data-section="workspaces" open>
       <summary><h2>Workspaces</h2><span id="count-workspaces" class="count"></span></summary>
-      <ul id="workspaces" aria-label="Workspaces"></ul>
+      <h5-entry-list id="workspaces" label="Workspaces"></h5-entry-list>
       <p id="empty" hidden>No Workspace yet; <em>New</em> in the menu below starts one.</p>
     </details>
     <details class="section" data-section="containers" open>
       <summary title="Containers of the engine that Brood did not start"><h2>Containers</h2><span id="count-containers" class="count"></span></summary>
-      <ul id="containers" class="engine" aria-label="Other containers"></ul>
+      <h5-entry-list id="containers" class="engine" label="Other containers"></h5-entry-list>
       <p id="no-containers" hidden>No other container.</p>
     </details>
     <details class="section" data-section="volumes" open>
       <summary title="Volumes of the engine; watched, never changed"><h2>Volumes</h2><span id="count-volumes" class="count"></span></summary>
-      <ul id="volumes" class="engine" aria-label="Volumes"></ul>
+      <h5-entry-list id="volumes" class="engine" label="Volumes"></h5-entry-list>
       <p id="no-volumes" class="none" hidden>No volume.</p>
     </details>
     <details class="section" data-section="networks" open>
       <summary title="Networks of the engine; watched, never changed"><h2>Networks</h2><span id="count-networks" class="count"></span></summary>
-      <ul id="networks" class="engine" aria-label="Networks"></ul>
+      <h5-entry-list id="networks" class="engine" label="Networks"></h5-entry-list>
       <p id="no-networks" class="none" hidden>No network.</p>
     </details>
     <footer>
@@ -180,8 +180,10 @@
       </header>
       <div class="container-body">
         <dl id="object-facts"></dl>
-        <h2 class="logs-head">Used by</h2>
-        <ul id="object-users"></ul>
+        <h2 class="logs-head" id="object-users-head">Used by</h2>
+        <h5-entry-list id="object-users" aria-labelledby="object-users-head"></h5-entry-list>
+        <p id="object-brood-users" class="brood-users"></p>
+        <p id="no-object-users" class="none">No container.</p>
       </div>
     </section>
     <section id="workspace" hidden>
@@ -283,10 +285,10 @@
       <div id="tab-run" class="tab" hidden>
         <div class="runs">
           <nav class="run-lists" aria-label="Launch configurations and tasks">
-            <h2>Launch</h2>
-            <ul id="run-launches"></ul>
-            <h2>Tasks</h2>
-            <ul id="run-tasks"></ul>
+            <h5-entry-list>
+              <h5-entry-group id="run-launches" label="Launch"></h5-entry-group>
+              <h5-entry-group id="run-tasks" label="Tasks"></h5-entry-group>
+            </h5-entry-list>
             <p id="run-status"></p>
             <h5-button id="refresh-run" variant="text" title="Read .vscode again">Refresh</h5-button>
           </nav>
@@ -306,9 +308,9 @@
         </div>
       </div>
       <div id="tab-files" class="tab" hidden>
-        <nav id="crumbs" class="crumbs" aria-label="Folder"></nav>
+        <h5-breadcrumbs id="crumbs" label="Folder"></h5-breadcrumbs>
         <div class="files">
-          <ul id="entries" class="entries"></ul>
+          <h5-entry-list id="entries" class="entries" label="Files"></h5-entry-list>
           <pre id="content"></pre>
         </div>
       </div>
@@ -317,8 +319,8 @@
   <!-- The dialogs are facet's, and so are the controls in them; the rest of what they hold stays
        the page's own. -->
   <h5-dialog id="folder-chooser">
-    <nav id="chooser-crumbs" class="crumbs" aria-label="Folder"></nav>
-    <ul id="chooser-folders" class="entries"></ul>
+    <h5-breadcrumbs id="chooser-crumbs" label="Folder"></h5-breadcrumbs>
+    <h5-entry-list id="chooser-folders" class="entries" label="Folders"></h5-entry-list>
     <p id="chooser-note" class="muted" aria-live="polite"></p>
     <h5-button slot="actions" id="chooser-cancel" variant="text" value="cancel">Cancel</h5-button>
     <h5-button slot="actions" id="chooser-choose" variant="tonal">Choose this folder</h5-button>
@@ -361,36 +363,36 @@
       <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
     </h5-icon-button>
     <div class="settings">
-      <nav aria-label="Sections">
-        <button type="button" class="item" data-settings-section="appearance" aria-current="true">
+      <h5-entry-list class="sections" label="Sections">
+        <h5-entry value="appearance" data-settings-section="appearance" current>
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11"/></svg>
           Appearance
-        </button>
-        <button type="button" class="item" data-settings-section="terminal" aria-current="false">
+        </h5-entry>
+        <h5-entry value="terminal" data-settings-section="terminal">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5 6.5 8 3 11.5M8.5 11.5H13"/></svg>
           Terminal
-        </button>
-        <button type="button" class="item" data-settings-section="claude" aria-current="false">
+        </h5-entry>
+        <h5-entry value="claude" data-settings-section="claude">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v11M3.2 5.2l9.6 5.6M12.8 5.2l-9.6 5.6"/></svg>
           Claude Code
-        </button>
-        <button type="button" class="item" data-settings-section="github" aria-current="false">
+        </h5-entry>
+        <h5-entry value="github" data-settings-section="github">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="4.5" cy="3.8" r="1.6"/><circle cx="4.5" cy="12.2" r="1.6"/><circle cx="11.5" cy="12.2" r="1.6"/><path d="M4.5 5.4v5.2M8 3.8h2a1.5 1.5 0 0 1 1.5 1.5v5.3"/></svg>
           GitHub
-        </button>
-        <button type="button" class="item" data-settings-section="git" aria-current="false">
+        </h5-entry>
+        <h5-entry value="git" data-settings-section="git">
           <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="2.5"/><path d="M1.5 8h4M10.5 8h4"/></svg>
           Git
-        </button>
-        <button type="button" class="item" data-settings-section="sources" aria-current="false">
+        </h5-entry>
+        <h5-entry value="sources" data-settings-section="sources">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7M5.2 6.8 8 9.6l2.8-2.8M2.5 10.5v3h11v-3"/></svg>
           Git sources
-        </button>
-        <button type="button" class="item" data-settings-section="telemetry" aria-current="false">
+        </h5-entry>
+        <h5-entry value="telemetry" data-settings-section="telemetry">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 13.5h11M4.5 11V8M8 11V3M11.5 11V6"/></svg>
           Telemetry
-        </button>
-      </nav>
+        </h5-entry>
+      </h5-entry-list>
       <div class="panes">
         <section id="settings-appearance" aria-labelledby="settings-appearance-title">
           <h3 id="settings-appearance-title">Appearance</h3>

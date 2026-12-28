@@ -12,7 +12,9 @@ use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
 
-use super::{FIRST, Fake, SECOND, Served, TWO, conversations, wait};
+use super::{
+    FIRST, Fake, SECOND, Served, TWO, conversations, wait, with_others, with_volumes_and_networks,
+};
 
 mod navigation;
 
@@ -308,7 +310,7 @@ fn line(n: usize, role: &str, text: &str) -> String {
 
 /// Opens the Workspace `alpha` and, in its chat, the menu of the conversations.
 const OPEN_CHAT: &str = r#"
-    document.querySelector('#workspaces [data-name="alpha"]').click();
+    document.querySelector('#workspaces [data-name="alpha"]').shadowRoot.querySelector('[part=main]').click();
     { const tabs = document.getElementById('tabs');
       const i = [...tabs.querySelectorAll(':scope > option')].findIndex((o) => o.value === 'claude');
       tabs.shadowRoot.querySelectorAll('[part~=tab]')[i].click(); }"#;
@@ -900,7 +902,10 @@ async fn rebuilt(
     let mut page = Page::open(&served, case).await?;
     let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
     page.until(&format!("{item} !== null")).await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('menu-button').click()")
@@ -935,7 +940,10 @@ async fn a_start_of_a_workspace_whose_label_names_a_profile_says_how_to_make_it_
     };
     let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
     page.until(&format!("{item} !== null")).await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('start-workspace').click()")
@@ -980,7 +988,10 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
     .await;
     let item = r##"document.querySelector('#workspaces [data-name="alpha"]')"##;
     page.until(&format!("{item} !== null")).await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('menu-button').click()")
@@ -998,7 +1009,10 @@ async fn a_start_again_names_the_old_containers_choice_and_a_rebuild_names_none(
     );
     page.until("document.getElementById('start-log').textContent.includes('kept')")
         .await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('start-workspace').click()")
@@ -1167,7 +1181,10 @@ async fn a_git_urls_host_ports_are_shown_with_one_button_at_a_new_start_and_at_s
     fake.set_state("ports", "exited");
     page.until(&format!("{item}.textContent.includes('exited')"))
         .await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('start-workspace').click()")
@@ -1211,7 +1228,10 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     // The shell the page opens runs in it, so the page asks about that too.
     page.run("window.asked = []; window.agrees = false; window.confirm = (text) => { asked.push(text); return agrees; }")
         .await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("!document.getElementById('workspace').hidden")
         .await;
     page.run("document.getElementById('menu-button').click()")
@@ -1964,7 +1984,7 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
         json!({ "width": 900, "height": 700, "deviceScaleFactor": 1, "mobile": false }),
     )
     .await;
-    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').click()"##)
+    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').shadowRoot.querySelector('[part=main]').click()"##)
         .await;
     page.until(&format!("{} === 240", width("details"))).await;
     assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
@@ -1972,7 +1992,7 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
 
 /// The controls the page draws itself, as it loads with a Workspace listed. Each control that moves
 /// to facet lowers it; none raises it.
-const OWN_CONTROLS: u64 = 14;
+const OWN_CONTROLS: u64 = 5;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own() {
@@ -2011,6 +2031,101 @@ async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own()
     );
 }
 
+// Verifies: ARC-web-ui-controls-from-facet API-foreign-containers-started-stopped-removed
+#[tokio::test(flavor = "multi_thread")]
+async fn the_containers_of_a_compose_project_are_a_group_of_facets_list_that_records_its_fold() {
+    let (home, _, claude) = conversations("page-container-groups");
+    let fake = with_others();
+    for c in fake.others.lock().unwrap().iter_mut() {
+        if c.name == "db" || c.name == "old" {
+            c.labels
+                .insert("com.docker.compose.project".into(), "shop".into());
+        }
+    }
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "container-groups").await else {
+        return;
+    };
+    let group = "document.querySelector('#containers h5-entry-group[data-project=shop]')";
+    page.until(&format!("{group} !== null")).await;
+    // The project's containers are facet's entries in its group, the count of those running beside
+    // its name.
+    assert_eq!(
+        page.ask(&format!(
+            "[[...{group}.querySelectorAll('h5-entry')].map((e) => e.value), \
+              {group}.querySelector('[slot=count]').textContent]"
+        ))
+        .await,
+        Ok(json!([["id-db", "id-old"], "1/2 running"]))
+    );
+    // An entry's action shows its container, and the entry is current.
+    let db = "document.querySelector('#containers h5-entry[value=id-db]')";
+    page.run(&format!(
+        "{db}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
+    page.until(&format!(
+        "{db}.current === true && !document.getElementById('container').hidden"
+    ))
+    .await;
+    // Folded, the group marks that it holds the container shown, and the fold is kept.
+    let heading = format!("{group}.shadowRoot.querySelector('[part~=heading]')");
+    page.run(&format!("{heading}.click()")).await;
+    page.until(&format!(
+        "{heading}.getAttribute('part') === 'heading current'"
+    ))
+    .await;
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.folded')).includes('shop')")
+            .await,
+        Ok(json!(true))
+    );
+    page.run(&format!("{heading}.click()")).await;
+    page.until("!JSON.parse(localStorage.getItem('brood.folded')).includes('shop')")
+        .await;
+}
+
+// Verifies: ARC-web-ui-controls-from-facet API-volumes-networks-watched-read-only
+#[tokio::test(flavor = "multi_thread")]
+async fn the_containers_that_use_a_volume_are_facets_entries_and_brood_s_own_are_named() {
+    let (home, _, claude) = conversations("page-volume-users");
+    let served = Served::start_at(with_volumes_and_networks(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "volume-users").await else {
+        return;
+    };
+    let volume = |name: &str| format!("document.querySelector('#volumes h5-entry[value={name}]')");
+    let open = |name: &str| {
+        format!(
+            "{}.shadowRoot.querySelector('[part=main]').click()",
+            volume(name)
+        )
+    };
+    let users = "[[...document.querySelectorAll('#object-users h5-entry')].map((e) => e.value), \
+                 document.getElementById('object-brood-users').textContent, \
+                 document.getElementById('no-object-users').hidden]";
+    page.until(&format!("{} !== null", volume("dc-projects")))
+        .await;
+    // Brood's own helper opens nothing, so it is named beside its tag.
+    page.run(&open("dc-projects")).await;
+    page.until("document.getElementById('object-title').textContent === 'dc-projects'")
+        .await;
+    assert_eq!(
+        page.ask(users).await,
+        Ok(json!([[], "brood-cloneBrood", true]))
+    );
+    // Another's container is facet's entry, whose action shows it.
+    page.run(&open("shop_data")).await;
+    page.until("document.getElementById('object-title').textContent === 'shop_data'")
+        .await;
+    assert_eq!(page.ask(users).await, Ok(json!([["id-db"], "", true])));
+    page.run(
+        "document.querySelector('#object-users h5-entry').shadowRoot.querySelector('[part=main]').click()",
+    )
+    .await;
+    page.until("!document.getElementById('container').hidden && document.querySelector('#containers h5-entry[value=id-db]').current")
+        .await;
+}
+
 /// Chooses `value` in facet's menu `menu`, which is open: a click on the item that stands for its
 /// `<option>`.
 fn choose(menu: &str, value: &str) -> String {
@@ -2039,7 +2154,9 @@ async fn a_locked_workspace_keeps_its_tabs_and_a_running_one_shows_each() {
         return;
     };
     let pick = |name: &str| {
-        format!(r##"document.querySelector('#workspaces [data-name="{name}"]').click()"##)
+        format!(
+            r##"document.querySelector('#workspaces [data-name="{name}"]').shadowRoot.querySelector('[part=main]').click()"##
+        )
     };
     let shown = "['terminal', 'claude', 'files', 'run']\
                  .filter((t) => !document.getElementById(`tab-${t}`).hidden).join()";
@@ -2069,7 +2186,7 @@ async fn a_locked_workspace_keeps_its_tabs_and_a_running_one_shows_each() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_tools_of_a_session_and_of_a_task_are_facets_icon_buttons() {
+async fn the_lists_and_tools_of_a_workspaces_tabs_are_facets() {
     //! Verifies: ARC-web-ui-controls-from-facet
     let folder = std::env::temp_dir().join(format!("brood-page-run-tools-{}", std::process::id()));
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -2095,7 +2212,7 @@ async fn the_tools_of_a_session_and_of_a_task_are_facets_icon_buttons() {
     };
     page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
         .await;
-    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').click()"##)
+    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').shadowRoot.querySelector('[part=main]').click()"##)
         .await;
     // The shell the page opens is a Session with its tools.
     page.until("document.querySelectorAll('#session-list .tool').length === 3")
@@ -2116,6 +2233,29 @@ async fn the_tools_of_a_session_and_of_a_task_are_facets_icon_buttons() {
             "h5-icon-button"
         ]))
     );
+    // The task is facet's entry, and its action shows it.
+    let task = "document.querySelector('#run-tasks h5-entry')";
+    page.run(&format!(
+        "{task}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
+    page.until(&format!(
+        "{task}.current === true && document.getElementById('run-title').textContent === 'hello'"
+    ))
+    .await;
+    // The files are facet's entries; a folder's action lists it.
+    page.run(&tab("files")).await;
+    let folder = "[...document.querySelectorAll('#entries h5-entry')].find((e) => e.textContent === '.vscode/')";
+    page.until(&format!("{folder} !== undefined")).await;
+    page.run(&format!(
+        "{folder}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
+    page.until(
+        "[...document.querySelectorAll('#entries h5-entry')].some((e) => e.value.endsWith('/.vscode/tasks.json')) \
+         && document.getElementById('crumbs').textContent.endsWith('.vscode')",
+    )
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2130,7 +2270,9 @@ async fn the_menu_of_a_workspace_offers_what_its_state_allows_however_it_opens()
     let offers =
         "['start-workspace', 'stop-workspace'].map((id) => document.getElementById(id).disabled)";
     let pick = |name: &str| {
-        format!(r##"document.querySelector('#workspaces [data-name="{name}"]').click()"##)
+        format!(
+            r##"document.querySelector('#workspaces [data-name="{name}"]').shadowRoot.querySelector('[part=main]').click()"##
+        )
     };
     page.until(r##"document.querySelector('#workspaces [data-name="beta"]') !== null"##)
         .await;
@@ -2921,7 +3063,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     .await;
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+    page.run("document.querySelector('[data-settings-section=telemetry]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let rows = |of: &str| {
         format!(
@@ -2979,7 +3121,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     .await;
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+    page.run("document.querySelector('[data-settings-section=telemetry]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     page.until(&format!(
         "!{fixed} && document.getElementById('export-follows').hidden"
@@ -3048,7 +3190,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     // A few options stand side by side, as facet's segmented button: the arrow keys choose the
     // next one, as in a group of radio buttons.
-    page.run("document.querySelector('[data-settings-section=telemetry]').click()")
+    page.run("document.querySelector('[data-settings-section=telemetry]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     // A setting of the host takes a change only once the API answered it.
     let protocol = "[data-host-setting=\"telemetry.protocol\"]";
@@ -3061,7 +3203,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     kept("telemetry.protocol", json!("grpc")).await;
 
     // Each login is a switch of its own, and no section offers a profile.
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let offered = "document.querySelector('#settings [data-add-profile], #settings [data-login-source]') === null \
                    && ['claude', 'github'].every((s) => \
@@ -3081,7 +3223,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     page.run(&switch("claude", false)).await;
     kept("logins.claude", json!("off")).await;
     // The section of GitHub offers `logins.gh` as a choice of three, and leaves `logins.claude`.
-    page.run("document.querySelector('[data-settings-section=github]').click()")
+    page.run("document.querySelector('[data-settings-section=github]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let gh = "[data-host-setting=\"logins.gh\"]";
     assert_eq!(
@@ -3098,7 +3240,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     press(&mut page, "ArrowRight").await;
     kept("logins.gh", json!("off")).await;
     kept("logins.claude", json!("off")).await;
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     page.run(&switch("claude", true)).await;
     kept("logins.claude", Value::Null).await;
@@ -3131,7 +3273,7 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     // A trusted source gives each program its own login, once the user confirms it.
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=sources]').click()")
+    page.run("document.querySelector('[data-settings-section=sources]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     // A new entry presets gh's login by its host: given for github.com alone.
     let preset = |source: &str| {
@@ -3300,7 +3442,7 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
     // The reading of the opened dialog has answered before the test holds any.
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     page.until("answered === 1").await;
     page.run("answered = 0; holding = true").await;
@@ -3324,7 +3466,7 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
         .await;
 
     // The same for a choice of segments: the second value picked holds.
-    page.run("document.querySelector('[data-settings-section=github]').click()")
+    page.run("document.querySelector('[data-settings-section=github]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let gh = "document.querySelector('[data-host-setting=\"logins.gh\"]')";
     let picked = format!("{gh}.value");
@@ -3345,7 +3487,7 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
         .await;
 
     // A change refused: the control shows what the API holds, and why.
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let field = "document.querySelector('[data-host-setting=\"claude.dataFolder\"]')";
     page.run(&format!(
@@ -3397,7 +3539,7 @@ async fn a_reading_of_the_settings_leaves_a_field_the_user_is_typing_in() {
     .await;
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     page.until("answered === 1").await;
     page.run("answered = 0; holding = true").await;
@@ -3518,7 +3660,7 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
         .await,
         Ok(json!(true))
     );
-    page.run("document.querySelector('[data-settings-section=git]').click()")
+    page.run("document.querySelector('[data-settings-section=git]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     // The section says that a change reaches a Workspace at its next start
     // (SEC-git-config-in-a-volume §18).
@@ -3743,7 +3885,7 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
     .await;
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=sources]').click()")
+    page.run("document.querySelector('[data-settings-section=sources]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let field = "document.querySelector('[data-host-setting=\"start.cloneInto\"]')";
     page.until(&format!("!{field}.disabled")).await;
@@ -3759,6 +3901,33 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
          document.getElementById('chooser-crumbs').textContent.endsWith('clones')",
     )
     .await;
+    // The path is facet's breadcrumbs; its part before the last lists the folder above, and the
+    // folder's entry leads back.
+    let parent = into.parent().unwrap().display().to_string();
+    assert_eq!(
+        page.ask(
+            "[...document.getElementById('chooser-crumbs').querySelectorAll('option')].at(-2).value"
+        )
+        .await,
+        Ok(json!(parent))
+    );
+    page.run(
+        "[...document.getElementById('chooser-crumbs').shadowRoot\
+           .querySelectorAll('button[part~=part]')].at(-1).click()",
+    )
+    .await;
+    page.until(&format!(
+        "[...document.getElementById('chooser-crumbs').querySelectorAll('option')].at(-1).value \
+         === {parent:?}"
+    ))
+    .await;
+    page.run(
+        "[...document.querySelectorAll('#chooser-folders h5-entry')]\
+           .find((e) => e.textContent === 'clones/').shadowRoot.querySelector('[part=main]').click()",
+    )
+    .await;
+    page.until("document.getElementById('chooser-crumbs').textContent.endsWith('clones')")
+        .await;
     // A folder without folders gives the focus to the choice of it.
     page.until("document.activeElement?.id === 'chooser-choose'")
         .await;
@@ -3824,7 +3993,7 @@ async fn the_settings_show_each_topic_in_a_section_of_its_own_with_only_its_keys
         .unwrap();
     assert_eq!(shown, expected);
     // The section of GitHub says what it gives.
-    page.run("document.querySelector('[data-settings-section=github]').click()")
+    page.run("document.querySelector('[data-settings-section=github]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let scope = page
         .ask("document.getElementById('settings-github-scope').textContent")
@@ -3836,7 +4005,7 @@ async fn the_settings_show_each_topic_in_a_section_of_its_own_with_only_its_keys
         "{scope}"
     );
     // The data folder of Claude Code is set in its section.
-    page.run("document.querySelector('[data-settings-section=claude]').click()")
+    page.run("document.querySelector('[data-settings-section=claude]').shadowRoot.querySelector('[part=main]').click()")
         .await;
     let folder = home.join("claude-data").display().to_string();
     page.run(&format!(
@@ -4281,8 +4450,10 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
     for (name, keep) in [("alpha", true), ("beta", false)] {
         let item = format!(r##"document.querySelector('#workspaces [data-name="{name}"]')"##);
         page.until(&format!("{item} !== null")).await;
-        page.run(&format!("{item}.click()")).await;
-        // The list is drawn anew as a Workspace goes, which can take a click on the old item.
+        page.run(&format!(
+            "{item}.shadowRoot.querySelector('[part=main]').click()"
+        ))
+        .await;
         page.until(&format!(
             "document.getElementById('title').textContent === '{name}'"
         ))
@@ -4308,8 +4479,18 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
             page.run("document.getElementById('remove-keep').click()")
                 .await;
         }
+        // facet's dialog closes on the `close` event of its `<dialog>`, which comes a few
+        // milliseconds after the closing and would close the dialog opened again for the next
+        // Workspace before then. The test waits for it.
+        page.run(
+            "window.removeClosed = false; \
+             document.getElementById('remove').shadowRoot.querySelector('dialog') \
+               .addEventListener('close', () => { window.removeClosed = true; }, { once: true })",
+        )
+        .await;
         page.run("document.getElementById('remove-go').click()")
             .await;
+        page.until("window.removeClosed").await;
         // The folder goes after the container, and its record after the folder, so the test
         // waits for all three.
         let record = data.join(format!("{name}.brood-source"));
@@ -4324,7 +4505,10 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
     // A container without the label has no folder to ask about.
     let item = r##"document.querySelector('#workspaces [data-name="gamma"]')"##;
     page.until(&format!("{item} !== null")).await;
-    page.run(&format!("{item}.click()")).await;
+    page.run(&format!(
+        "{item}.shadowRoot.querySelector('[part=main]').click()"
+    ))
+    .await;
     page.until("document.getElementById('title').textContent === 'gamma'")
         .await;
     page.run("document.getElementById('menu-button').click()")

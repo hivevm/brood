@@ -1,6 +1,6 @@
 # ARC-web-ui-controls-from-facet: The controls of the web UI come from facet, hivevm's design system, in its design Compact
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2026-12-28
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-api/web/`, `crates/brood-api/build.rs`, every control of the web UI
@@ -35,8 +35,8 @@ and chose there:
 
 The pilot rebuilt the settings dialog on facet v0.1.0-rc.1 and found five gaps, which facet closed
 in v0.1.0-rc.2 (its issues #22 to #26, ADRs 026 to 029). The page tests pass on it and on
-v0.1.0-rc.5, and screenshots of each section on v0.1.0-rc.4, before and after, showed the
-differences the maintainer accepted.
+v0.1.0, facet's first release that is no pre-release. Screenshots of each section on
+v0.1.0-rc.4, before and after, showed the differences the maintainer accepted.
 
 ## Decision
 
@@ -45,8 +45,8 @@ browser bundle.
 
 1. **Controls.** A control of the web UI must be a component of facet, where facet has one for it.
    - A control is what a user operates.
-   - Buttons, icon buttons, switches, checkboxes, fields, selects, segmented buttons, and menus are
-     controls.
+   - Buttons, icon buttons, switches, checkboxes, fields, selects, segmented buttons, menus, the
+     entries of a list to open, and breadcrumbs are controls.
    - This holds in every part of the page, the sidebar and the chat included.
    - A part or control facet has no component for stays Brood's own, such as the terminal or
      markdown. A control of facet's kind inside such a part is facet's.
@@ -102,7 +102,7 @@ None.
 
 ## Sources / Prior art
 
-- facet, its README and its ADRs 019 to 035, at tag v0.1.0-rc.5 —
+- facet, its README and its ADRs 019 to 036, at tag v0.1.0 —
   <https://github.com/hivevm/facet>.
 - facet's ADR 022, the browser bundle and the typeface, and ADR 027, the name and the
   description from the page.
@@ -129,11 +129,12 @@ None.
   waits for facet's update of a component.
 - Negative / trade-offs: Compact sets a field's label above it, which makes a form longer than a
   row with the label beside it.
-- Follow-ups: the acceptance of this decision once facet publishes a release that is no
-  pre-release, and Brood vendors it; until then Brood vendors facet's latest pre-release.
-- Follow-ups: the moving of the settings' navigation (facet's #39), the composer's text area
-  (#44), the chat's menus (#41), the lists of entries to open (#47), and the path of folders
-  (#48), once facet has what they need.
+- Follow-ups: the moving of the composer's text area (facet's #44) and the chat's menus (#41),
+  once facet has what they need.
+- Follow-ups: the moving of the headings beside a preview to facet's entry list, once a list of
+  facet can be one stop of the Tab key.
+- Follow-ups: facet's #39, a navigation of sections with icons, is withdrawn or taken up. The
+  sections of the settings are an entry list with an icon in each entry's title until then.
 - Follow-ups: a check with screen readers, which facet keeps as an issue of its own.
 
 ## Enforcement

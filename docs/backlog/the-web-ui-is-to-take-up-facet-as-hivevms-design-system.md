@@ -150,24 +150,33 @@ colours of facet's theme.
     composer's send is a filled `h5-icon-button`, and Remote is a toggle `h5-button`. A stop
     destroys nothing and takes no tone; the Stop of *Run* keeps its red icon. 14 of the page's own
     controls are left.
-  - Next: a release of facet that is no pre-release.
-- Brood's own, as read in v0.1.0-rc.5 on 2026-12-28: the parts facet has no component for. Each
-  takes facet's colour roles, and each moves once facet gains a component for it. On 2026-12-28
-  the maintainer decided which of those still without an issue go to facet: the lists of entries
-  to open and the path of folders. The others need none.
-  - A navigation set vertically with icons: the sections of the settings. `h5-tabs` runs in a row
-    without icons, and `h5-list` is a listbox for a value. Asked of facet as issue #39, posted on
-    2026-12-28.
-  - Lists of entries to open, with a state and figures beside each name: the Workspaces,
-    containers, volumes, and networks of the sidebar, the launches and tasks of *Run*, the
-    containers that use a volume or a network, and the headings beside a preview. `h5-list`
-    chooses a value and shows text with a second line only. Asked of facet as issue #47, posted on
-    2026-12-28.
+  - #47 and #48 closed on 2026-12-28 by facet's ADR 036, released in v0.1.0-rc.6:
+    `h5-entry-list`, a list of entries to open with a tag, a second line, figures, and actions,
+    and `h5-breadcrumbs`. Taking up rc.6 found three gaps, posted the same day: #51, a folded
+    path that still overflows its row; #52, a group of entries that folds, with a count; #53, the
+    levels of the headings of a document and the place read now. All three closed in
+    v0.1.0-rc.7 the same day.
+  - facet released v0.1.0, its first release that is no pre-release, on 2026-12-28. It is rc.7
+    with a new version and new names of its chunks. Brood moved to it the same day. The lists of
+    the sidebar, of *Run*, of *Files*, of the folder chooser, and the sections of the settings
+    became `h5-entry-list`, and the paths of folders `h5-breadcrumbs`. A Compose project is a
+    group that folds, its count beside its name, and its fold is kept as before. The sections of
+    the settings, asked of facet as #39, are an entry list with an icon before each name; #39
+    is still open. The containers that use a volume or a network are entries that open their
+    container, and Brood's own among them are named beneath. 5 of the page's own controls are
+    left.
+- Brood's own, as read in v0.1.0 on 2026-12-28: the parts facet has no component for. Each takes
+  facet's colour roles, and each moves once facet gains a component for it. On 2026-12-28 the
+  maintainer decided which of those still without an issue go to facet: the lists of entries to
+  open and the path of folders, both now facet's. The others need none.
+  - The headings beside a preview: a rail of strokes that opens to their texts under the pointer
+    or the focus, which Tab reaches at the heading read now alone. `h5-entry-list` has the levels
+    and `current="location"` (#53), but it shows each entry in full, and Tab reaches every entry.
+    facet named one stop of the Tab key as an issue of its own; Brood needs it, and asks for it
+    as an issue (ARC-web-ui-controls-from-facet §1), once the maintainer approves its draft.
+  - The Sessions beside a Workspace: each a command with its tools, and nothing to open by its
+    name. Its tools are facet's icon buttons.
   - Sections that fold with a heading and a count: the sidebar's `<details>`.
-  - A path of folders to go back along: the crumbs of *Files* and of the folder chooser. Asked of
-    facet as issue #48, posted on 2026-12-28.
-  - The folders and files to open in *Files* and in the folder chooser, level by level. `h5-tree`
-    shows the levels at once, which is another way of moving.
   - Meters of CPU, memory, and disk. `h5-progress` shows how much of a task is done, not a level.
   - The composer: a text area that grows, and the commands offered under it as one types `/`.
     `h5-area-text` grows too, but shows no text where it is empty, which the composer needs for
@@ -187,7 +196,7 @@ colours of facet's theme.
   - The terminal, and the logs and outputs as text.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
-- facet: v0.1.0-rc.5, a pre-release of 2026-12-28.
+- facet: v0.1.0, its first release that is no pre-release, of 2026-12-28.
 
 **Where:** `crates/brood-api/web/`;
 [API-ui-through-local-http-api §6](../adr/API-ui-through-local-http-api.md); `docs/CONVENTIONS.md`,

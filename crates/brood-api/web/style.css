@@ -128,22 +128,6 @@ h1 {
 #sidebar h1 { display: flex; align-items: center; gap: 0.45rem; }
 #sidebar h1 img { width: 1.6rem; height: 1.6rem; }
 
-.item, #workspaces button, .engine button {
-  all: unset;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  width: 100%;
-  padding: 0.45rem 0.6rem;
-  border-radius: 0.5rem;
-  cursor: pointer;
-}
-
-.item:hover, .item:focus-visible, .item[aria-current="true"],
-#workspaces button:hover, #workspaces button:focus-visible,
-.engine button:hover, .engine button:focus-visible { background: var(--hover); }
-
 /* Each section is a card, whose border shows where it starts and ends. It folds on a click on its
    head, which stays at the top while its list scrolls. */
 .section {
@@ -171,13 +155,13 @@ h1 {
 .section > summary:hover { background: var(--hover); }
 .section > summary:focus-visible { outline: 2px solid var(--muted); outline-offset: -2px; }
 /* A folded section marks that it holds the entry shown. */
-.section:not([open]):has([aria-current="true"]) > summary { background: var(--selected); }
+.section:not([open]):has(h5-entry[current]) > summary { background: var(--selected); }
 .section h2 { margin: 0; font-size: 0.9rem; font-weight: 600; }
 .section > summary .count { margin-left: auto; font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* The arrow of what folds, a section or a Compose project: right while folded, down while open. */
-.section > summary::-webkit-details-marker, .engine .project summary::-webkit-details-marker { display: none; }
-.section > summary::before, .engine .project summary::before {
+.section > summary::-webkit-details-marker { display: none; }
+.section > summary::before {
   content: "";
   flex: none;
   width: 0.4rem;
@@ -187,13 +171,10 @@ h1 {
   border-width: 0 1.4px 1.4px 0;
   transform: rotate(-45deg);
 }
-.section[open] > summary::before, .engine .project[open] summary::before { transform: translateY(-0.1rem) rotate(45deg); }
+.section[open] > summary::before { transform: translateY(-0.1rem) rotate(45deg); }
 
 #workspaces, .engine { padding: 0.25rem; }
 #workspaces:empty, .engine:empty { display: none; }
-#workspaces li, .engine li { margin-bottom: 0.1rem; }
-#workspaces button, .engine button { display: block; }
-#workspaces button[aria-current="true"], .engine button[aria-current="true"] { background: var(--selected); }
 
 .name { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .name > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -218,10 +199,7 @@ span.state::before {
 span.state.running { color: var(--running); }
 span.state.running::before { background: currentColor; }
 
-#workspaces .usage, .engine .usage { margin-top: 0.1rem; }
-/* The engine's name of a container that is listed under the name of its project. */
-.own-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--muted); }
-#containers .usage { display: grid; gap: 0.15rem; }
+#containers .usage { display: grid; gap: 0.15rem; white-space: normal; }
 #containers .usage:empty { display: none; }
 .mini { display: grid; grid-template-columns: 2rem 1fr 4.5rem; align-items: center; gap: 0.4rem; }
 .mini span:last-child { text-align: right; }
@@ -322,9 +300,8 @@ main {
   /* Below the dialog's headline and inside its frame, which leaves 7 rem of the window. */
   height: min(32rem, calc(100dvh - 7rem));
 }
-.settings > nav { grid-area: nav; padding: 0.6rem; border-right: 1px solid var(--line); overflow-y: auto; }
-.settings > nav .item { margin-bottom: 0.1rem; }
-.settings > nav .item[aria-current="true"] { background: var(--selected); }
+.settings > .sections { grid-area: nav; padding: 0.6rem; border-right: 1px solid var(--line); overflow-y: auto; }
+.settings > .sections svg { width: 1rem; height: 1rem; margin-inline-end: 0.5rem; vertical-align: -0.2rem; }
 .settings > .panes { grid-area: panes; padding: 1rem; overflow-y: auto; }
 .settings > footer { grid-area: foot; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.6rem 1rem; border-top: 1px solid var(--line); }
 .settings h3 { margin: 0 0 0.4rem; font-size: 0.95rem; font-weight: 600; }
@@ -771,29 +748,15 @@ button.file:hover { text-decoration: underline; }
 #process-out { flex: 1; min-height: 0; }
 #process-out .stderr { color: var(--danger); }
 
-.crumbs { font-size: 0.85rem; }
-.crumbs button { padding: 0.1rem 0.4rem; margin-right: 0.15rem; }
-
 .files { display: grid; grid-template-columns: minmax(12rem, 18rem) 1fr; gap: 0.75rem; flex: 1; min-height: 0; }
 .entries { overflow-y: auto; padding: 0.3rem; border: 1px solid var(--line); border-radius: var(--radius); }
-.entries button { all: unset; box-sizing: border-box; display: flex; justify-content: space-between; width: 100%; padding: 0.3rem 0.5rem; border-radius: 0.4rem; cursor: pointer; font-size: 0.85rem; }
-.entries button:hover, .entries button:focus-visible { background: var(--hover); }
-.entries .size { color: var(--muted); }
 
 .runs { display: grid; grid-template-columns: minmax(12rem, 17rem) minmax(0, 1fr); gap: 1rem; flex: 1; min-height: 0; }
 .run-lists { overflow-y: auto; }
-.run-lists h2 { font-size: 0.85rem; font-weight: 500; margin: 0.4rem 0; color: var(--muted); }
-.run-lists ul { margin-bottom: 1rem; }
+.run-lists h5-entry-list { margin-bottom: 1rem; }
 .run-lists #run-status { margin-bottom: 0.6rem; overflow-wrap: anywhere; }
-.run { display: flex; align-items: center; gap: 0.2rem; padding-right: 0.3rem; border-radius: 0.5rem; }
-.run:hover, .run:focus-within { background: var(--hover); }
-.run.shown { background: var(--selected); }
-.run .name { all: unset; box-sizing: border-box; flex: 1; min-width: 0; padding: 0.35rem 0.5rem; cursor: pointer; }
-.run .name:focus-visible { outline: 2px solid var(--muted); border-radius: 0.5rem; }
-.run .name span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.9rem; }
-.run .name small { display: block; font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.run .name small.failed { color: var(--danger); }
-.run .name small.live { color: var(--running); }
+.run .failed { color: var(--danger); }
+.run .live { color: var(--running); }
 .run-tools { display: flex; flex: none; gap: 0.1rem; }
 /* facet's icon button colours its container; the icon in its slot is the page's own and takes the
    colour of what it does. */
@@ -951,34 +914,12 @@ button.file:hover { text-decoration: underline; }
 #container-logs { flex: 1; min-height: 8rem; }
 #container-logs .stderr { color: var(--danger); }
 
-/* A Compose project in the list of containers: its name, how many of its containers run, and
-   its containers, folded on a click. */
-
-.engine .project summary {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.35rem 0.6rem;
-  border-radius: 0.5rem;
-  font-size: 0.85rem;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.engine .project summary:hover { background: var(--hover); }
-.engine .project summary .muted { font-weight: 400; font-size: 0.75rem; }
-.engine .project summary > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.engine .project.holds-current:not([open]) summary { background: var(--selected); }
-.engine .project ul { margin: 0.1rem 0 0.3rem 0.6rem; padding-left: 0.4rem; border-left: 1px solid var(--line); }
-
 /* A volume or network shown in the middle. */
 #object { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #object[hidden] { display: none; }
 #object-facts { display: grid; grid-template-columns: auto 1fr; gap: 0.3rem 1rem; margin: 0; font-size: 0.9rem; }
 #object-facts dt { color: var(--muted); }
 #object-facts dd { margin: 0; overflow-wrap: anywhere; }
-#object-users { margin: 0; padding-left: 1.1rem; font-size: 0.9rem; }
-#object-users li { margin: 0.15rem 0; }
-button.link { all: unset; cursor: pointer; color: var(--accent, inherit); text-decoration: underline; }
-button.link:focus-visible { outline: 2px solid currentColor; }
+.brood-users { display: flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.4rem; margin: 0.3rem 0 0; padding: 0 0.5rem; font-size: 0.85rem; }
+.brood-users[hidden] { display: none; }
 .name .usage { margin-top: 0; flex: none; }
