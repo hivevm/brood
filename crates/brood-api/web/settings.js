@@ -14,6 +14,7 @@ import "/vendor/facet/segmented-button.js";
 import "/vendor/facet/select.js";
 import "/vendor/facet/switch.js";
 
+// index.html's head reads this key too, to set the scheme and the colours before the first paint.
 const KEY = "brood.settings";
 const DEFAULTS = {
   theme: "system", colors: "baseline", terminalSize: 14, terminalBlink: true, promptSuggestions: true,

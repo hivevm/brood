@@ -3323,6 +3323,41 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn the_scheme_and_colours_kept_hold_before_the_settings_module_runs() {
+    let (home, _, claude) = conversations("page-colours-first");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "colours-first").await else {
+        return;
+    };
+    page.until("document.readyState === 'complete'").await;
+    page.run(
+        "localStorage.setItem('brood.settings', JSON.stringify({ theme: 'dark', colors: 'cobalt' }))",
+    )
+    .await;
+    // Without the module of the settings, what the page shows comes from its head alone.
+    page.call("Network.enable", json!({})).await;
+    page.call(
+        "Network.setBlockedURLs",
+        json!({ "urls": ["*/settings.js"] }),
+    )
+    .await;
+    page.reload().await;
+    // The module did not run: app.js imports it, so none of facet's components is defined.
+    assert_eq!(
+        page.ask("customElements.get('h5-switch') === undefined")
+            .await,
+        Ok(json!(true))
+    );
+    assert_eq!(
+        page.ask(
+            "[document.documentElement.dataset.theme, document.documentElement.dataset.h5Theme]"
+        )
+        .await,
+        Ok(json!(["dark", "cobalt"]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn the_colours_are_a_preset_of_facet_kept_in_the_browser() {
     //! Verifies: ARC-web-ui-controls-from-facet
     let (home, _, claude) = conversations("page-colours");

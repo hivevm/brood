@@ -9,6 +9,16 @@
   <link rel="stylesheet" href="/vendor/facet/theme.css">
   <link rel="stylesheet" href="/vendor/facet/themes.css">
   <link rel="stylesheet" href="/style.css">
+  <script>
+    // The scheme and the colours chosen in the settings, set before the page is first drawn: a
+    // classic script, since a module runs only after it. A content security policy has to allow
+    // it. A value no style sheet names leaves the default; settings.js corrects it once it runs.
+    try {
+      const kept = JSON.parse(localStorage.getItem("brood.settings")) ?? {};
+      if (typeof kept.theme === "string") document.documentElement.dataset.theme = kept.theme;
+      if (typeof kept.colors === "string") document.documentElement.dataset.h5Theme = kept.colors;
+    } catch { /* Not ours: the defaults hold. */ }
+  </script>
 </head>
 <body>
   <aside id="sidebar">
