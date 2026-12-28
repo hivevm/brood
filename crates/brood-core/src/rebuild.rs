@@ -26,7 +26,7 @@ pub(crate) async fn rebuild<B: Backend>(
     no_cache: bool,
     progress: Progress<'_>,
 ) -> Result<Up, CoreError> {
-    let reader = Reader::default();
+    let reader = Reader::of(env);
     rebuild_reading(
         backend, name, host_user, env, request, no_cache, reader, progress,
     )
