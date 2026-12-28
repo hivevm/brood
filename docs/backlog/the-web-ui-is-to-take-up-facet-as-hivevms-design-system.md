@@ -9,29 +9,41 @@ blue accent #2f7de1. For Brood, it lacks:
 - a delivery without a build step, which
   [API-ui-through-local-http-api §6](../adr/API-ui-through-local-http-api.md) requires: one ES
   module per design with Lit inside, and tagged releases with checksums;
-- tokens for the typeface, the type sizes, the radii, and the density, which Compact holds as
-  fixed sizes in each component;
-- colour roles for a second accent and for status;
+- its own typeface: each design names one, Compact Inter, but ships no font file;
 - menus with submenus, checkable items, and icons;
 - an icon button that toggles.
 
 The sidebar, the chat, the composer, markdown, the code block, and the terminal stay Brood's own
-until a second project needs them. Small deviations from today's look are acceptable.
+until a second project needs them.
 
 **Decided:** on 2026-12-28 the maintainer chose:
 
+- The typeface, the type sizes, the radii, and the density are part of a design, and a project
+  does not change them; a project chooses only a theme's colours. The components of facet in
+  Brood take Compact's. Brood keeps Hanken Grotesk for the chat and its own components.
+- Each design ships its typeface under a licence that allows it, and nothing of facet loads a
+  file from another host: all of it can be hosted locally.
+- Where Brood's look differs from Compact today, such as its terracotta accent, the difference
+  goes to facet as a proposal for Compact's own defaults, not as a setting for Brood. Small
+  deviations from today's look are acceptable.
 - Until facet works with NUC, Brood's needs reach facet as issues in its repository, worded as
   general requirements and not as Brood's. Each issue is drafted with the maintainer and posted
   only once they approve it.
-- Lit comes inside facet's module.
+- Lit comes inside facet's browser bundle; facet's npm packages keep it outside, so that a
+  project shares one copy with facet.
 - Brood takes facet up once a release of facet meets these needs: first in a pilot with the
   settings dialog, with screenshots of the page tests before and after, then control by control.
 
 **State:** this entry holds what is known, and changes as the work goes on.
 
-- Issues in hivevm/facet: #9, a self-contained browser bundle for pages without a bundler,
-  posted on 2026-12-28. Lit stays outside facet's npm packages, so that a project shares one copy
-  with facet; the bundle carries it, and so has no runtime dependency.
+- Issues in hivevm/facet:
+  - #9, a self-contained browser bundle for pages without a bundler, posted on 2026-12-28, with
+    a comment that each design ships its typeface and that nothing of facet refers to a file
+    elsewhere.
+  - Next, to draft: Brood's differences from Compact as a proposal for Compact's defaults; menus
+    with submenus, checkable items, and icons; an icon button that toggles.
+- Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
+  accent with status colours, since these belong to the design.
 - facet: no release yet; read at commit 652a98b on 2026-12-28.
 
 **Where:** `crates/brood-api/web/`;
