@@ -6,13 +6,15 @@
   <title>Brood</title>
   <link rel="icon" type="image/svg+xml" href="/icon.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/vendor/facet/theme.css">
+  <link rel="stylesheet" href="/vendor/facet/themes.css">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <aside id="sidebar">
     <header>
       <h1><img src="/icon.svg" alt="">Brood</h1>
-      <span id="connection" class="pill" role="status" data-state="waiting">connecting</span>
+      <h5-tag id="connection" role="status" tone="warning" active>connecting</h5-tag>
     </header>
     <details class="section" data-section="workspaces" open>
       <summary><h2>Workspaces</h2><span id="count-workspaces" class="count"></span></summary>
@@ -38,25 +40,15 @@
       <p id="engine-cpus" class="usage" title="The CPUs the engine offers its containers; 100 % of CPU use is one of them" hidden></p>
       <div id="disks"></div>
       <p id="brood-usage" class="usage" title="What brood serve and the brood daemon use on this host"></p>
-      <button type="button" id="app-menu-button" class="item" popovertarget="app-menu">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>
-        <span>Menu</span>
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 9.5 8 6l3.5 3.5"/></svg>
-      </button>
-      <div id="app-menu" popover>
-        <button type="button" id="new" class="item">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-          New
-        </button>
-        <button type="button" id="open-settings" class="item" aria-haspopup="dialog">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><path d="M10 3.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM6 9.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/></svg>
-          Settings
-        </button>
-        <button type="button" id="open-about" class="item" aria-haspopup="dialog">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="M8 7.2v4M8 4.6v.1"/></svg>
-          About
-        </button>
-      </div>
+      <h5-menu id="app-menu">
+        <h5-button slot="trigger" id="app-menu-button" variant="text">
+          <svg slot="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/></svg>
+          Menu
+        </h5-button>
+        <option id="new" value="new"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>New</option>
+        <option id="open-settings" value="open-settings"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h6M12 5h2M2 11h2M8 11h6"/><path d="M10 3.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6zM6 9.2a1.8 1.8 0 1 1 0 3.6 1.8 1.8 0 0 1 0-3.6z"/></svg>Settings</option>
+        <option id="open-about" value="open-about"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" fill="none"/><path d="M8 7.2v4M8 4.6v.1"/></svg>About</option>
+      </h5-menu>
     </footer>
   </aside>
   <main>
@@ -64,42 +56,38 @@
     <section id="new-workspace" hidden>
       <form id="start" autocomplete="off">
         <h2>Start a Workspace</h2>
-        <label for="clone-from">Clone from (optional)</label>
-        <input id="clone-from" name="clone-from" placeholder="https://…/repo.git">
-        <label for="folder" id="folder-label">Project folder</label>
+        <!-- The form's controls are facet's; its fields take their examples as supporting text,
+             since facet's field shows no placeholder. -->
+        <h5-field-text id="clone-from" name="clone-from" label="Clone from (optional)" spellcheck="false" autocapitalize="none" supporting="A Git URL, such as https://…/repo.git"></h5-field-text>
         <div class="with-button">
-          <input id="folder" name="folder" placeholder="/home/me/src/app" aria-describedby="start-hint">
-          <button type="button" id="choose-folder" aria-haspopup="dialog">Choose…</button>
+          <h5-field-text id="folder" name="folder" label="Project folder" spellcheck="false" autocapitalize="none"></h5-field-text>
+          <h5-button id="choose-folder" aria-haspopup="dialog">Choose…</h5-button>
         </div>
-        <p id="start-hint" class="muted"></p>
         <fieldset id="start-programs">
           <legend>Install where the Workspace lacks it</legend>
-          <label class="toggle">GitHub CLI (gh) <input type="checkbox" role="switch" id="install-gh"></label>
-          <label class="toggle">Claude Code <input type="checkbox" role="switch" id="install-claude"></label>
+          <label class="toggle">GitHub CLI (gh) <h5-switch id="install-gh"></h5-switch></label>
+          <label class="toggle">Claude Code <h5-switch id="install-claude"></h5-switch></label>
         </fieldset>
         <div id="start-logins">
           <p id="logins-note" class="muted" aria-live="polite"></p>
-          <label class="toggle" id="start-gh-login-row" hidden>GitHub login of this host <input type="checkbox" role="switch" id="start-gh-login"></label>
-          <button type="button" id="change-logins" class="small" aria-haspopup="dialog">Change in the settings…</button>
+          <label class="toggle" id="start-gh-login-row" hidden>GitHub login of this host <h5-switch id="start-gh-login"></h5-switch></label>
+          <h5-button id="change-logins" variant="text" aria-haspopup="dialog">Change in the settings…</h5-button>
         </div>
-        <div id="start-git-row" class="setting">
-          <span>Git configuration</span>
-          <select id="start-git" aria-label="Git configuration of the new Workspace">
-            <option value="host">This host's</option>
-            <option value="none">None</option>
-          </select>
-        </div>
+        <h5-select id="start-git" label="Git configuration of the new Workspace">
+          <option value="host">This host's</option>
+          <option value="none">None</option>
+        </h5-select>
         <label class="toggle" title="Shares the chat with claude.ai and the Claude app as soon as the Workspace runs">
-          Open Claude Code with Remote Control <input type="checkbox" role="switch" id="start-remote">
+          Open Claude Code with Remote Control <h5-switch id="start-remote"></h5-switch>
         </label>
-        <div class="row"><button type="submit">Start</button></div>
+        <div class="row"><h5-button type="submit" variant="filled">Start</h5-button></div>
       </form>
     </section>
     <section id="starting" hidden>
       <header class="bar">
         <div class="heading">
           <strong id="start-title"></strong>
-          <span id="start-state" class="state"></span>
+          <h5-tag id="start-state" class="state"></h5-tag>
         </div>
         <span id="start-source" class="muted"></span>
       </header>
@@ -112,14 +100,14 @@
         <p id="start-command-changed" class="error" role="alert" hidden>The definition changed since you allowed
           its command, so nothing ran. This is the new one.</p>
         <pre id="start-command-text"></pre>
-        <button type="button" id="start-with-command">Run it on this host and start</button>
+        <h5-button id="start-with-command" variant="tonal">Run it on this host and start</h5-button>
       </fieldset>
       <fieldset id="start-access" hidden>
         <legend>What the definition reaches of this host</legend>
         <p class="muted">Read its devcontainer.json first. Nothing is checked, and nothing you check
           is remembered: it holds for the next start alone.</p>
         <div id="start-access-entries"></div>
-        <button type="button" id="start-with-access">Start with what is checked</button>
+        <h5-button id="start-with-access" variant="tonal">Start with what is checked</h5-button>
       </fieldset>
       <fieldset id="start-exposure" hidden>
         <legend>Where the definition exposes its ports</legend>
@@ -127,7 +115,7 @@
           this machine. Read its devcontainer.json first. The permission holds for the next
           start alone.</p>
         <p id="start-exposure-addresses"></p>
-        <button type="button" id="start-with-exposure">Expose them and start</button>
+        <h5-button id="start-with-exposure" variant="tonal">Expose them and start</h5-button>
       </fieldset>
       <fieldset id="start-host-ports" hidden>
         <legend>Which ports of this host the definition reaches</legend>
@@ -135,26 +123,26 @@
           the rights of whatever listens there. Brood refuses a port where the container engine answers.
           Read its devcontainer.json first. The permission holds for the next start alone.</p>
         <p id="start-host-ports-list"></p>
-        <button type="button" id="start-with-host-ports">Allow them and start</button>
+        <h5-button id="start-with-host-ports" variant="tonal">Allow them and start</h5-button>
       </fieldset>
       <div class="start-actions">
-        <button type="button" id="start-dismiss">Dismiss</button>
-        <button type="button" id="start-again">Start again</button>
-        <button type="button" id="start-settings" aria-haspopup="dialog">Change the logins in the settings…</button>
-        <button type="button" id="start-open" class="primary">Open the Workspace</button>
+        <h5-button id="start-dismiss">Dismiss</h5-button>
+        <h5-button id="start-again">Start again</h5-button>
+        <h5-button id="start-settings" aria-haspopup="dialog">Change the logins in the settings…</h5-button>
+        <h5-button id="start-open" variant="filled">Open the Workspace</h5-button>
       </div>
     </section>
     <section id="container" hidden>
       <header class="bar">
         <div class="heading">
           <strong id="container-title"></strong>
-          <span id="container-state" class="state"></span>
+          <h5-tag id="container-state" class="state"></h5-tag>
         </div>
         <div class="container-actions">
           <span class="muted">Brood did not start it</span>
-          <button type="button" id="container-start">Start</button>
-          <button type="button" id="container-stop">Stop</button>
-          <button type="button" id="container-remove" title="Its volumes stay">Remove</button>
+          <h5-button id="container-start">Start</h5-button>
+          <h5-button id="container-stop">Stop</h5-button>
+          <h5-button id="container-remove" title="Its volumes stay">Remove</h5-button>
         </div>
       </header>
       <div class="container-body">
@@ -172,7 +160,7 @@
               </div>
             </div>
             <section id="container-storage" class="storage">
-              <h2>Storage <button type="button" class="small">Measure</button></h2>
+              <h2>Storage <h5-button variant="text">Measure</h5-button></h2>
               <dl></dl>
               <p class="muted" aria-live="polite"></p>
             </section>
@@ -200,39 +188,39 @@
       <header class="bar">
         <div class="heading">
           <strong id="title"></strong>
-          <button type="button" id="menu-button" class="icon" title="More"
-            popovertarget="menu">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg>
-          </button>
-          <div id="menu" popover>
-            <button type="button" id="show-start" title="What its start reported">Show its start</button>
-            <button type="button" id="give-display" title="Create its container anew, with this host's display">Show its windows on this host…</button>
-            <button type="button" id="start-workspace" title="Start its container again">Start</button>
-            <button type="button" id="stop-workspace" title="Stop the container with all it runs; it stays">Stop</button>
-            <button type="button" id="rebuild-workspace" title="Replace the container with one of its devcontainer.json as it is now">Rebuild…</button>
-            <button type="button" id="remove-workspace" title="Remove the container; its source stays">Remove</button>
-          </div>
+          <h5-menu id="menu">
+            <h5-icon-button slot="trigger" id="menu-button" aria-label="More">
+              <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></svg>
+            </h5-icon-button>
+            <option id="show-start" value="show-start">Show its start</option>
+            <option id="give-display" value="give-display" data-supporting="Creates its container anew">Show its windows on this host…</option>
+            <option id="start-workspace" value="start-workspace">Start</option>
+            <option id="stop-workspace" value="stop-workspace">Stop</option>
+            <option id="rebuild-workspace" value="rebuild-workspace">Rebuild…</option>
+            <option id="remove-workspace" value="remove-workspace">Remove</option>
+          </h5-menu>
         </div>
-        <button type="button" id="toggle-details" class="icon" title="Details" aria-controls="details"
-          aria-pressed="true">
+        <h5-icon-button id="toggle-details" toggle pressed title="Details" aria-label="Details" aria-controls="details">
           <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M10 3v10"/></svg>
-        </button>
+        </h5-icon-button>
       </header>
-      <nav role="tablist">
-        <button type="button" role="tab" data-tab="terminal" aria-selected="true">Terminal</button>
-        <button type="button" role="tab" data-tab="claude" aria-selected="false">Claude</button>
-        <button type="button" role="tab" data-tab="files" aria-selected="false">Files</button>
-        <button type="button" role="tab" data-tab="run" aria-selected="false">Run</button>
+      <div class="tabbar">
+        <h5-tabs id="tabs" label="Views of the Workspace" value="terminal">
+          <option value="terminal">Terminal</option>
+          <option value="claude">Claude</option>
+          <option value="files">Files</option>
+          <option value="run">Run</option>
+        </h5-tabs>
         <span id="status"></span>
-      </nav>
+      </div>
       <div id="locked-note" hidden>
         <p id="locked-text"></p>
-        <button type="button" id="locked-start">Start</button>
+        <h5-button id="locked-start" variant="tonal">Start</h5-button>
       </div>
       <div id="tab-terminal" class="tab">
         <div class="tools">
-          <button type="button" id="open-shell" title="Go back to the shell opened here, or start one">Shell</button>
-          <button type="button" id="new-shell" title="Start another shell; the one before runs on">New shell</button>
+          <h5-button id="open-shell" title="Go back to the shell opened here, or start one">Shell</h5-button>
+          <h5-button id="new-shell" title="Start another shell; the one before runs on">New shell</h5-button>
         </div>
         <div id="terminal"></div>
       </div>
@@ -248,9 +236,9 @@
           <ul id="attachments" class="attachments" aria-label="Attached files" hidden></ul>
           <div id="chat-state" role="status" hidden></div>
           <form id="prompt" class="composer">
-            <button type="button" id="attach" class="send attach" title="Add files or screenshots; pasting or dropping them works too" aria-label="Add files">
+            <h5-icon-button id="attach" title="Add files or screenshots; pasting or dropping them works too" aria-label="Add files">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10"/></svg>
-            </button>
+            </h5-icon-button>
             <input type="file" id="attach-input" multiple hidden>
             <textarea id="prompt-text" rows="1" placeholder="Ask Claude Code, / for commands…" aria-label="Prompt"
               aria-autocomplete="list" aria-controls="slash"></textarea>
@@ -272,25 +260,19 @@
         <section id="preview" hidden>
           <header>
             <span id="preview-name"></span>
-            <div id="preview-views" class="segments" role="radiogroup" aria-label="View">
-              <label title="Rendered">
-                <input type="radio" name="preview-view" value="rendered" aria-label="Rendered">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.6"/></svg>
-              </label>
-              <label title="Source">
-                <input type="radio" name="preview-view" value="source" aria-label="Source">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9 3.5l-2 9"/></svg>
-              </label>
-            </div>
-            <button type="button" id="preview-download" class="icon" title="Download" aria-label="Download">
+            <h5-segmented-button id="preview-views" aria-label="View" value="rendered">
+              <option value="rendered" label="Rendered"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 8S4 3.5 8 3.5 14.5 8 14.5 8 12 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.6"/></svg></option>
+              <option value="source" label="Source"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4.5 1.5 8 5 11.5M11 4.5 14.5 8 11 11.5M9 3.5l-2 9"/></svg></option>
+            </h5-segmented-button>
+            <h5-icon-button id="preview-download" title="Download" aria-label="Download">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v7.5M5 7l3 3 3-3M3 13.5h10"/></svg>
-            </button>
-            <button type="button" id="preview-copy" class="icon" title="Copy" aria-label="Copy">
+            </h5-icon-button>
+            <h5-icon-button id="preview-copy" title="Copy" aria-label="Copy">
               <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5v-2a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2"/></svg>
-            </button>
-            <button type="button" id="preview-close" class="icon" title="Close" aria-label="Close the preview">
+            </h5-icon-button>
+            <h5-icon-button id="preview-close" title="Close" aria-label="Close the preview">
               <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-            </button>
+            </h5-icon-button>
           </header>
           <div class="preview-main">
             <nav id="preview-outline" aria-label="Headings"><div></div></nav>
@@ -306,7 +288,7 @@
             <h2>Tasks</h2>
             <ul id="run-tasks"></ul>
             <p id="run-status"></p>
-            <button type="button" id="refresh-run" class="small" title="Read .vscode again">Refresh</button>
+            <h5-button id="refresh-run" variant="text" title="Read .vscode again">Refresh</h5-button>
           </nav>
           <section class="run-view" aria-labelledby="run-title">
             <header class="run-head">
@@ -316,7 +298,7 @@
             </header>
             <p id="run-display" class="run-note" hidden>
               <span>This program found no display: the Workspace was created without the host's.</span>
-              <button type="button" id="run-give-display" class="small">Show its windows on this host…</button>
+              <h5-button id="run-give-display">Show its windows on this host…</h5-button>
             </p>
             <pre id="run-out"></pre>
             <pre id="process-out"></pre>
@@ -332,64 +314,53 @@
       </div>
     </section>
   </main>
-  <dialog id="folder-chooser" aria-labelledby="chooser-title">
-    <h2 id="chooser-title"></h2>
+  <!-- The dialogs are facet's, and so are the controls in them; the rest of what they hold stays
+       the page's own. -->
+  <h5-dialog id="folder-chooser">
     <nav id="chooser-crumbs" class="crumbs" aria-label="Folder"></nav>
     <ul id="chooser-folders" class="entries"></ul>
     <p id="chooser-note" class="muted" aria-live="polite"></p>
-    <div class="row">
-      <button type="button" id="chooser-cancel">Cancel</button>
-      <button type="button" id="chooser-choose" class="primary">Choose this folder</button>
-    </div>
-  </dialog>
-  <dialog id="rebuild" aria-labelledby="rebuild-title">
-    <h2 id="rebuild-title"></h2>
+    <h5-button slot="actions" id="chooser-cancel" variant="text" value="cancel">Cancel</h5-button>
+    <h5-button slot="actions" id="chooser-choose" variant="tonal">Choose this folder</h5-button>
+  </h5-dialog>
+  <h5-dialog id="rebuild" alert>
     <p>The container is replaced with a new one of its devcontainer.json as it is now. Its Sessions
       end, and what was installed in it by hand goes. <span id="rebuild-source"></span> and the
       volumes stay.</p>
     <p id="rebuild-conversations"></p>
     <p class="muted">Where Brood refuses the devcontainer.json or the build fails, the container
       stays as it is.</p>
-    <label class="check"><input type="checkbox" id="rebuild-anew"> Build without the cache, from a
-      base image pulled again</label>
-    <div class="row">
-      <button type="button" id="rebuild-cancel">Cancel</button>
-      <button type="button" id="rebuild-go" class="primary">Rebuild</button>
-    </div>
-  </dialog>
-  <dialog id="remove" aria-labelledby="remove-title">
-    <h2 id="remove-title"></h2>
+    <label class="check"><h5-checkbox id="rebuild-anew"></h5-checkbox> Build without the cache, from
+      a base image pulled again</label>
+    <h5-button slot="actions" id="rebuild-cancel" variant="text" value="cancel" autofocus>Cancel</h5-button>
+    <h5-button slot="actions" id="rebuild-go" variant="tonal">Rebuild</h5-button>
+  </h5-dialog>
+  <h5-dialog id="remove" alert>
     <p>Its container goes with all it runs. <span id="remove-source"></span> stays, so that
       <code>brood up</code> brings it back.</p>
     <div id="remove-data">
       <p>Its conversations and memory of Claude Code lie in <code id="remove-folder"></code>.</p>
-      <label class="check"><input type="checkbox" id="remove-keep"> Keep them for a later
+      <label class="check"><h5-checkbox id="remove-keep"></h5-checkbox> Keep them for a later
         Workspace of the same source</label>
     </div>
-    <div class="row">
-      <button type="button" id="remove-cancel">Cancel</button>
-      <button type="button" id="remove-go" class="primary">Remove</button>
-    </div>
-  </dialog>
-  <dialog id="about" aria-labelledby="about-title">
-    <h2 id="about-title">About Brood</h2>
+    <h5-button slot="actions" id="remove-cancel" variant="text" value="cancel" autofocus>Cancel</h5-button>
+    <h5-button slot="actions" id="remove-go" variant="tonal">Remove</h5-button>
+  </h5-dialog>
+  <h5-dialog id="about" headline="About Brood">
     <p>Brood runs many Dev Containers side by side, one per piece of work, from local folders or Git
       URLs. It drives each one, and the coding agents inside it, from one CLI and this web UI.</p>
     <p>It is the agentic environment for <a href="https://github.com/hivevm/nuc" target="_blank"
       rel="noopener noreferrer">NUC</a>, and works with Dev Containers without NUC too.</p>
     <p id="about-version" class="muted" role="status"></p>
-    <div class="row">
-      <button type="button" id="about-close" autofocus>Close</button>
-    </div>
-  </dialog>
-  <dialog id="settings" aria-labelledby="settings-title">
+    <h5-button slot="actions" id="about-close" variant="text" value="close" autofocus>Close</h5-button>
+  </h5-dialog>
+  <!-- The settings were the pilot of facet: their controls are facet's, in its design Compact; the
+       navigation of the sections, which facet lacks, and the texts stay the page's own. -->
+  <h5-dialog id="settings" headline="Settings">
+    <h5-icon-button id="close-settings" aria-label="Close">
+      <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+    </h5-icon-button>
     <div class="settings">
-      <header>
-        <h2 id="settings-title">Settings</h2>
-        <button type="button" id="close-settings" class="icon" title="Close" aria-label="Close">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>
-        </button>
-      </header>
       <nav aria-label="Sections">
         <button type="button" class="item" data-settings-section="appearance" aria-current="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5a5.5 5.5 0 1 0 0 11zM8 2.5a5.5 5.5 0 0 1 0 11"/></svg>
@@ -424,30 +395,31 @@
         <section id="settings-appearance" aria-labelledby="settings-appearance-title">
           <h3 id="settings-appearance-title">Appearance</h3>
           <div class="setting">
-            <span id="theme-label">Theme</span>
-            <div class="segments" role="radiogroup" aria-labelledby="theme-label">
-              <label title="As the system">
-                <input type="radio" name="theme" value="system" data-setting="theme" aria-label="As the system">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg>
-              </label>
-              <label title="Light">
-                <input type="radio" name="theme" value="light" data-setting="theme" aria-label="Light">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.3a2.7 2.7 0 1 1 0 5.4 2.7 2.7 0 0 1 0-5.4zM8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.85.85M11.75 11.75l.85.85M3.4 12.6l.85-.85M11.75 4.25l.85-.85"/></svg>
-              </label>
-              <label title="Dark">
-                <input type="radio" name="theme" value="dark" data-setting="theme" aria-label="Dark">
-                <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z"/></svg>
-              </label>
-            </div>
+            <span>Theme</span>
+            <h5-segmented-button label="Theme" data-setting="theme">
+              <option value="system" label="As the system"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2" y="3" width="12" height="8" rx="1"/><path d="M6 14h4M8 11v3"/></svg></option>
+              <option value="light" label="Light"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 5.3a2.7 2.7 0 1 1 0 5.4 2.7 2.7 0 0 1 0-5.4zM8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.85.85M11.75 11.75l.85.85M3.4 12.6l.85-.85M11.75 4.25l.85-.85"/></svg></option>
+              <option value="dark" label="Dark"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 9.6A5.8 5.8 0 0 1 6.4 2.5a5.8 5.8 0 1 0 7.1 7.1z"/></svg></option>
+            </h5-segmented-button>
+          </div>
+          <div class="setting field">
+            <h5-select label="Colours" data-setting="colors">
+              <option value="baseline">Terracotta</option>
+              <option value="blue">Blue</option>
+              <option value="slate">Slate</option>
+              <option value="forest">Forest</option>
+              <option value="violet">Violet</option>
+              <option value="cobalt">Cobalt</option>
+            </h5-select>
           </div>
         </section>
         <section id="settings-terminal" aria-labelledby="settings-terminal-title" hidden>
           <h3 id="settings-terminal-title">Terminal</h3>
-          <label>Text size in pixels, 8 to 32
-            <input type="number" data-setting="terminalSize" min="8" max="32" step="1">
-          </label>
+          <div class="setting field">
+            <h5-field-number label="Text size in pixels, 8 to 32" data-setting="terminalSize" min="8" max="32" step="1"></h5-field-number>
+          </div>
           <label>Blinking cursor
-            <input type="checkbox" role="switch" data-setting="terminalBlink">
+            <h5-switch data-setting="terminalBlink"></h5-switch>
           </label>
         </section>
         <!-- `data-key` names the setting of a control that is no `data-host-setting`, so a test finds
@@ -455,156 +427,157 @@
         <section id="settings-claude" aria-labelledby="settings-claude-title" hidden>
           <h3 id="settings-claude-title">Claude Code</h3>
           <label><span>Install Claude Code where a Workspace lacks it <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="start.claude">
+            <h5-switch data-host-setting="start.claude"></h5-switch>
           </label>
           <h4>Data</h4>
-          <div class="setting"><span>Keep each Workspace's conversations and memory in this folder of the host <small></small></span>
-            <div class="with-button">
-              <input type="text" data-host-setting="claude.dataFolder" aria-label="Keep each Workspace's data of Claude Code in this folder of the host" placeholder="Brood's data folder" spellcheck="false">
-              <button type="button" id="choose-claude-data" aria-haspopup="dialog">Choose…</button>
-            </div>
+          <div class="setting field"><span class="with-button">
+              <h5-field-text data-host-setting="claude.dataFolder" spellcheck="false" autocapitalize="none" label="Folder of the host for each Workspace's conversations and memory" supporting="Empty: Brood's data folder"></h5-field-text>
+              <h5-button id="choose-claude-data" aria-haspopup="dialog">Choose…</h5-button>
+            </span><small></small>
           </div>
           <p class="muted">Each Workspace has a folder of its own in it, which its removal keeps unless asked. A new container takes a change up; the folders there stay where they are.</p>
           <h4>Chat</h4>
           <label>Suggest the next prompt
-            <input type="checkbox" role="switch" data-setting="promptSuggestions">
+            <h5-switch data-setting="promptSuggestions"></h5-switch>
           </label>
           <p class="muted">Claude Code asks its model once more after an answer, which counts toward your usage limit. This browser keeps the choice.</p>
           <h4>Login</h4>
           <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
           <label data-key="logins.claude"><span>Pass the login on to a local folder's new Workspace</span>
-            <input type="checkbox" role="switch" data-login-switch="claude">
+            <h5-switch data-login-switch="claude"></h5-switch>
           </label>
           <h4>Telemetry</h4>
           <p class="muted">What Claude Code in a new container sends to the collector of the section Telemetry: its costs, its tools, and the account of its login, but no prompt and no answer. A Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
           <p class="muted" data-telemetry-note></p>
           <label><span>Claude Code sends telemetry <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="claude.telemetry">
+            <h5-switch data-host-setting="claude.telemetry"></h5-switch>
           </label>
           <label><span>It sends traces too, a beta of Claude Code <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="claude.telemetryTraces">
+            <h5-switch data-host-setting="claude.telemetryTraces"></h5-switch>
           </label>
           <label><span>It names the repository <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="claude.telemetryRepository">
+            <h5-switch data-host-setting="claude.telemetryRepository"></h5-switch>
           </label>
-          <label><span>Milliseconds between two exports of logs <small></small></span>
-            <input type="number" data-host-setting="claude.telemetryLogInterval" min="1000" step="1000">
-          </label>
+          <div class="setting field">
+            <h5-field-number data-host-setting="claude.telemetryLogInterval" label="Milliseconds between two exports of logs" min="1000" step="1000"></h5-field-number>
+            <small></small>
+          </div>
         </section>
         <section id="settings-github" aria-labelledby="settings-github-title" hidden>
           <h3 id="settings-github-title">GitHub</h3>
           <p class="muted" id="settings-github-scope">This section gives only <code>gh</code>'s login and its installation. Git's name, address, and signing are the section <em>Git</em>'s.</p>
           <label><span>Install gh where a Workspace lacks it <small></small></span>
-            <input type="checkbox" role="switch" data-host-setting="start.gh">
+            <h5-switch data-host-setting="start.gh"></h5-switch>
           </label>
           <h4>Login</h4>
           <p class="muted">Every process in a Workspace can use the login it gets. A new Workspace from a Git URL gets one only as the section <em>Git sources</em> says. One that exists keeps what it has.</p>
           <div class="setting"><span>Pass the login on to a local folder's new Workspace <small></small></span>
-            <select aria-label="Pass gh's login on to a local folder's new Workspace" data-host-setting="logins.gh" data-segments>
+            <h5-segmented-button label="Pass gh's login on to a local folder's new Workspace" data-host-setting="logins.gh">
               <option value="auto">With a GitHub remote</option>
               <option value="on">Always</option>
               <option value="off">Never</option>
-            </select>
+            </h5-segmented-button>
           </div>
           <p class="muted">With a GitHub remote, a Workspace gets the login where its folder's repository has a remote on github.com. The start form says which one it found.</p>
         </section>
         <section id="settings-git" aria-labelledby="settings-git-title" hidden>
           <h3 id="settings-git-title">Git</h3>
           <p class="muted">A new Workspace reads your git configuration, read-only, or none, or a git profile: another name and address on top of your configuration. One that exists keeps its choice. A change of a git profile or of your configuration reaches a Workspace at its next start; one that runs keeps what it started with.</p>
-          <div class="setting"><span>Git configuration of a new Workspace <small></small></span>
-            <select id="git-default" aria-label="Git configuration of a new Workspace" data-host-setting="git.default">
+          <div class="setting field">
+            <h5-select id="git-default" label="Git configuration of a new Workspace" data-host-setting="git.default">
               <option value="host">This host's</option>
               <option value="none">None</option>
-            </select>
+            </h5-select>
+            <small></small>
           </div>
           <h4>Git profiles</h4>
           <ul id="git-profiles" class="trusted-list" data-key="git.profiles"></ul>
           <h4 id="git-profile-title">Add a git profile</h4>
           <form id="git-profile">
-            <input id="git-profile-id" aria-label="Name of the git profile" required
-              placeholder="work" pattern="[a-z][a-z0-9\-]{0,31}" spellcheck="false" autocapitalize="none"
-              title="1 to 32 of a-z, 0-9, and -, beginning with a letter">
-            <input id="git-profile-name" aria-label="Name in its commits" required placeholder="Your Name">
-            <input id="git-profile-email" aria-label="Address in its commits" required placeholder="you@example.com"
-              spellcheck="false" autocapitalize="none">
-            <input id="git-profile-key" aria-label="Signing key, optional: a public key"
-              placeholder="ssh-ed25519 AAAA… or an OpenPGP key ID (optional)" spellcheck="false" autocapitalize="none">
+            <h5-field-text id="git-profile-id" label="Name of the git profile" required spellcheck="false" autocapitalize="none"
+              pattern="[a-z][a-z0-9\-]{0,31}" title="1 to 32 of a-z, 0-9, and -, beginning with a letter"
+              supporting="1 to 32 of a-z, 0-9, and -, beginning with a letter, such as work"></h5-field-text>
+            <h5-field-text id="git-profile-name" label="Name in its commits" required></h5-field-text>
+            <h5-field-text id="git-profile-email" label="Address in its commits" required spellcheck="false" autocapitalize="none"></h5-field-text>
+            <h5-field-text id="git-profile-key" label="Signing key, optional: a public key" spellcheck="false" autocapitalize="none"
+              supporting="ssh-ed25519 AAAA… or an OpenPGP key ID"></h5-field-text>
             <p class="muted">Signing stays off: git signs where you ask it to, with <code>git commit -S</code>.</p>
             <div class="row">
-              <button type="button" id="git-profile-cancel" hidden>Cancel</button>
-              <button type="submit" id="git-profile-save">Add</button>
+              <h5-button id="git-profile-cancel" variant="text" hidden>Cancel</h5-button>
+              <h5-button type="submit" id="git-profile-save" variant="tonal">Add</h5-button>
             </div>
           </form>
         </section>
         <section id="settings-sources" aria-labelledby="settings-sources-title" hidden>
           <h3 id="settings-sources-title">Git sources</h3>
-          <div class="setting"><span>Clone Git URLs into this folder of the host <small></small></span>
-            <div class="with-button">
-              <input type="text" data-host-setting="start.cloneInto" aria-label="Clone Git URLs into this folder of the host" placeholder="Brood's volume" spellcheck="false">
-              <button type="button" id="choose-clone-into" aria-haspopup="dialog">Choose…</button>
-            </div>
+          <div class="setting field"><span class="with-button">
+              <h5-field-text data-host-setting="start.cloneInto" spellcheck="false" autocapitalize="none" label="Clone Git URLs into this folder of the host" supporting="Empty: Brood's volume"></h5-field-text>
+              <h5-button id="choose-clone-into" aria-haspopup="dialog">Choose…</h5-button>
+            </span><small></small>
           </div>
           <h4>Trusted sources</h4>
           <p class="muted">A new Workspace from a Git URL gets no login, unless its repository or its owner is listed here. Whoever can write to such a repository can use the login.</p>
           <ul id="trusted-sources" class="trusted-list" data-key="logins.trusted"></ul>
           <h4>Trust a source</h4>
           <form id="add-trusted">
-            <input id="trusted-source" aria-label="Repository, or an owner's repositories" required
-              placeholder="github.com/me/* or github.com/me/app" spellcheck="false" autocapitalize="none">
+            <h5-field-text id="trusted-source" label="Repository, or an owner's repositories" required spellcheck="false" autocapitalize="none"
+              supporting="Such as github.com/me/* or github.com/me/app"></h5-field-text>
             <div class="setting"><span>Login of Claude Code</span>
-              <select id="trusted-claude" aria-label="Login of Claude Code it gets" data-segments>
+              <h5-segmented-button id="trusted-claude" label="Login of Claude Code it gets" value="host">
                 <option value="host">This host</option>
                 <option value="none">None</option>
-              </select>
+              </h5-segmented-button>
             </div>
             <div class="setting"><span>Login of GitHub</span>
-              <select id="trusted-gh" aria-label="Login of GitHub it gets" data-segments>
+              <h5-segmented-button id="trusted-gh" label="Login of GitHub it gets" value="none">
                 <option value="host">This host</option>
-                <option value="none" selected>None</option>
-              </select>
+                <option value="none">None</option>
+              </h5-segmented-button>
             </div>
-            <button type="submit">Trust</button>
+            <div class="row"><h5-button type="submit" variant="tonal">Trust</h5-button></div>
           </form>
         </section>
         <section id="settings-telemetry" aria-labelledby="settings-telemetry-title" hidden>
           <h3 id="settings-telemetry-title">Telemetry</h3>
-          <label><span>Collector <small></small></span>
-            <input type="text" data-host-setting="telemetry.otlp" placeholder="None, nothing is sent" spellcheck="false">
-          </label>
+          <div class="setting field">
+            <h5-field-text data-host-setting="telemetry.otlp" spellcheck="false" autocapitalize="none" label="Collector" supporting="Empty: none, nothing is sent"></h5-field-text>
+            <small></small>
+          </div>
           <p class="muted"><code>brood serve</code> and the software of each new container send to this address, as this host reaches it<span id="export-follows">; <code>brood serve</code> takes a change up within seconds</span>. A container reaches a collector on this host's loopback through the brood daemon.</p>
           <p id="export-fixed" class="muted" hidden>The option <code>--otlp</code> of this <code>brood serve</code> names the collector: a change of the address holds once it runs without the option.</p>
           <div class="setting"><span>Protocol <small></small></span>
-            <select aria-label="Protocol" data-host-setting="telemetry.protocol" data-segments>
+            <h5-segmented-button label="Protocol" data-host-setting="telemetry.protocol">
               <option>http/protobuf</option>
               <option>http/json</option>
               <option>grpc</option>
-            </select>
+            </h5-segmented-button>
           </div>
           <div id="export-status" role="group" aria-label="Signals">
             <label data-signal="metrics"><span>Send metrics <small></small><small data-said></small></span>
-              <input type="checkbox" role="switch" data-host-setting="telemetry.metrics">
+              <h5-switch data-host-setting="telemetry.metrics"></h5-switch>
             </label>
             <label data-signal="logs"><span>Send logs <small></small><small data-said></small></span>
-              <input type="checkbox" role="switch" data-host-setting="telemetry.logs">
+              <h5-switch data-host-setting="telemetry.logs"></h5-switch>
             </label>
             <label data-signal="traces"><span>Send traces <small></small><small data-said></small></span>
-              <input type="checkbox" role="switch" data-host-setting="telemetry.traces">
+              <h5-switch data-host-setting="telemetry.traces"></h5-switch>
             </label>
           </div>
-          <label><span>Milliseconds between two exports of metrics <small></small></span>
-            <input type="number" data-host-setting="telemetry.metricInterval" min="1000" step="1000">
-          </label>
+          <div class="setting field">
+            <h5-field-number data-host-setting="telemetry.metricInterval" label="Milliseconds between two exports of metrics" min="1000" step="1000"></h5-field-number>
+            <small></small>
+          </div>
           <p class="muted">Each line tells what became of the last export of <code>brood serve</code>. A container gets these settings as <code>OTEL_*</code> variables when it is created: a Workspace that exists takes a change up with <em>Rebuild</em> in its menu.</p>
         </section>
         <p id="settings-error" class="error" role="alert"></p>
       </div>
       <footer>
         <span id="settings-kept" class="muted"></span>
-        <button type="button" id="reset-settings">Reset this section</button>
+        <h5-button id="reset-settings">Reset this section</h5-button>
       </footer>
     </div>
-  </dialog>
-  <dialog id="picture" aria-label="Image"></dialog>
+  </h5-dialog>
+  <h5-dialog id="picture"></h5-dialog>
   <aside id="details" aria-label="Details" hidden>
     <section>
       <h2>Environment</h2>
@@ -636,7 +609,7 @@
       <dl id="usage-rows"></dl>
     </section>
     <section id="workspace-storage" class="storage">
-      <h2>Storage <button type="button" class="small">Measure</button></h2>
+      <h2>Storage <h5-button variant="text">Measure</h5-button></h2>
       <dl></dl>
       <p class="muted" aria-live="polite"></p>
     </section>
@@ -647,9 +620,9 @@
     </section>
     <section>
       <h2 class="with-tool">Sessions
-        <button type="button" id="refresh-sessions" class="icon small-icon" title="Refresh the Sessions">
+        <h5-icon-button id="refresh-sessions" title="Refresh the Sessions" aria-label="Refresh the Sessions">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 3v3h-3"/></svg>
-        </button>
+        </h5-icon-button>
       </h2>
       <ul id="session-list" class="compact"></ul>
       <p id="no-sessions" class="muted"></p>

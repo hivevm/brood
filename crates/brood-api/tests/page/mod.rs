@@ -309,7 +309,9 @@ fn line(n: usize, role: &str, text: &str) -> String {
 /// Opens the Workspace `alpha` and, in its chat, the menu of the conversations.
 const OPEN_CHAT: &str = r#"
     document.querySelector('#workspaces [data-name="alpha"]').click();
-    document.querySelector('[role="tab"][data-tab="claude"]').click()"#;
+    { const tabs = document.getElementById('tabs');
+      const i = [...tabs.querySelectorAll(':scope > option')].findIndex((o) => o.value === 'claude');
+      tabs.shadowRoot.querySelectorAll('[part~=tab]')[i].click(); }"#;
 const OPEN_MENU: &str = r#"document.getElementById("conversations").click()"#;
 const PROMPTS: &str = r##"[...document.querySelectorAll("#conversations-menu .prompt-entry")].map((b) => b.textContent)"##;
 
@@ -590,14 +592,14 @@ async fn the_start_form_shows_what_the_api_says_of_a_source_and_its_folder() {
     // `foo` is a folder to `brood up`, so the form offers no clone of it, and fills in no folder.
     page.run(&typed("foo")).await;
     page.until(&format!(
-        "{from}.validationMessage !== '' && {folder}.value === '' \
-         && !document.getElementById('start-hint').textContent.startsWith('Clones')"
+        "{from}.matches(':invalid') && {folder}.value === '' \
+         && !{folder}.supporting.startsWith('Clones')"
     ))
     .await;
     // A Git URL gets the folder of the setting, and a start as it stands names none.
     page.run(&typed("git@example.com:me/app.git")).await;
     page.until(&format!(
-        "{from}.validationMessage === '' && {folder}.value === '/src'"
+        "!{from}.matches(':invalid') && {folder}.value === '/src'"
     ))
     .await;
     page.run(r#"document.getElementById("start").requestSubmit()"#)
@@ -638,7 +640,7 @@ async fn a_start_submitted_at_once_waits_for_what_the_api_says_of_its_source() {
     // form is no longer busy.
     page.until(
         "!document.getElementById('start').hasAttribute('aria-busy') \
-         && document.getElementById('clone-from').validationMessage !== ''",
+         && document.getElementById('clone-from').matches(':invalid')",
     )
     .await;
     assert_eq!(
@@ -761,7 +763,7 @@ async fn a_start_submitted_again_before_the_answer_goes_by_the_last_submit() {
         .await;
     assert_eq!(
         page.ask(&format!(
-            "[{starts}.length, document.getElementById('clone-from').validationMessage !== '']"
+            "[{starts}.length, document.getElementById('clone-from').matches(':invalid')]"
         ))
         .await,
         Ok(json!([1, true]))
@@ -840,7 +842,7 @@ async fn a_refused_git_url_shows_what_it_reaches_of_the_host_and_checks_none_of_
     .await;
     page.run(r#"document.getElementById("start").requestSubmit()"#)
         .await;
-    const BOXES: &str = "[...document.querySelectorAll('#start-access-entries input')]";
+    const BOXES: &str = "[...document.querySelectorAll('#start-access-entries h5-checkbox')]";
     page.until(&format!(
         "!document.getElementById('start-access').hidden && {BOXES}.length === 2"
     ))
@@ -1217,6 +1219,12 @@ async fn the_menu_rebuilds_a_workspace_after_a_question_and_says_why_it_could_no
     page.run("document.getElementById('rebuild-workspace').click()")
         .await;
     page.until("document.getElementById('rebuild').open").await;
+    // The question names the Workspace in the dialog's headline.
+    assert_eq!(
+        page.ask("document.getElementById('rebuild').headline")
+            .await,
+        Ok(json!("Rebuild alpha?"))
+    );
     let text = page
         .ask("document.getElementById('rebuild').textContent")
         .await
@@ -1452,7 +1460,7 @@ async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
         page.until("!document.getElementById('questions').inert")
             .await;
         page.run(&format!(
-            "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+            "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Allow').click()"
         ))
         .await;
         page.until(&format!("{answers} === {n} && {QUESTION} === null"))
@@ -1669,7 +1677,7 @@ async fn a_model_without_the_effort_resets_it_in_the_open_claude_code() {
     prompt(&mut page, "Hello").await;
     page.until(&format!("{QUESTION} !== null")).await;
     page.run(&format!(
-        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Allow').click()"
     ))
     .await;
     page.until(
@@ -1757,7 +1765,7 @@ async fn a_reload_and_a_new_conversation_offer_the_kept_models() {
     prompt(&mut page, "Hello").await;
     page.until(&format!("{QUESTION} !== null")).await;
     page.run(&format!(
-        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Allow').click()"
     ))
     .await;
     page.until(
@@ -1802,7 +1810,7 @@ async fn a_new_chat_marks_the_models_of_the_last_chat_until_its_own_claude_code_
     prompt(&mut page, "Hello").await;
     page.until(&format!("{QUESTION} !== null")).await;
     page.run(&format!(
-        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Allow').click()"
     ))
     .await;
     page.until(
@@ -1912,7 +1920,7 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
     page.until(&format!("{SHOWN_MODEL} === 'X 1'")).await;
     assert_eq!(efforts(&mut page).await, json!(["Default"]));
     page.run(&format!(
-        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Allow').click()"
+        "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Allow').click()"
     ))
     .await;
     page.until(
@@ -1960,6 +1968,174 @@ async fn the_sidebar_is_as_wide_as_claude_s() {
         .await;
     page.until(&format!("{} === 240", width("details"))).await;
     assert_eq!(page.ask(&width("sidebar")).await, Ok(json!(288)));
+}
+
+/// The controls the page draws itself, as it loads with a Workspace listed. Each control that moves
+/// to facet lowers it; none raises it.
+const OWN_CONTROLS: u64 = 16;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own() {
+    //! Verifies: ARC-web-ui-controls-from-facet
+    let (home, _, claude) = conversations("page-own-controls");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "own-controls").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    // facet's controls lie in their shadow roots, which the query does not enter.
+    let own = "document.querySelectorAll('button, input, select, textarea, [role=switch]').length";
+    assert_eq!(
+        page.ask(own).await,
+        Ok(json!(OWN_CONTROLS)),
+        "a control of the page's own came or went: one that moved to facet lowers OWN_CONTROLS"
+    );
+    // A state shows as facet's tag, its tone by the kind of state.
+    assert_eq!(
+        page.ask(
+            r##"[document.querySelector('#workspaces [data-name="alpha"] .state'), document.getElementById('connection')]
+                .map((t) => `${t.localName} ${t.getAttribute('tone')} ${t.textContent}`)"##
+        )
+        .await,
+        Ok(json!(["h5-tag success running", "h5-tag success live"]))
+    );
+}
+
+/// Chooses `value` in facet's menu `menu`, which is open: a click on the item that stands for its
+/// `<option>`.
+fn choose(menu: &str, value: &str) -> String {
+    format!(
+        "{{ const m = document.getElementById('{menu}'); \
+         const i = [...m.querySelectorAll(':scope > option')].findIndex((o) => o.value === '{value}'); \
+         m.shadowRoot.querySelectorAll('[part~=option]')[i].click(); }}"
+    )
+}
+
+/// Chooses the tab `value` in facet's tabs of a Workspace, as a click on it.
+fn tab(value: &str) -> String {
+    format!(
+        "{{ const t = document.getElementById('tabs'); \
+         const i = [...t.querySelectorAll(':scope > option')].findIndex((o) => o.value === '{value}'); \
+         t.shadowRoot.querySelectorAll('[part~=tab]')[i].click(); }}"
+    )
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_locked_workspace_keeps_its_tabs_and_a_running_one_shows_each() {
+    //! Verifies: ARC-web-ui-controls-from-facet
+    let (home, _, claude) = conversations("page-locked-tabs");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "locked-tabs").await else {
+        return;
+    };
+    let pick = |name: &str| {
+        format!(r##"document.querySelector('#workspaces [data-name="{name}"]').click()"##)
+    };
+    let shown = "['terminal', 'claude', 'files', 'run']\
+                 .filter((t) => !document.getElementById(`tab-${t}`).hidden).join()";
+    page.until(r##"document.querySelector('#workspaces [data-name="beta"]') !== null"##)
+        .await;
+    // A Workspace that does not run: its tabs are facet's and disabled, and a click on one shows
+    // no other.
+    page.run(&pick("beta")).await;
+    page.until("document.getElementById('tabs').disabled").await;
+    assert_eq!(
+        page.ask("document.getElementById('tabs').localName").await,
+        Ok(json!("h5-tabs"))
+    );
+    page.run(&tab("files")).await;
+    assert_eq!(
+        page.ask("document.getElementById('tabs').value").await,
+        Ok(json!("terminal"))
+    );
+    // One that runs: its tabs are enabled, and a click shows the tab chosen alone.
+    page.run(&pick("alpha")).await;
+    page.until("!document.getElementById('tabs').disabled")
+        .await;
+    page.run(&tab("files")).await;
+    page.until(&format!("{shown} === 'files'")).await;
+    page.run(&tab("terminal")).await;
+    page.until(&format!("{shown} === 'terminal'")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_tools_of_a_session_and_of_a_task_are_facets_icon_buttons() {
+    //! Verifies: ARC-web-ui-controls-from-facet
+    let folder = std::env::temp_dir().join(format!("brood-page-run-tools-{}", std::process::id()));
+    std::fs::create_dir_all(folder.join(".vscode")).unwrap();
+    std::fs::write(
+        folder.join(".vscode/tasks.json"),
+        r#"{ "tasks": [{ "label": "hello", "type": "shell", "command": "true" }] }"#,
+    )
+    .unwrap();
+    let fake = Fake::with(TWO);
+    *fake.folder.lock().unwrap() = Some(std::fs::canonicalize(&folder).unwrap());
+    // The folder goes when the test ends, passed or failed.
+    struct Gone(std::path::PathBuf);
+    impl Drop for Gone {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let _gone = Gone(folder.clone());
+    let (home, _, claude) = conversations("page-run-tools");
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "run-tools").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(r##"document.querySelector('#workspaces [data-name="alpha"]').click()"##)
+        .await;
+    // The shell the page opens is a Session with its tools.
+    page.until("document.querySelectorAll('#session-list .tool').length === 3")
+        .await;
+    page.run(&tab("run")).await;
+    page.until("document.querySelector('#run-tasks .run-tools > *') !== null")
+        .await;
+    assert_eq!(
+        page.ask(
+            "[...document.querySelectorAll('#session-list .tool, #run-tasks .run-tools > *')]\
+             .map((b) => b.localName)"
+        )
+        .await,
+        Ok(json!([
+            "h5-icon-button",
+            "h5-icon-button",
+            "h5-icon-button",
+            "h5-icon-button"
+        ]))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_menu_of_a_workspace_offers_what_its_state_allows_however_it_opens() {
+    let (home, _, claude) = conversations("page-menu-offers");
+    let fake = Fake::with(TWO);
+    let served = Served::start_at(fake.clone(), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "menu-offers").await else {
+        return;
+    };
+    // What the menu offers, read without opening it: the keys open it without a click.
+    let offers =
+        "['start-workspace', 'stop-workspace'].map((id) => document.getElementById(id).disabled)";
+    let pick = |name: &str| {
+        format!(r##"document.querySelector('#workspaces [data-name="{name}"]').click()"##)
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="beta"]') !== null"##)
+        .await;
+    // A Workspace that runs can stop and not start; one that does not, the other way round.
+    page.run(&pick("alpha")).await;
+    page.until(&format!("JSON.stringify({offers}) === '[true,false]'"))
+        .await;
+    page.run(&pick("beta")).await;
+    page.until(&format!("JSON.stringify({offers}) === '[false,true]'"))
+        .await;
+    // A state that changes while the Workspace is selected changes what its menu offers.
+    fake.set_state("beta", "running");
+    page.until(&format!("JSON.stringify({offers}) === '[true,false]'"))
+        .await;
 }
 
 /// The page of a question of `AskUserQuestion` that shows, and its rows.
@@ -2068,7 +2244,7 @@ async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_n
     // One question shows at a time, with its header and its own label for the rows.
     page.until(&format!(
         "{count} === '1 of 2' && {asks} === 'Which database?' && {previous}.disabled && \
-         {SHOWN}.querySelector('.chip').textContent === 'Store' && \
+         {SHOWN}.querySelector('.header').textContent === 'Store' && \
          {SHOWN}.querySelector('[role=\"radiogroup\"]').ariaLabel === 'Which database?' && \
          {QUESTION}.querySelectorAll('.page:not([hidden])').length === 1"
     ))
@@ -2139,7 +2315,7 @@ async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_
     assert!(!home.join("answered").exists());
     // The user may still decline it all.
     page.run(&format!(
-        "[...{QUESTION}.querySelectorAll('button')].find((b) => b.textContent === 'Decline').click()"
+        "[...{QUESTION}.querySelectorAll('h5-button')].find((b) => b.textContent === 'Decline').click()"
     ))
     .await;
     let response = answered(&mut page, &home).await;
@@ -2159,11 +2335,11 @@ async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice(
     let Some((mut page, home, _served)) = asked("ask-else", questions.clone()).await else {
         return;
     };
-    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let field = format!("{SHOWN}.querySelector('.other + h5-field-text')");
     // One question has no pages, and its button sends it alone.
     page.until(&format!(
         "{SEND}.textContent === 'Send' && {QUESTION}.querySelector('.pager').hidden && \
-         {}.querySelector('.letter').textContent === 'C' && {field}.hidden",
+         {}.querySelector('.letter').textContent === 'C' && {field}.hidden && !{field}.checkVisibility()",
         row("Something else")
     ))
     .await;
@@ -2215,7 +2391,7 @@ async fn a_multi_select_question_takes_several_options_and_something_else_beside
     }
     page.run(&format!("{}.click()", row("Something else")))
         .await;
-    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let field = format!("{SHOWN}.querySelector('.other + h5-field-text')");
     page.until(&format!(
         "{}.ariaChecked === 'true' && {}.ariaChecked === 'true' && {}.ariaChecked === 'false' && \
          !{field}.hidden",
@@ -2252,7 +2428,7 @@ async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
     page.until(&format!("{asks} === 'Which port?'")).await;
     // The letter of "Something else" opens its field, where a letter is text.
     press(&mut page, "c").await;
-    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let field = format!("{SHOWN}.querySelector('.other + h5-field-text')");
     page.until(&format!("document.activeElement === {field}"))
         .await;
     press(&mut page, "a").await;
@@ -2351,7 +2527,7 @@ async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
         return;
     };
     let asks = format!("{SHOWN}.querySelector('.ask').textContent");
-    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let field = format!("{SHOWN}.querySelector('.other + h5-field-text')");
     page.run(&format!("{QUESTION}.focus()")).await;
     press(&mut page, "c").await;
     page.until(&format!("document.activeElement === {field}"))
@@ -2387,7 +2563,7 @@ async fn something_else_keeps_its_text_when_it_is_chosen_off_and_on_again() {
     let Some((mut page, home, _served)) = asked("ask-else-kept", questions.clone()).await else {
         return;
     };
-    let field = format!("{SHOWN}.querySelector('.other + input')");
+    let field = format!("{SHOWN}.querySelector('.other + h5-field-text')");
     let other = row("Something else");
     page.run(&format!("{other}.click()")).await;
     page.run(&format!(
@@ -2450,7 +2626,7 @@ async fn an_ended_conversation_goes_on_and_a_running_one_goes_on_in_a_copy() {
     page.run("window.alert = (text) => document.body.append(`alert: ${text}`); window.confirm = () => true")
         .await;
     open(&mut page, SECOND).await;
-    let copy = "[...document.querySelectorAll('#chat-state button')]\
+    let copy = "[...document.querySelectorAll('#chat-state h5-button')]\
                 .find((b) => b.textContent === 'Go on in a copy')";
     page.until(&format!("{copy} !== undefined")).await;
     // Until the user asks for the copy, the chat takes no prompt for it.
@@ -2574,7 +2750,7 @@ async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_
     let Some(mut page) = kept_with_gone(&served, "gone-unknown").await else {
         return;
     };
-    let copy = "[...document.querySelectorAll('#chat-state button')]\
+    let copy = "[...document.querySelectorAll('#chat-state h5-button')]\
                 .find((b) => b.textContent === 'Go on in a copy')";
     page.until(&format!("{copy} !== undefined")).await;
     page.run(&format!("{copy}.click()")).await;
@@ -2610,10 +2786,9 @@ async fn about_in_the_menu_says_what_brood_is_and_names_the_version_of_brood_ser
     .await;
     page.run("document.getElementById('app-menu-button').click()")
         .await;
-    page.until("document.getElementById('app-menu').matches(':popover-open')")
-        .await;
-    page.run("document.getElementById('open-about').click()")
-        .await;
+    page.until("document.getElementById('app-menu').open").await;
+    // The menu is facet's: the choice is its item, which stands for the <option> About.
+    page.run(&choose("app-menu", "open-about")).await;
     let version = format!("brood serve {}", env!("CARGO_PKG_VERSION"));
     page.until(&format!(
         "document.getElementById('about').open \
@@ -2626,9 +2801,28 @@ async fn about_in_the_menu_says_what_brood_is_and_names_the_version_of_brood_ser
         .unwrap();
     let text = text.as_str().unwrap();
     assert!(text.contains("Dev Containers side by side"), "{text}");
+    // Each dialog of the page is facet's, and so is each action of this one
+    // (ARC-web-ui-controls-from-facet §1).
+    assert_eq!(
+        page.ask(
+            "['about', 'folder-chooser', 'rebuild', 'remove', 'picture', 'settings'] \
+                  .map((id) => document.getElementById(id).localName) \
+                  .concat(document.querySelector('#about [slot=actions]').localName)"
+        )
+        .await,
+        Ok(json!([
+            "h5-dialog",
+            "h5-dialog",
+            "h5-dialog",
+            "h5-dialog",
+            "h5-dialog",
+            "h5-dialog",
+            "h5-button"
+        ]))
+    );
     assert!(
         !page
-            .ask("document.getElementById('app-menu').matches(':popover-open')")
+            .ask("document.getElementById('app-menu').open")
             .await
             .unwrap()
             .as_bool()
@@ -2739,7 +2933,7 @@ async fn the_telemetry_section_tells_whether_each_signal_arrives() {
     ))
     .await;
     let switches = "[...document.querySelectorAll('#export-status [data-signal]')]\
-                    .every((r) => r.querySelector('[role=switch]') && r.querySelector('[data-said]'))";
+                    .every((r) => r.querySelector('h5-switch') && r.querySelector('[data-said]'))";
     assert_eq!(page.ask(switches).await, Ok(json!(true)));
     page.run(&name(&format!("http://127.0.0.1:{}", super::free_port())))
         .await;
@@ -2782,24 +2976,33 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     let Some(mut page) = Page::open(&served, "picks").await else {
         return;
     };
-    page.until("document.querySelector('.pick') !== null && document.readyState === 'complete'")
-        .await;
+    page.until("document.readyState === 'complete'").await;
     // No control of the browser's own is left, and each setting that is on or off is a switch.
     let own = "[...document.querySelectorAll('select')].filter((s) => !s.hidden).length";
     assert_eq!(page.ask(own).await, Ok(json!(0)));
     let boxes =
-        "document.querySelectorAll('#settings input[type=checkbox]:not([role=switch])').length";
+        "document.querySelectorAll('#settings h5-checkbox, #settings input[type=checkbox]').length";
     assert_eq!(page.ask(boxes).await, Ok(json!(0)));
-
-    // Of the menu and the segments of a choice, one alone takes room.
-    let twins = "[...document.querySelectorAll('.pick')].filter((b) => b.hidden === b.nextElementSibling.hidden \
-                 || [b, b.nextElementSibling].some((n) => n.hidden && getComputedStyle(n).display !== 'none')).length";
-    assert_eq!(page.ask(twins).await, Ok(json!(0)));
 
     // Claude Code's own setting stands in its section, and no section of the chat is left.
     let placed =
         "document.querySelector('#settings-claude [data-setting=promptSuggestions]') !== null";
     assert_eq!(page.ask(placed).await, Ok(json!(true)));
+    // Why a setting of the host takes no change describes its control, unless the control is a
+    // switch in the label that holds the note.
+    let described = "[...document.querySelectorAll('#settings [data-host-setting]')] \
+                     .filter((c) => c.localName !== 'h5-switch').every((c) => \
+                     document.getElementById(c.getAttribute('aria-describedby'))?.localName === 'small')";
+    assert_eq!(page.ask(described).await, Ok(json!(true)));
+    // The theme's segments are icons alone, each named by its option's label, which facet shows
+    // as the segment's tooltip (facet's ADR 031).
+    let themes = "[...document.querySelector('[data-setting=theme]').shadowRoot \
+                  .querySelectorAll('[part~=segment]')] \
+                  .map((s) => `${s.ariaLabel}/${s.dataset.tooltip}`).join()";
+    assert_eq!(
+        page.ask(themes).await,
+        Ok(json!("As the system/As the system,Light/Light,Dark/Dark"))
+    );
     let chat = "document.querySelector('[data-settings-section=chat]') === null";
     assert_eq!(page.ask(chat).await, Ok(json!(true)));
     // The form of a trusted source ends with its button, after both logins.
@@ -2822,58 +3025,20 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         assert!(held.is_some(), "{key} was not kept as {value}: {text}");
     };
 
-    // Few options stand side by side, and a fourth makes a menu of them. No choice of the page
-    // has four now that brood keeps no profiles, so the test adds them to one.
     page.run("document.getElementById('open-settings').click()")
         .await;
-    page.run("document.querySelector('[data-settings-section=sources]').click()")
-        .await;
-    let select = "document.getElementById('trusted-claude')";
-    let segments = format!("{select}.parentElement.querySelector('.segments')");
-    page.until(&format!("!{segments}.hidden")).await;
-    page.run(&format!(
-        "{select}.append(new Option('Third', 'c'), new Option('Fourth', 'd'))"
-    ))
-    .await;
-    page.until(&format!("{segments}.hidden")).await;
-    // The menu opens at the value, and the keyboard chooses another.
-    let button = format!("{select}.parentElement.querySelector('.pick')");
-    page.run(&format!("{button}.focus(); {button}.click()"))
-        .await;
-    page.until("document.activeElement.textContent === 'This host'")
-        .await;
-    for key in ["ArrowDown", "Enter"] {
-        for kind in ["keyDown", "keyUp"] {
-            let code = if key == "Enter" { 13 } else { 40 };
-            let text = if key == "Enter" && kind == "keyDown" {
-                "\r"
-            } else {
-                ""
-            };
-            page.call(
-                "Input.dispatchKeyEvent",
-                json!({ "type": kind, "key": key, "code": key, "windowsVirtualKeyCode": code, "text": text }),
-            )
-            .await;
-        }
-    }
-    page.until(&format!(
-        "{button}.textContent === 'None' && {select}.value === 'none' \
-         && document.activeElement === {button} && !document.querySelector('.choices:popover-open')"
-    ))
-    .await;
-    page.run(&format!(
-        "{select}.querySelectorAll('[value=c], [value=d]').forEach((o) => o.remove())"
-    ))
-    .await;
-
-    // Few options stand side by side.
+    // A few options stand side by side, as facet's segmented button: the arrow keys choose the
+    // next one, as in a group of radio buttons.
     page.run("document.querySelector('[data-settings-section=telemetry]').click()")
         .await;
     // A setting of the host takes a change only once the API answered it.
-    let grpc = "document.querySelector('#settings-telemetry .segments [value=grpc]')";
-    page.until(&format!("{grpc} && !{grpc}.disabled")).await;
-    page.run(&format!("{grpc}.click()")).await;
+    let protocol = "[data-host-setting=\"telemetry.protocol\"]";
+    page.until(&format!("!document.querySelector('{protocol}').disabled"))
+        .await;
+    page.run(&format!("document.querySelector('{protocol}').focus()"))
+        .await;
+    press(&mut page, "ArrowRight").await;
+    press(&mut page, "ArrowRight").await;
     kept("telemetry.protocol", json!("grpc")).await;
 
     // Each login is a switch of its own, and no section offers a profile.
@@ -2899,19 +3064,19 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
     // The section of GitHub offers `logins.gh` as a choice of three, and leaves `logins.claude`.
     page.run("document.querySelector('[data-settings-section=github]').click()")
         .await;
-    let gh = "#settings-github .segments";
+    let gh = "[data-host-setting=\"logins.gh\"]";
     assert_eq!(
         page.ask(&format!(
-            "[...document.querySelectorAll('{gh} input')].map((i) => i.value).join() + ':' \
-             + document.querySelector('{gh} input:checked').value"
+            "[...document.querySelectorAll('{gh} option')].map((o) => o.value).join() + ':' \
+             + document.querySelector('{gh}').value"
         ))
         .await,
         Ok(json!("auto,on,off:auto"))
     );
-    page.run(&format!(
-        "document.querySelector('{gh} [value=off]').click()"
-    ))
-    .await;
+    page.run(&format!("document.querySelector('{gh}').focus()"))
+        .await;
+    press(&mut page, "ArrowRight").await;
+    press(&mut page, "ArrowRight").await;
     kept("logins.gh", json!("off")).await;
     kept("logins.claude", json!("off")).await;
     page.run("document.querySelector('[data-settings-section=claude]').click()")
@@ -2936,6 +3101,13 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
          'Claude Code gets the login of this host, and GitHub gets no login.'",
     )
     .await;
+    // The start's choice of git is facet's select, at the value of the settings.
+    let select = "document.getElementById('start-git')";
+    assert_eq!(
+        page.ask(&format!("[{select}.localName, {select}.value]"))
+            .await,
+        Ok(json!(["h5-select", "host"]))
+    );
 
     // A trusted source gives each program its own login, once the user confirms it.
     page.run("document.getElementById('open-settings').click()")
@@ -2962,6 +3134,9 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         page.ask(&preset("github.com.evil.example/me")).await,
         Ok(json!("none"))
     );
+    // The user has been in the field: once trusted, the form starts anew and shows no problem.
+    page.run("document.getElementById('trusted-source').focus(); document.activeElement.blur()")
+        .await;
     page.run(
         "window.confirm = (text) => { window.confirmed = text; return true; }; \
          document.getElementById('trusted-source').value = 'example.com/me/*'; \
@@ -2974,9 +3149,102 @@ async fn a_choice_is_a_menu_or_segments_of_the_page_and_sets_what_its_select_hol
         .await;
     page.until("confirmed.includes(\"the host's own login of GitHub\")")
         .await;
+    page.until(
+        "(() => { const f = document.getElementById('trusted-source'); \
+         return f.value === '' && f.shadowRoot.querySelector('[part=support]').textContent \
+         === f.getAttribute('supporting') && document.getElementById('trusted-claude').value === 'host' \
+         && document.getElementById('trusted-gh').value === 'none'; })()",
+    )
+    .await;
     let text = std::fs::read_to_string(&file).unwrap();
     let kept: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(kept["logins.trusted"]["example.com/me/*"], "host:gh");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_colours_are_a_preset_of_facet_kept_in_the_browser() {
+    //! Verifies: ARC-web-ui-controls-from-facet
+    let (home, _, claude) = conversations("page-colours");
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "colours").await else {
+        return;
+    };
+    page.until(
+        "document.getElementById('open-settings') !== null && document.readyState === 'complete'",
+    )
+    .await;
+    let root = "document.documentElement";
+    let select = "document.querySelector('[data-setting=colors]')";
+    // Without a choice, facet's baseline holds: no preset is set on the page.
+    assert_eq!(
+        page.ask(&format!("{root}.dataset.h5Theme ?? null")).await,
+        Ok(json!(null))
+    );
+    assert_eq!(
+        page.ask(&format!("{select}.value")).await,
+        Ok(json!("baseline"))
+    );
+    // Each choice but the baseline is a preset that facet's themes.css sets on the root.
+    let presets = format!(
+        "[...{select}.querySelectorAll('option')].map((o) => o.value) \
+         .filter((v) => v !== 'baseline').every((v) => [...document.styleSheets] \
+         .some((sheet) => [...sheet.cssRules].some((rule) => \
+           rule.selectorText === `:root[data-h5-theme=\"${{v}}\"]`)))"
+    );
+    assert_eq!(page.ask(&presets).await, Ok(json!(true)));
+    let background = "getComputedStyle(document.body).backgroundColor";
+    // The baseline's background under Light, the scheme the steps below end in, whatever the
+    // system's.
+    let theme = "document.querySelector('[data-setting=theme]')";
+    page.run(&format!(
+        "{theme}.value = 'light'; {theme}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    let baseline = page.ask(background).await.unwrap();
+
+    // A preset chosen colours the page and is kept in the browser.
+    page.run(&format!(
+        "{select}.value = 'cobalt'; {select}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    assert_eq!(
+        page.ask(&format!("{root}.dataset.h5Theme")).await,
+        Ok(json!("cobalt"))
+    );
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.settings')).colors")
+            .await,
+        Ok(json!("cobalt"))
+    );
+    assert_ne!(page.ask(background).await.unwrap(), baseline);
+
+    // It holds after a reload, and the scheme chosen holds under it, whatever the order of the
+    // style sheets.
+    page.reload().await;
+    page.until(&format!("{root}.dataset.h5Theme === 'cobalt'"))
+        .await;
+    for scheme in ["dark", "light"] {
+        page.run(&format!(
+            "{theme}.value = '{scheme}'; {theme}.dispatchEvent(new Event('change'))"
+        ))
+        .await;
+        assert_eq!(
+            page.ask("getComputedStyle(document.documentElement).colorScheme")
+                .await,
+            Ok(json!(scheme))
+        );
+    }
+
+    // The baseline chosen again takes the preset off.
+    page.run(&format!(
+        "{select}.value = 'baseline'; {select}.dispatchEvent(new Event('change'))"
+    ))
+    .await;
+    assert_eq!(
+        page.ask(&format!("{root}.dataset.h5Theme ?? null")).await,
+        Ok(json!(null))
+    );
+    assert_eq!(page.ask(background).await.unwrap(), baseline);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3039,29 +3307,23 @@ async fn a_quick_second_click_in_the_settings_sends_what_it_shows() {
     // The same for a choice of segments: the second value picked holds.
     page.run("document.querySelector('[data-settings-section=github]').click()")
         .await;
-    let gh = "#settings-github .segments";
-    let picked = format!("document.querySelector('{gh} input:checked')?.value");
+    let gh = "document.querySelector('[data-host-setting=\"logins.gh\"]')";
+    let picked = format!("{gh}.value");
     page.until(&format!("{picked} === 'auto'")).await;
     page.run("held = []; answered = 0; holding = true").await;
-    page.run(&format!(
-        "document.querySelector('{gh} [value=off]').click()"
-    ))
-    .await;
+    // From the first of auto, on, and off, the left arrow goes round to off, then to on.
+    page.run(&format!("{gh}.focus()")).await;
+    press(&mut page, "ArrowLeft").await;
     page.until("held.length === 1").await;
-    page.run(&format!(
-        "document.querySelector('{gh} [value=on]').click()"
-    ))
-    .await;
+    press(&mut page, "ArrowLeft").await;
     page.run("held[0]()").await;
     page.until("answered === 1").await;
     assert_eq!(page.ask(&picked).await, Ok(json!("on")));
     page.run("holding = false; held.forEach((go) => go())")
         .await;
     kept_when(&home, |kept| kept["logins.gh"] == "on").await;
-    page.until(&format!(
-        "answered === 2 && {picked} === 'on' && document.querySelector('[data-host-setting=\"logins.gh\"]').value === 'on'"
-    ))
-    .await;
+    page.until(&format!("answered === 2 && {picked} === 'on'"))
+        .await;
 
     // A change refused: the control shows what the API holds, and why.
     page.run("document.querySelector('[data-settings-section=claude]').click()")
@@ -3250,7 +3512,7 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     );
     let default = "document.getElementById('git-default')";
     page.until(&format!(
-        "!{default}.disabled && [...{default}.options].map((o) => o.value).join() === 'host,none,play'"
+        "!{default}.disabled && [...{default}.querySelectorAll('option')].map((o) => o.value).join() === 'host,none,play'"
     ))
     .await;
     page.until("document.getElementById('git-profiles').textContent.includes('Me <me@play>')")
@@ -3263,6 +3525,19 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
              document.getElementById('git-profile').requestSubmit(); }})()"
         )
     };
+    // The user goes through each field first: a field left empty shows that it is required, and a
+    // form sent and started anew shows that of none.
+    page.run(
+        "['id', 'name', 'email', 'key'].forEach((n) => document.getElementById(`git-profile-${n}`).focus()); \
+         document.activeElement.blur()",
+    )
+    .await;
+    let shown = "[...document.querySelectorAll('#git-profile h5-field-text')].map((f) => \
+                 f.shadowRoot.querySelector('[part=support]').textContent).join('|')";
+    page.until(&format!("{shown}.includes('Required field')"))
+        .await;
+    let supporting = "[...document.querySelectorAll('#git-profile h5-field-text')].map((f) => \
+                      f.getAttribute('supporting') ?? '').join('|')";
     page.run(&fill(
         "work",
         "Me",
@@ -3278,12 +3553,13 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     assert_eq!(kept["start.gh"], json!(false));
     assert_eq!(kept["logins.gh"], json!("off"));
     assert_eq!(kept["git.profiles"]["play"]["email"], json!("me@play"));
+    page.until(&format!("{shown} === {supporting}")).await;
     // A new git profile reaches a Workspace by its volume at its next start, so no file is written
     // for it on the host (SEC-git-config-in-a-volume §17).
     assert!(!home.join(".config/brood/git/work").exists());
     // The new git profile is a choice of git.default, which the menu sets.
     page.until(&format!(
-        "[...{default}.options].some((o) => o.value === 'work')"
+        "[...{default}.querySelectorAll('option')].some((o) => o.value === 'work')"
     ))
     .await;
     page.run(&format!(
@@ -3293,10 +3569,10 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
     kept_when(&home, |kept| kept["git.default"] == json!("work")).await;
     // Edit changes one, and its name stays.
     page.run(
-        "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('work ')).querySelector('button').click()",
+        "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('work ')).querySelector('h5-button').click()",
     )
     .await;
-    page.until("document.getElementById('git-profile-id').readOnly && document.getElementById('git-profile-email').value === 'me@work'")
+    page.until("document.getElementById('git-profile-id').shadowRoot.querySelector('input').readOnly && document.getElementById('git-profile-email').value === 'me@work'")
         .await;
     page.run(
         "document.getElementById('git-profile-name').value = 'Other'; document.getElementById('git-profile').requestSubmit()",
@@ -3314,10 +3590,25 @@ async fn the_section_of_git_adds_changes_and_removes_git_profiles_and_chooses_th
         .await;
     let kept = kept_when(&home, |_| true).await;
     assert_eq!(kept["git.profiles"]["play"]["name"], json!("Me"));
+    // A name of a git profile is 1 to 32 of a-z, 0-9, and -, beginning with a letter
+    // (SEC-git-config-in-a-volume §3): another is refused at the field, and the form is not sent:
+    // a valid form fires `submit` within `requestSubmit()`.
+    page.run(
+        "window.submitted = 0; \
+         document.getElementById('git-profile').addEventListener('submit', () => submitted++)",
+    )
+    .await;
+    page.run(&fill("Work!", "Me", "x@x", "")).await;
+    assert_eq!(page.ask("submitted").await, Ok(json!(0)));
+    assert_eq!(
+        page.ask("document.getElementById('git-profile-id').matches(':invalid')")
+            .await,
+        Ok(json!(true))
+    );
     // A git profile in use stays, and the page says what names it.
     let remove = |id: &str| {
         format!(
-            "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('{id} ')).querySelectorAll('button')[1].click()"
+            "[...document.querySelectorAll('#git-profiles li')].find((li) => li.textContent.startsWith('{id} ')).querySelectorAll('h5-button')[1].click()"
         )
     };
     page.run(&remove("play")).await;
@@ -3357,10 +3648,10 @@ async fn the_start_form_offers_each_choice_of_git_and_names_one_only_where_the_u
     // It offers the host's, none, and each git profile, and stands at git.default.
     let choice = "document.getElementById('start-git')";
     page.until(&format!(
-        "[...{choice}.options].map((o) => o.value).join() === 'host,none,play,work' && {choice}.value === 'work'"
+        "[...{choice}.querySelectorAll('option')].map((o) => o.value).join() === 'host,none,play,work' && {choice}.value === 'work'"
     ))
     .await;
-    let shown = "document.getElementById('start-git-row').checkVisibility()";
+    let shown = "document.getElementById('start-git').checkVisibility()";
     assert_eq!(page.ask(shown).await, Ok(json!(true)));
     // A Git URL is offered it alike.
     page.run(
@@ -3395,10 +3686,15 @@ async fn the_start_form_offers_each_choice_of_git_and_names_one_only_where_the_u
         page.run(r#"document.getElementById("new").click()"#).await;
         page.run(&folder(name)).await;
         if let Some(chosen) = chosen {
+            // Chosen as the user does: the select opens on a click, and a click on an option
+            // chooses it.
             page.run(&format!(
-                "{choice}.value = '{chosen}'; {choice}.dispatchEvent(new Event('change'))"
+                "{{ const c = {choice}; c.shadowRoot.querySelector('[part~=field]').click(); \
+                 const i = [...c.querySelectorAll('option')].findIndex((o) => o.value === '{chosen}'); \
+                 c.shadowRoot.getElementById(`option-${{i}}`).click(); }}"
             ))
             .await;
+            page.until(&format!("{choice}.value === '{chosen}'")).await;
         }
         page.run(r#"document.getElementById("start").requestSubmit()"#)
             .await;
@@ -3444,6 +3740,9 @@ async fn the_folder_git_urls_are_cloned_into_is_chosen_among_the_hosts_folders()
          document.getElementById('chooser-crumbs').textContent.endsWith('clones')",
     )
     .await;
+    // A folder without folders gives the focus to the choice of it.
+    page.until("document.activeElement?.id === 'chooser-choose'")
+        .await;
     page.run("document.getElementById('chooser-choose').click()")
         .await;
     page.until("!document.getElementById('folder-chooser').open")
@@ -3546,7 +3845,9 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     assert!(decoded.success());
     let notes = uploads.join("18-notes.txt");
     std::fs::write(&notes, "Some notes.").unwrap();
-    let [image, notes] = [&image, &notes].map(|p| p.display().to_string());
+    let marked = uploads.join("19-notes.md");
+    std::fs::write(&marked, "# Notes\n\nMarked notes.").unwrap();
+    let [image, notes, marked] = [&image, &notes, &marked].map(|p| p.display().to_string());
     let of = |n: usize, role: &str, content: Value| {
         json!({
             "type": role, "uuid": format!("line-{n}"), "timestamp": format!("2026-12-20T00:{n:02}:00.000Z"),
@@ -3563,7 +3864,7 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
         line(
             1,
             "user",
-            &format!("Look at this.\n\nAttached files:\n- {image}\n- {notes}"),
+            &format!("Look at this.\n\nAttached files:\n- {image}\n- {notes}\n- {marked}"),
         ),
         of(
             2,
@@ -3692,7 +3993,7 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
     assert_eq!(
         page.ask("document.querySelector('#history .message.user').innerText.split(/\\n+/)")
             .await,
-        Ok(json!(["Look at this.", "notes.txt"]))
+        Ok(json!(["Look at this.", "notes.txt", "notes.md"]))
     );
     // What was handed over stands in the chat itself, and a file that is gone by its name.
     page.until(&format!(
@@ -3737,12 +4038,31 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
         .await;
     page.until("document.getElementById('preview-body').textContent.includes('Some notes.')")
         .await;
-
-    // The page has its own font, also for its headings.
-    page.until("[...document.fonts].some((f) => f.family.includes('Hanken Grotesk') && f.status === 'loaded')")
+    // Markdown shows rendered, and its source with facet's segment beside the first.
+    page.run("document.querySelectorAll('.message.user .file')[1].click()")
+        .await;
+    page.until("document.getElementById('preview-body').textContent.includes('Marked notes.')")
         .await;
     assert_eq!(
-        page.ask("[...document.querySelectorAll('body, h1, h2, button')].every((n) => getComputedStyle(n).fontFamily.includes('Hanken Grotesk'))")
+        page.ask("document.querySelector('#preview-body h1')?.textContent ?? null")
+            .await,
+        Ok(json!("Notes"))
+    );
+    page.run(
+        "document.getElementById('preview-views').shadowRoot \
+         .querySelectorAll('[part~=segment]')[1].click()",
+    )
+    .await;
+    page.until("document.getElementById('preview-body').textContent.includes('# Notes')")
+        .await;
+
+    // The page takes facet's typeface, also for its headings.
+    page.until(
+        "[...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded')",
+    )
+    .await;
+    assert_eq!(
+        page.ask("[...document.querySelectorAll('body, h1, h2, button')].every((n) => getComputedStyle(n).fontFamily.startsWith('Inter'))")
             .await,
         Ok(json!(true))
     );
@@ -3943,6 +4263,11 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
         let item = format!(r##"document.querySelector('#workspaces [data-name="{name}"]')"##);
         page.until(&format!("{item} !== null")).await;
         page.run(&format!("{item}.click()")).await;
+        // The list is drawn anew as a Workspace goes, which can take a click on the old item.
+        page.until(&format!(
+            "document.getElementById('title').textContent === '{name}'"
+        ))
+        .await;
         page.run("document.getElementById('menu-button').click()")
             .await;
         page.run("document.getElementById('remove-workspace').click()")
@@ -3981,6 +4306,8 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
     let item = r##"document.querySelector('#workspaces [data-name="gamma"]')"##;
     page.until(&format!("{item} !== null")).await;
     page.run(&format!("{item}.click()")).await;
+    page.until("document.getElementById('title').textContent === 'gamma'")
+        .await;
     page.run("document.getElementById('menu-button').click()")
         .await;
     page.run("document.getElementById('remove-workspace').click()")

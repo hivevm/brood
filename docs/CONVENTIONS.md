@@ -53,9 +53,12 @@ none. Few entries that hold beat many that are skimmed; which go is
   (#135 to #137), and a second round of review for a new test's `sleep 3`. In the API tests,
   `wait::check` refuses a sleep outside `tests/wait/` unless the line before it names what it
   outlasts, as `// Outlasts: <what>`.
-- **A choice in the web UI has the page's own look** — what is on or off is a switch
-  (`role="switch"`), a choice of few short options stands side by side (`data-segments`), and any
-  other is a `<select>` that `pick.js` shows as a menu; a box to check is for what is picked out of
-  a list or asked for once. A question of Claude Code shows its options as rows with a letter
-  (`role="radio"` or `role="checkbox"`), as Claude's own UI does. A control of the browser's own
+- **A choice in the web UI is facet's**
+  ([ARC-web-ui-controls-from-facet](adr/ARC-web-ui-controls-from-facet.md)) — what is on or off is a
+  switch (`h5-switch`), a choice of few short options stands side by side (`h5-segmented-button`),
+  and any other is a select (`h5-select`); a box to check is for what is picked out of a list or
+  asked for once. A question of Claude Code shows its options as rows with a letter
+  (`role="radio"` or `role="checkbox"`), as Claude's own UI does, since no component of facet has
+  the letters and the row for an answer of one's own. The page's own parts take facet's colour
+  roles through the variables of `style.css` (clause 3 of the ADR). A control of the browser's own
   looks different in each browser.

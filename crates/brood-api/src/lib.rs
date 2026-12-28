@@ -53,6 +53,10 @@ const TERM: &str = "xterm-256color";
 /// other's.
 const COOKIE: &str = "brood_token_";
 
+/// The files of facet's browser bundle, the design system of the web UI, embedded in the binary
+/// (§6). `build.rs` lists them from the bundle's own `SHA256SUMS`.
+const FACET: &[(&str, &str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/facet.rs"));
+
 /// The files of the web UI, embedded in the binary (§6).
 const FILES: &[(&str, &str, &[u8])] = &[
     (
@@ -86,11 +90,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../web/tools.js"),
     ),
     (
-        "/pick.js",
-        "text/javascript; charset=utf-8",
-        include_bytes!("../web/pick.js"),
-    ),
-    (
         "/settings.js",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/settings.js"),
@@ -119,26 +118,6 @@ const FILES: &[(&str, &str, &[u8])] = &[
         "/vendor/addon-fit.mjs",
         "text/javascript; charset=utf-8",
         include_bytes!("../web/vendor/addon-fit.mjs"),
-    ),
-    (
-        "/vendor/hanken-grotesk-latin-wght-normal.woff2",
-        "font/woff2",
-        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-normal.woff2"),
-    ),
-    (
-        "/vendor/hanken-grotesk-latin-wght-italic.woff2",
-        "font/woff2",
-        include_bytes!("../web/vendor/hanken-grotesk-latin-wght-italic.woff2"),
-    ),
-    (
-        "/vendor/hanken-grotesk-latin-ext-wght-normal.woff2",
-        "font/woff2",
-        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-normal.woff2"),
-    ),
-    (
-        "/vendor/hanken-grotesk-latin-ext-wght-italic.woff2",
-        "font/woff2",
-        include_bytes!("../web/vendor/hanken-grotesk-latin-ext-wght-italic.woff2"),
     ),
 ];
 
@@ -446,7 +425,7 @@ fn router_with<B: Backend + 'static>(
         .route("/api/v1/containers/{id}/stop", post(containers::stop::<B>))
         .route("/api/v1/volumes", get(volumes_networks::volumes::<B>))
         .route("/api/v1/networks", get(volumes_networks::networks::<B>));
-    for (path, kind, body) in FILES {
+    for (path, kind, body) in FILES.iter().chain(FACET) {
         app = app.route(path, get(move || async move { file(kind, body) }));
     }
     let app = app

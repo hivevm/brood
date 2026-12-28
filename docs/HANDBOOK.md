@@ -1255,12 +1255,13 @@ shows the history.
 
 ### The settings dialog
 
-*Settings*, in the menu at the foot of the sidebar, opens a dialog. It sets the colours, light,
-dark, or as the system has them, the text size and the cursor of the terminals, and whether the chat
-suggests the next prompt. Each such change holds at once, also in a terminal that is open, and stays
-in this browser alone. The sections *Claude Code*, *GitHub*, *Git*, *Git sources*, and *Telemetry*
-change the [settings](#settings) of the host, which `brood` reads too. Each section offers only its
-topic's keys, and a change in one leaves the others' keys as they were:
+*Settings*, in the menu at the foot of the sidebar, opens a dialog. It sets the theme, light, dark,
+or as the system has it, and the colours, Terracotta, facet's baseline, or one of its presets, the
+text size and the cursor of the terminals, and whether the chat suggests the next prompt. Each such
+change holds at once, also in a terminal that is open, and stays in this browser alone. The sections
+*Claude Code*, *GitHub*, *Git*, *Git sources*, and *Telemetry* change the [settings](#settings) of
+the host, which `brood` reads too. Each section offers only its topic's keys, and a change in one
+leaves the others' keys as they were:
 
 - *Claude Code* and *GitHub*: whether Brood installs the program, and whether a local folder's new
   Workspace gets the host's [login](#logins). Claude Code's is a switch of `logins.claude`.
