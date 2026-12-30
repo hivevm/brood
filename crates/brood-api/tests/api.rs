@@ -1951,7 +1951,7 @@ async fn a_git_url_starts_with_exactly_the_hosts_paths_and_variables_allowed_at_
     assert_eq!(done["done"]["name"], "reaches", "{done}");
 }
 
-// Verifies: API-daemon-exposes-app-ports G-26
+// Verifies: API-app-ports-one-tab-each G-26
 #[tokio::test(flavor = "multi_thread")]
 async fn a_git_urls_container_that_exposes_is_refused_with_its_addresses_until_allowed() {
     let url = "https://example.com/team/exposes.git";
@@ -3287,7 +3287,7 @@ async fn read_until(socket: &mut Socket, needle: &str) -> String {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_holds_a_running_workspaces_forwards_serve_shows_them_and_frees_them_on_stop() {
-    //! Verifies: API-daemon-exposes-app-ports
+    //! Verifies: API-app-ports-one-tab-each
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -3381,7 +3381,7 @@ async fn until(served: &Served, check: impl Fn(&serde_json::Value) -> bool, what
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
-    //! Verifies: API-daemon-exposes-app-ports
+    //! Verifies: API-app-ports-one-tab-each
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -3404,7 +3404,7 @@ async fn serve_shows_a_failed_tunnel_per_port_and_tries_it_again() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_serves_a_taken_port_at_the_next_free_one_and_names_both() {
-    //! Verifies: API-daemon-exposes-app-ports G-24
+    //! Verifies: API-app-ports-one-tab-each G-24
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap().port();
@@ -3868,7 +3868,7 @@ async fn a_session_ends_through_the_api_by_its_id() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_holds_no_forward_of_its_own_where_no_daemon_answers() {
-    //! Verifies: API-daemon-exposes-app-ports G-25
+    //! Verifies: API-app-ports-one-tab-each G-25
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let port = free_port();
     *fake.ports.lock().unwrap() = vec![port];
@@ -4600,7 +4600,7 @@ async fn a_collector_out_of_reach_leaves_every_request_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_loopback_without() {
-    //! Verifies: API-daemon-exposes-app-ports G-26
+    //! Verifies: API-app-ports-one-tab-each G-26
     for exposed in [true, false] {
         let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
         let (inside, host) = (free_port(), free_port());
@@ -4647,7 +4647,7 @@ async fn the_holder_serves_a_pair_on_the_address_its_label_exposes_and_on_the_lo
 #[tokio::test(flavor = "multi_thread")]
 async fn the_holder_opens_the_browser_once_where_a_port_asks_and_serves_an_app_port_pair_at_its_host_port()
  {
-    //! Verifies: API-host-browser-opened-on-request API-daemon-exposes-app-ports G-29
+    //! Verifies: API-host-browser-opened-on-request API-app-ports-one-tab-each G-29
     let fake = Fake::with(&[("alpha", "/src/alpha", "running")]);
     let (browse, notify, inside, host) = (free_port(), free_port(), free_port(), free_port());
     *fake.ports.lock().unwrap() = vec![browse, notify];
@@ -4759,7 +4759,7 @@ async fn ends(pid: &str, what: &str) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
-    //! Verifies: API-vscode-runs-with-aliases G-23
+    //! Verifies: API-vscode-runs-with-guessed-uri G-23
     let folder = std::env::temp_dir().join(format!("brood-api-unanswered-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -4823,7 +4823,7 @@ async fn a_compound_that_does_not_get_through_leaves_no_session_unnamed() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_the_hosts_browser() {
-    //! Verifies: API-vscode-runs-with-aliases G-23
+    //! Verifies: API-vscode-runs-with-guessed-uri G-23
     let folder = std::env::temp_dir().join(format!("brood-api-run-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -4987,7 +4987,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
     );
 
     // An unclosed variable is refused by name before anything runs, as an unknown one is.
-    // Verifies: API-vscode-runs-with-aliases
+    // Verifies: API-vscode-runs-with-guessed-uri
     std::fs::write(
         folder.join(".vscode/tasks.json"),
         r#"{ "tasks": [
@@ -5011,7 +5011,7 @@ async fn tasks_and_launch_configurations_run_with_their_dependencies_and_open_th
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
-    //! Verifies: API-vscode-runs-with-aliases
+    //! Verifies: API-vscode-runs-with-guessed-uri
     let folder = std::env::temp_dir().join(format!("brood-api-missing-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();
@@ -5074,7 +5074,7 @@ async fn a_file_that_is_missing_holds_nothing_and_refuses_nothing() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_compound_answers_once_its_parts_started_and_each_address_opens_after_the_answer() {
-    //! Verifies: API-vscode-runs-with-aliases
+    //! Verifies: API-vscode-runs-with-guessed-uri
     let folder = std::env::temp_dir().join(format!("brood-api-compound-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&folder);
     std::fs::create_dir_all(folder.join(".vscode")).unwrap();

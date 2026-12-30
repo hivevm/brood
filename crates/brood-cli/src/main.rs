@@ -744,7 +744,7 @@ async fn ready(backend: &DockerBackend, started: &start_steps::Started) -> Done 
 }
 
 /// Starts `brood daemon` where none runs, so that the forwards outlive brood; a daemon that does
-/// not start is named, and fails nothing (API-daemon-exposes-app-ports §10).
+/// not start is named, and fails nothing (API-app-ports-one-tab-each §10).
 async fn start_daemon() -> Option<daemon::Status> {
     let started = match daemon::dir() {
         Ok(dir) => daemon::ensure(&dir).await,
@@ -767,7 +767,7 @@ async fn start_daemon() -> Option<daemon::Status> {
 }
 
 /// `brood daemon`: holds the forwards in the foreground, or tells of the daemon that runs, or
-/// stops it (API-daemon-exposes-app-ports §10, §11).
+/// stops it (API-app-ports-one-tab-each §10, §11).
 async fn daemon_command(action: Option<DaemonAction>) -> Done {
     let dir = daemon::dir()?;
     match action {
@@ -936,7 +936,7 @@ async fn serve(port: Option<u16>, otlp: Option<&str>) -> Done {
     settings.otlp = otlp.map(String::from);
     // The daemon alone holds the forwards, started where none runs, and serve shows them. Where
     // none runs, serve holds none and shows none, until one starts
-    // (API-daemon-exposes-app-ports §9, §11).
+    // (API-app-ports-one-tab-each §9, §11).
     let held = start_daemon().await.is_some();
     // Caught from before the next line on, so that a Ctrl-C right after it ends serve in order.
     let mut interrupt = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt())?;
@@ -1028,7 +1028,7 @@ fn left_lines(workspaces: Option<&[String]>, daemon: Option<u32>) -> Vec<String>
 }
 
 /// Shows the forwards the daemon holds of a Workspace, starting the daemon where none runs. It
-/// holds no forward itself (API-daemon-exposes-app-ports §9, §10, §11); with `host_ports`, it
+/// holds no forward itself (API-app-ports-one-tab-each §9, §10, §11); with `host_ports`, it
 /// holds those host ports while it runs (SEC-host-ports-allowed-per-start §3).
 async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
     let backend = DockerBackend::connect()?;
@@ -1091,7 +1091,7 @@ async fn forward(given: Option<&str>, host_ports: &[u16]) -> Done {
 
 /// Prints the forwards of the Workspace `name` as the daemon holds them, each once, and each found
 /// port that closes, until the Workspace stopped and the daemon closed its ports
-/// (API-daemon-exposes-app-ports §11).
+/// (API-app-ports-one-tab-each §11).
 async fn show_forwards(
     backend: &DockerBackend,
     name: &str,
@@ -1472,7 +1472,7 @@ async fn exec(
 }
 
 /// The Workspace's folder, its tasks and launch configurations, and the connection that reads
-/// them (API-vscode-runs-with-aliases §1).
+/// them (API-vscode-runs-with-guessed-uri §1).
 async fn runnables_of(
     given: Option<&str>,
 ) -> Result<(String, Connection, String, brood_core::vscode::Runnables), Box<dyn std::error::Error>>

@@ -165,16 +165,17 @@ function renderDetails() {
   $("env-container").textContent = (w.container ?? "").slice(0, 12);
   $("env-container").title = w.container ?? "";
   showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
-  // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
-  // (API-daemon-exposes-app-ports §14).
+  // Each forward: one served over TCP is a link to its address on the host, opened in the tab named
+  // by that address, which a second click loads again. The tab keeps its `opener`, without which
+  // the browser finds it by its name no more; the server's `no-referrer` policy stands in for
+  // `noreferrer` (API-app-ports-one-tab-each §14).
   const forwards = (w.forwards ?? []).map((f) => {
     const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
     return element("li", {}, served
       ? element("a", {
         className: "forward",
         href: forwardUrl(f),
-        target: "_blank",
-        rel: "noopener noreferrer",
+        target: `brood-forward ${forwardUrl(f)}`,
         textContent: forwardText(f),
       })
       : element("span", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) }));
@@ -391,7 +392,7 @@ function begin({ withRemote = false, rebuild = null, had = null, ...request }, s
     // The host's paths and variables it was refused for, each with whether the user checked it.
     access: null,
     // The host addresses its container exposes on, which it was refused for
-    // (API-daemon-exposes-app-ports §15).
+    // (API-app-ports-one-tab-each §15).
     exposure: null,
     // The ports of the host's loopback it was refused for (SEC-host-ports-allowed-per-start §5).
     hostPorts: null,
@@ -630,7 +631,7 @@ $("start-with-command").addEventListener("click", () => {
   begin({ ...request, hostCommand }, source, label);
 });
 // A Git URL's container exposes its ports only by the user's word for this start
-// (API-daemon-exposes-app-ports §15).
+// (API-app-ports-one-tab-each §15).
 $("start-with-exposure").addEventListener("click", () => {
   const { request, source, label } = shownStart;
   begin({ ...request, allowExposure: true }, source, label);
@@ -3453,7 +3454,7 @@ setInterval(() => {
 }, 3000);
 
 // The host of a forward on `address`: the loopback for one on every address, else that address
-// (API-daemon-exposes-app-ports §14).
+// (API-app-ports-one-tab-each §14).
 function linkHost(address) {
   if (!address) return "localhost";
   if (address === "0.0.0.0") return "127.0.0.1";
@@ -3467,7 +3468,7 @@ function forwardUrl(f) {
 }
 
 // A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-// the error that keeps it closed (API-daemon-exposes-app-ports §11).
+// the error that keeps it closed (API-app-ports-one-tab-each §11).
 function forwardText(f) {
   // A port of the host the Workspace reaches (SEC-host-ports-allowed-per-start §7).
   if (f.toHost) {
@@ -4323,7 +4324,7 @@ function size(bytes) {
 
 // The tab Run: the Workspace's launch configurations and tasks on the left, each with its buttons
 // Start, Restart, and Stop, and the output of the one chosen on the right. Each runs as a process
-// Session (API-vscode-runs-with-aliases §7), which Stop signals and which outlives the page.
+// Session (API-vscode-runs-with-guessed-uri §7), which Stop signals and which outlives the page.
 
 // What `.vscode` of the Workspace selected names, as last read: each entry with its `key`.
 let runnables = [];

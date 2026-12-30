@@ -1,5 +1,5 @@
 //! Runs a Workspace's VS Code tasks and launch configurations without a debugger, as `brood task`,
-//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-aliases). The files are
+//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-guessed-uri). The files are
 //! read by `brood_devcontainer::vscode`; here their commands run through the Brood Server.
 
 use std::collections::HashMap;
@@ -107,7 +107,7 @@ fn shell_of(values: &Values<'_>) -> String {
 }
 
 /// Refuses an unclosed variable in `texts`, and every variable Brood does not interpret, before
-/// anything runs (API-vscode-runs-with-aliases §6).
+/// anything runs (API-vscode-runs-with-guessed-uri §6).
 fn refuse_unknown(texts: &[String]) -> Result<(), String> {
     if let Some(refusal) = texts.iter().find_map(|t| vscode::unclosed_variable(t)) {
         return Err(refusal);
@@ -692,12 +692,14 @@ enum Launched {
 #[derive(Clone, Debug)]
 pub struct ServerReady {
     pattern: Regex,
-    uri_format: String,
+    /// `None` where `uriFormat` is unset (§5).
+    uri_format: Option<String>,
 }
 
 impl ServerReady {
     /// The URL `line` opens, where it matches: `%s` takes the pattern's first group, or the
-    /// whole match where it has none.
+    /// whole match where it has none. Without a `uriFormat`, a port opens
+    /// `http://localhost:<port>` and any other capture opens as it stands, as in VS Code.
     pub fn url(&self, line: &str) -> Option<String> {
         let line = plain(line);
         let captures = self.pattern.captures(&line)?;
@@ -706,7 +708,14 @@ impl ServerReady {
             .or_else(|| captures.get(0))
             .map(|m| m.as_str())
             .unwrap_or_default();
-        Some(self.uri_format.replace("%s", value))
+        let format = match &self.uri_format {
+            Some(format) => format.as_str(),
+            None if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) => {
+                "http://localhost:%s"
+            }
+            None => "%s",
+        };
+        Some(format.replace("%s", value))
     }
 }
 
@@ -753,7 +762,11 @@ async fn launched(
                     launch.name
                 )
             })?,
-            uri_format: values.substitute(&ready.uri_format)?,
+            uri_format: ready
+                .uri_format
+                .as_deref()
+                .map(|format| values.substitute(format))
+                .transpose()?,
         }),
         Some(ready) => {
             report.note(&format!(
@@ -924,7 +937,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-runs-with-aliases G-23
+    //! Verifies: API-vscode-runs-with-guessed-uri G-23
     use super::*;
 
     #[test]
@@ -963,7 +976,7 @@ mod tests {
     fn server_ready_takes_the_first_group_or_the_whole_match() {
         let ready = ServerReady {
             pattern: Regex::new("localhost:([0-9]+)").unwrap(),
-            uri_format: "http://localhost:%s".into(),
+            uri_format: Some("http://localhost:%s".into()),
         };
         assert_eq!(
             ready.url("  ➜  Local:   http://localhost:5173/").as_deref(),
@@ -972,11 +985,24 @@ mod tests {
         assert_eq!(ready.url("building"), None);
         let whole = ServerReady {
             pattern: Regex::new("https?://\\S+").unwrap(),
-            uri_format: "%s".into(),
+            uri_format: Some("%s".into()),
         };
         assert_eq!(
             whole.url("ready at http://0.0.0.0:8080").as_deref(),
             Some("http://0.0.0.0:8080")
+        );
+        // Without a uriFormat, a captured URL opens as it stands and a port on localhost.
+        let unset = ServerReady {
+            pattern: Regex::new("(https?://\\S+|[0-9]+)$").unwrap(),
+            uri_format: None,
+        };
+        assert_eq!(
+            unset.url("catalog: http://localhost:3001/").as_deref(),
+            Some("http://localhost:3001/")
+        );
+        assert_eq!(
+            unset.url("listening on port 3001").as_deref(),
+            Some("http://localhost:3001")
         );
     }
 

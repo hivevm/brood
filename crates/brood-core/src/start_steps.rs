@@ -39,7 +39,7 @@ pub struct Options {
     /// (SEC-host-ports-allowed-per-start §4).
     pub allow_host_ports: bool,
     /// Let a Git URL's Definition expose an `appPort` on the host address it names
-    /// (API-daemon-exposes-app-ports §15).
+    /// (API-app-ports-one-tab-each §15).
     pub allow_exposure: bool,
     /// The host's paths and variables a Git URL's Definition may reach, by name
     /// (SEC-host-access-asked-each-start §4).

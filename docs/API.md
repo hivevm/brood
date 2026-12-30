@@ -93,7 +93,7 @@ $ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8417/api/v1/workspaces
 | `git` | The choice of git its container was created with, as its label says: `host`, `none`, or a git profile's name, or other text, which a start refuses ([SEC-git-config-in-a-volume](adr/SEC-git-config-in-a-volume.md)); null where it records none. |
 | `claudeData` | Its folder of Claude Code's data, as its label says; null for a container of an older Brood ([OPS-claude-data-kept-per-workspace](adr/OPS-claude-data-kept-per-workspace.md)). |
 | `again` | The fields of a start (`logins`, `git`, `display`) that give a new container each choice this one kept, as a rebuild carries them over; a field is left out where the label records none or a text Brood cannot read. `display` is left out, too, for a container that does not say by its label `brood.from-url` where its source came from, since its image could have set the label of the display. A client whose rebuild finds the container gone starts the source with them ([API-workspace-rebuilt-from-its-definition](adr/API-workspace-rebuilt-from-its-definition.md)). |
-| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). |
+| `forwards` | The ports `brood daemon` forwards, which `brood serve` starts and shows; empty where no daemon answers ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)): those of its `forwardPorts`, and those a process in it listens on (`found`) unless `onAutoForward` is `ignore`. Each names the port in the Workspace, the `host_port` on `127.0.0.1` that serves it, the next free one where the same port is taken, `address` where an `appPort` exposes it on another address of the host, and its `label` and `protocol` from `portsAttributes`; `protocol` is `udp` for a UDP port. `error` names why a port stays closed, as a taken port with `requireLocalPort` ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)). An entry with `"toHost": true` is a port of the host's loopback that the Workspace reaches as `localhost:<port>` ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). |
 
 Status `502` with an error says the container engine could not be reached.
 
@@ -253,7 +253,7 @@ belong to the Workspace's user. Brood removes no upload.
 ### `GET /api/v1/workspaces/{name}/run`
 
 The tasks, launch configurations, compounds, and inputs of the Workspace's `.vscode`, each with the
-inputs it asks ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)):
+inputs it asks ([API-vscode-runs-with-guessed-uri](adr/API-vscode-runs-with-guessed-uri.md)):
 
 ```json
 { "tasks": [ { "label": "ui:dev", "background": true, "runs": true, "inputs": [] } ],
@@ -647,7 +647,7 @@ the variables that it may read, for a new container or in the commands of one th
 ([SEC-host-access-asked-each-start](adr/SEC-host-access-asked-each-start.md)).
 `allowExposure` is optional and false where left out: only with it does a Git URL's Definition
 expose an `appPort` on the host address it names, such as `0.0.0.0`; without it, the port is
-served on `127.0.0.1` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+served on `127.0.0.1` ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)).
 `allowHostPorts` is optional and false where left out: only with it does a Git URL's Workspace
 reach the ports of the host's loopback that its Definition's `customizations.brood.hostPorts`
 names, all of them. Without it, the start of a new container whose Definition names such ports is
@@ -711,7 +711,7 @@ that is no such request gets an error. The server then sends text messages:
 | `{"done":{"name":..,"source":..,"container":..,"folder":..,"user":..,"outcome":..,"claude":{..}}}` | The Workspace runs. `outcome` is `created`, `started`, or `running`. `claude` is `{"state":"present"}`, `installed`, `skipped`, or `{"state":"unavailable","reason":"…"}`. |
 | `{"error":"…"}` | The start was refused or failed, with the reason, such as git's own. |
 | `{"error":"…","hostCommand":"\"make env\""}` | The start was refused for the `initializeCommand` of a Git URL's Definition. `hostCommand` is the command on one line, a string, an array, or an object as in the Definition. Its variables are filled in, so it may hold the value of one. |
-| `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). |
+| `{"error":"…","exposure":["0.0.0.0:4320"]}` | The start was refused because the existing container of a Git URL exposes its ports on these host addresses, and the request lacks `allowExposure` ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)). |
 | `{"error":"…","hostPorts":[9222]}` | The start was refused because a Git URL's Workspace reaches these ports of the host's loopback, and the request lacks `allowHostPorts`: a new container's Definition names them, or an existing container's label holds them ([SEC-host-ports-allowed-per-start](adr/SEC-host-ports-allowed-per-start.md)). The same request with `allowHostPorts` starts it. A refusal for a port the Definition no longer names carries no `hostPorts`, since only a new container drops it. |
 | `{"error":"…","hostAccess":{"paths":[{"path":"/home/me/.ssh","writable":true}],"env":["EDITOR"]}}` | The start was refused for what the Definition of a Git URL reaches of the host: each path and each variable that the request does not allow. No variable carries its value. |
 | `{"error":"…","logins":["claude","gh"]}` | The start was refused, since the Definition reaches a login of the host that the Workspace does not get, by a variable such as `GH_TOKEN` ([SEC-logins-host-or-none-chosen](adr/SEC-logins-host-or-none-chosen.md)). A mount that reaches a login is refused as one of the home, without `logins`. `logins` names each such program, `claude` or `gh`, in that order. A client tells this refusal by the field, not by the words of `error`. |

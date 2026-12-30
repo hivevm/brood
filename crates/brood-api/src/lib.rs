@@ -148,7 +148,7 @@ pub struct Settings {
     /// (OPS-one-collector-shown-per-signal §1, §8).
     pub otlp: Option<String>,
     /// Opens the host's browser, for a launch's `serverReadyAction` and its `url`
-    /// (API-vscode-runs-with-aliases §4, §5).
+    /// (API-vscode-runs-with-guessed-uri §4, §5).
     pub opener: brood_core::opener::Opener,
 }
 
@@ -203,7 +203,7 @@ struct Shared<B> {
     /// The name of this server's cookie.
     cookie: String,
     /// The forwards the daemon holds, as `serve` last read them, by Workspace
-    /// (API-daemon-exposes-app-ports §11).
+    /// (API-app-ports-one-tab-each §11).
     forwards: std::sync::Mutex<Forwards>,
     /// The folders whose file system is being read (API-engine-capacity-shown §7).
     disk_reads: disks::Reads,
@@ -236,7 +236,7 @@ pub type ForwardSource =
 /// Serves the API and the web UI on `listener` until the process ends, reaching Workspaces
 /// through `backend` and placing the Brood Server from `servers`. It shows the forwards
 /// `source` gives, asked once a second, and none while it gives none. It holds no forward itself:
-/// the daemon alone does (API-daemon-exposes-app-ports §9, §11).
+/// the daemon alone does (API-app-ports-one-tab-each §9, §11).
 pub async fn serve<B: Backend + 'static>(
     listener: TcpListener,
     backend: B,
@@ -586,13 +586,13 @@ impl From<brood_core::labels::Again> for AgainView {
 }
 
 /// A forwarded port as the API shows it: the port in the Workspace, served on the host's
-/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-daemon-exposes-app-ports §11).
+/// `127.0.0.1` at `host_port`, or kept closed by `error` (API-app-ports-one-tab-each §11).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub struct ForwardView {
     pub port: u16,
     pub host_port: Option<u16>,
     /// The host address it is served on, where an `appPort` names one; absent for `127.0.0.1`
-    /// (API-daemon-exposes-app-ports §13).
+    /// (API-app-ports-one-tab-each §13).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub address: Option<std::net::IpAddr>,
     pub label: Option<String>,
@@ -686,7 +686,7 @@ async fn workspaces<B: Backend>(shared: &Shared<B>) -> Result<Vec<WorkspaceView>
 pub type Forwards = std::collections::HashMap<String, Vec<ForwardView>>;
 
 /// The forwards of every running Workspace, held by `brood daemon`
-/// (API-daemon-exposes-app-ports §9).
+/// (API-app-ports-one-tab-each §9).
 pub struct Holder<B> {
     backend: B,
     servers: Servers,
@@ -732,7 +732,7 @@ impl<B: Backend + 'static> Holder<B> {
 }
 
 /// Holds the forwards of each running Workspace while `brood daemon` runs, and closes a
-/// Workspace's once it stops (API-daemon-exposes-app-ports §9).
+/// Workspace's once it stops (API-app-ports-one-tab-each §9).
 async fn hold_forwards<B: Backend + 'static>(shared: Arc<Holder<B>>) {
     // The task of each Workspace, aborted with this future, which closes its host ports.
     let mut held: std::collections::HashMap<String, AbortOnDrop> = Default::default();
@@ -770,7 +770,7 @@ impl Drop for AbortOnDrop {
 }
 
 /// Holds the forwards of one running Workspace until its Exec Tunnel ends: the ports its
-/// Definition names, and those its processes open (API-daemon-exposes-app-ports §5, §9).
+/// Definition names, and those its processes open (API-app-ports-one-tab-each §5, §9).
 async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspace) {
     let Ok(info) = shared.backend.inspect(&w.container).await else {
         return;
@@ -785,10 +785,10 @@ async fn hold_workspace<B: Backend + 'static>(shared: Arc<Holder<B>>, w: Workspa
     // What the container keeps, read through `Kept` alone (ARC-record-labels-in-one-module §9).
     let kept = brood_core::labels::Kept::listed(&info.labels);
     let app_ports = kept.app_ports;
-    // The pairs exposed on a host address by the label (API-daemon-exposes-app-ports §15).
+    // The pairs exposed on a host address by the label (API-app-ports-one-tab-each §15).
     let exposed = kept.exposed;
     // The ports `appPort` names are forwarded as `forwardPorts` are, a pair at its host port
-    // (API-daemon-exposes-app-ports §13).
+    // (API-app-ports-one-tab-each §13).
     let mut named = info.forward_ports.clone();
     for pair in &app_ports {
         if !named.contains(&pair.container) {
@@ -970,7 +970,7 @@ pub fn browser_url(
 
 /// `rule` of `port`, where `app_ports` names it: a pair serves at its host port, or not at all; a
 /// port alone as `forwardPorts` does. One that `exposed` names serves on its address alone, at its
-/// host port or not at all (API-daemon-exposes-app-ports §13, §15).
+/// host port or not at all (API-app-ports-one-tab-each §13, §15).
 pub fn app_port_rule(
     mut rule: forward::Rule,
     app_ports: &[brood_core::AppPort],
@@ -989,7 +989,7 @@ pub fn app_port_rule(
 }
 
 /// The host a link to a forward on `address` opens: the loopback for one on every address, else
-/// that address (API-daemon-exposes-app-ports §14).
+/// that address (API-app-ports-one-tab-each §14).
 pub fn link_host(address: Option<std::net::IpAddr>) -> String {
     match address {
         None => "localhost".to_string(),
@@ -1014,7 +1014,7 @@ pub fn found_rule(
     rule
 }
 
-/// The rule a holder forwards `port` by, from its attributes (API-daemon-exposes-app-ports §5,
+/// The rule a holder forwards `port` by, from its attributes (API-app-ports-one-tab-each §5,
 /// §6, §7).
 pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
     use brood_core::OnAutoForward;
@@ -1035,7 +1035,7 @@ pub fn forward_rule(attributes: &brood_core::PortAttributes) -> forward::Rule {
 }
 
 /// A forward in one line: its host port, the port in the Workspace, its label and protocol, or
-/// the error that keeps it closed (API-daemon-exposes-app-ports §11).
+/// the error that keeps it closed (API-app-ports-one-tab-each §11).
 pub fn describe(forward: &ForwardView) -> String {
     let port = forward.port;
     if forward.to_host {
@@ -1149,7 +1149,7 @@ async fn usage_of_one<B: Backend>(
 }
 
 /// `GET /api/v1/workspaces/{name}/run`: the tasks, launch configurations, compounds, and inputs
-/// of the Workspace's `.vscode` (API-vscode-runs-with-aliases §7).
+/// of the Workspace's `.vscode` (API-vscode-runs-with-guessed-uri §7).
 async fn runnables<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1291,7 +1291,7 @@ impl Drop for Unanswered {
 
 /// `POST /api/v1/workspaces/{name}/run`: runs a task, a launch configuration, or a compound as
 /// process Sessions, after what each needs first, and answers with their ids, the URLs opened,
-/// and what ran before them (API-vscode-runs-with-aliases §7). A compound is answered once its
+/// and what ran before them (API-vscode-runs-with-guessed-uri §7). A compound is answered once its
 /// configurations started; each opens the address of its `serverReadyAction` on its own after
 /// the answer, though the client went away.
 async fn run_one<B: Backend>(
@@ -1454,7 +1454,7 @@ struct StartOptions {
     #[serde(rename = "allowHostEnv", default)]
     allow_host_env: Vec<String>,
     /// Let a Git URL's definition expose an `appPort` on the host address it names
-    /// (API-daemon-exposes-app-ports §15).
+    /// (API-app-ports-one-tab-each §15).
     #[serde(rename = "allowExposure", default)]
     allow_exposure: bool,
     /// Let a Git URL's Workspace reach the host's ports its definition names
@@ -1663,7 +1663,7 @@ struct StartError {
     /// The programs whose login the Definition reaches and the start does not give.
     logins: Option<Vec<brood_core::claude::Login>>,
     /// The host addresses a Git URL's container exposes on, which the start does not allow
-    /// (API-daemon-exposes-app-ports §15).
+    /// (API-app-ports-one-tab-each §15).
     exposure: Option<Box<[std::net::SocketAddr]>>,
     /// The host's ports a Git URL's Definition or container reaches, which the start does not
     /// allow (SEC-host-ports-allowed-per-start §4).
@@ -2850,7 +2850,7 @@ mod tests {
 
     #[test]
     fn an_exposed_app_port_is_served_on_its_address_at_its_host_port_and_linked_there() {
-        //! Verifies: API-daemon-exposes-app-ports G-26
+        //! Verifies: API-app-ports-one-tab-each G-26
         use brood_core::AppPort;
         let pair = |host, container| AppPort {
             host,
@@ -2896,7 +2896,7 @@ mod tests {
 
     #[test]
     fn under_the_hosts_own_network_no_found_port_is_forwarded() {
-        //! Verifies: API-daemon-exposes-app-ports G-24
+        //! Verifies: API-app-ports-one-tab-each G-24
         let attributes = brood_core::PortsAttributes::default();
         assert_eq!(
             crate::found_rule(&attributes, false, 3000).auto,

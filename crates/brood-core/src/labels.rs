@@ -38,10 +38,10 @@ pub const CLAUDE_DATA_LABEL: &str = "brood.claudeData";
 /// named, `false`; a clone in a host folder has that folder as its source either way.
 pub const FROM_URL_LABEL: &str = "brood.from-url";
 /// The label that records the ports of `appPort`, as `<host>:<container>` pairs separated by
-/// commas (API-daemon-exposes-app-ports §13).
+/// commas (API-app-ports-one-tab-each §13).
 pub const APP_PORTS_LABEL: &str = "brood.app-ports";
 /// The label that records each `appPort` exposed on a host address, as `<address>:<host port>`
-/// separated by commas, an IPv6 address in brackets (API-daemon-exposes-app-ports §15).
+/// separated by commas, an IPv6 address in brackets (API-app-ports-one-tab-each §15).
 pub const EXPOSED_LABEL: &str = "brood.exposed";
 /// The label that records the ports of the host's loopback the Workspace reaches, separated by
 /// commas (SEC-host-ports-allowed-per-start §4).
@@ -165,13 +165,13 @@ pub struct Kept {
     /// layout made it (OPS-claude-data-kept-per-workspace §2, §12).
     pub claude_data: Option<PathBuf>,
     /// The host addresses its `appPort` exposes on, by `brood.exposed`
-    /// (API-daemon-exposes-app-ports §15).
+    /// (API-app-ports-one-tab-each §15).
     pub exposed: Vec<SocketAddr>,
     /// The ports of the host it reaches, by `brood.host-ports`
     /// (SEC-host-ports-allowed-per-start §4).
     pub host_ports: Vec<u16>,
     /// The pairs of `host:container` of its `appPort`, by `brood.app-ports`
-    /// (API-daemon-exposes-app-ports §13).
+    /// (API-app-ports-one-tab-each §13).
     pub app_ports: Vec<AppPort>,
     /// The port of the host's loopback where the collector listens, by `brood.collector-port`
     /// (OPS-one-collector-shown-per-signal §9).

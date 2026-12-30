@@ -563,7 +563,7 @@ brood: opening http://localhost:5173
   program runs on. While a compound still starts, it sends SIGTERM to what started so far, as does a
   reload of the page; what ignores it runs on in the column of Sessions. A background task that a
   configuration started first runs on, and has a *Stop* of its own
-  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)).
+  ([API-vscode-runs-with-guessed-uri](adr/API-vscode-runs-with-guessed-uri.md)).
 
 ### Settings
 
@@ -949,7 +949,7 @@ listen on, within a second or two.
   without it serves the port on `127.0.0.1`. A container keeps the addresses it was created
   with: a Git URL's one that exposes starts again only with `--allow-exposure`. Brood does not
   open the host's firewall
-  ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+  ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)).
 - A UDP port a process binds is served as UDP, and so is a port of `forwardPorts` whose
   `protocol` is `udp`. A UDP port in the ephemeral range, 32768 to 60999 by default, is found
   only when `forwardPorts` names it.
@@ -1000,7 +1000,7 @@ Workspace until `brood daemon stop` or the host's restart. `brood daemon status`
 Ctrl-C on `brood forward` leaves them held. Its socket lies in `$XDG_RUNTIME_DIR/brood/`, or in
 `/tmp/brood-<uid>/`. Where it cannot start, no port is forwarded, and `brood forward` and
 `brood serve` say so
-([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)).
 
 ## 8. What a Workspace uses
 
