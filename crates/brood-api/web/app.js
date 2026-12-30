@@ -165,16 +165,17 @@ function renderDetails() {
   $("env-container").textContent = (w.container ?? "").slice(0, 12);
   $("env-container").title = w.container ?? "";
   showStorage($("workspace-storage"), w.container, storageUrl("workspaces", w.name));
-  // Each forward: one served over TCP is a link to its address on the host, opened in a new tab
-  // (API-daemon-exposes-app-ports §14).
+  // Each forward: one served over TCP is a link to its address on the host, opened in the tab named
+  // by that address, which a second click loads again. The tab keeps its `opener`, without which
+  // the browser finds it by its name no more; the server's `no-referrer` policy stands in for
+  // `noreferrer` (API-app-ports-one-tab-each §14).
   const forwards = (w.forwards ?? []).map((f) => {
     const served = !f.error && !f.toHost && f.host_port != null && f.protocol !== "udp";
     return element("li", {}, served
       ? element("a", {
         className: "forward",
         href: forwardUrl(f),
-        target: "_blank",
-        rel: "noopener noreferrer",
+        target: `brood-forward ${forwardUrl(f)}`,
         textContent: forwardText(f),
       })
       : element("span", { className: f.error ? "forward error" : "forward", textContent: forwardText(f) }));
