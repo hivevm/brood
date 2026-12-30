@@ -58,8 +58,10 @@ Forces:
   port.
 - **One tab per address.** The earlier decision opened a forward's link in a new tab. Each click
   then left one more tab of the same application behind. The maintainer asked that a second click
-  load the tab already open. A page reaches a tab it opened by its name. It must not leave the tab a
-  way back to the UI's own page, so the tab gets no `opener`.
+  load the tab already open. A page reaches a tab it opened by its name, and Chromium finds the tab
+  by its name only while the tab keeps its `opener`. A test in a headless Chromium on 2026-12-30
+  showed it: without the `opener`, each of three clicks opened a tab of its own. With it, all three
+  loaded one tab.
 
 ## Decision
 
@@ -159,7 +161,8 @@ We will hold every port between host and Workspace in the `brood daemon`, with
     - The engine publishes nothing.
 14. **The web UI.** Each forward the daemon serves over TCP is a link to its address on the host. It
     opens in a tab named by that address. A second click loads that tab again, where the browser
-    still has it. The tab gets no `opener`.
+    still has it. The tab keeps its `opener`, and the API's `no-referrer` policy sends no
+    referrer.
     - A port on `0.0.0.0` links to `127.0.0.1`, and one on `[::]` to `[::1]`.
     - Each other address links to that address.
 15. **Trust.**
@@ -224,8 +227,9 @@ None.
 - **The Brood Server holds the forwards** — it lives in the container and cannot listen on the host.
 - **Each link in a new tab** — the earlier decision. A tab piled up with each click on the same
   forward.
-- **A named target with `noopener`** — a browser keeps a tab opened with `noopener` out of reach of
-  the page by name, so each click opened a new tab again.
+- **A named target with `noopener`, or its `opener` set to `null` once it opened** — Chromium no
+  longer finds such a tab by its name, so each click opened a new tab again. The maintainer chose
+  the tab that is loaded again over the protection of `noopener`.
 - **A listening socket of the Brood Server in the container for a forward** — a forward dials inside
   the container, and needs no listener there.
 - **The engine's port publishing** (`-p 8000:8000`) — fixed when the container is created, and the
@@ -314,6 +318,10 @@ None.
     serves that port in the Workspace, an agent's server included, answers the network.
   - A local folder's Definition exposes a port without a question, as it is the user's own.
   - The firewall of the host may still block an exposed port. Brood does not say so.
+  - The application in a forward's tab can send the web UI's tab to another address through
+    `window.opener`. It reads nothing of the UI, as the two have different origins.
+  - The browser the daemon opens for `onAutoForward` or `serverReadyAction` opens a tab of its own;
+    the named tab is the web UI's alone.
 - Follow-ups: starting the daemon at login.
 
 ## Enforcement
