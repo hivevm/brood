@@ -95,7 +95,7 @@ impl Launch {
             self.server_ready
                 .iter()
                 .filter(|ready| ready.opens)
-                .map(|ready| ready.uri_format.as_str()),
+                .filter_map(|ready| ready.uri_format.as_deref()),
         );
         texts
     }
@@ -124,7 +124,9 @@ pub enum LaunchKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ServerReady {
     pub pattern: String,
-    pub uri_format: String,
+    /// `None` where it is unset: a captured port then opens `http://localhost:%s`, and any other
+    /// capture opens as it stands, as VS Code guesses it.
+    pub uri_format: Option<String>,
     /// `openExternally` or `debugWithChrome` open the URL; `false` for `startDebugging`.
     pub opens: bool,
     pub action: String,
@@ -450,8 +452,7 @@ pub fn read_launch(content: &str) -> Result<LaunchFile, String> {
                 Some(ServerReady {
                     pattern: text(ready, "pattern", &what)?
                         .unwrap_or_else(|| "listening on.* (https?://\\S+|[0-9]+)".into()),
-                    uri_format: text(ready, "uriFormat", &what)?
-                        .unwrap_or_else(|| "http://localhost:%s".into()),
+                    uri_format: text(ready, "uriFormat", &what)?,
                     opens: matches!(action.as_str(), "openExternally" | "debugWithChrome"),
                     action,
                 })
