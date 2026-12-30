@@ -1,5 +1,5 @@
 //! What a Definition asks of Brood beyond the ports it forwards: `appPort`
-//! (API-daemon-exposes-app-ports §13), and `customizations.brood`, with the host's ports a
+//! (API-app-ports-one-tab-each §13), and `customizations.brood`, with the host's ports a
 //! Workspace reaches (SEC-host-ports-allowed-per-start §3) and the host's display
 //! (SEC-host-display-only-where-asked §1).
 
@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 use crate::DefinitionError;
 
 /// A port of `appPort`: the port in the container, served at `host` on the host, on `address`
-/// where it names one, else on the host's loopback (API-daemon-exposes-app-ports §13).
+/// where it names one, else on the host's loopback (API-app-ports-one-tab-each §13).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AppPort {
     pub host: u16,
@@ -71,7 +71,7 @@ fn triple(text: &str) -> Result<Option<(IpAddr, &str)>, String> {
 }
 
 /// Reads `appPort`: a port, a string of a port, of `<host>:<container>`, or of
-/// `<address>:<host>:<container>`, or a list of these (API-daemon-exposes-app-ports §13).
+/// `<address>:<host>:<container>`, or a list of these (API-app-ports-one-tab-each §13).
 pub(crate) fn app_ports(value: Option<&Value>) -> Result<Vec<AppPort>, DefinitionError> {
     let Some(value) = value else {
         return Ok(Vec::new());
@@ -202,7 +202,7 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // Verifies: API-daemon-exposes-app-ports G-24
+    // Verifies: API-app-ports-one-tab-each G-24
     #[test]
     fn app_port_is_read_in_each_form_and_another_is_refused() {
         let pair = |host, container| AppPort {
@@ -231,7 +231,7 @@ mod tests {
         }
     }
 
-    // Verifies: API-daemon-exposes-app-ports
+    // Verifies: API-app-ports-one-tab-each
     #[test]
     fn app_port_names_an_ip_address_and_refuses_a_host_name_and_a_bare_ipv6() {
         let at = |address: &str, host, container| AppPort {

@@ -655,7 +655,7 @@ mod tests {
 
     // Verifies: API-workspace-rebuilt-from-its-definition G-15
     // Verifies: ARC-record-labels-in-one-module SEC-git-config-in-a-volume
-    // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
+    // Verifies: OPS-claude-data-kept-per-workspace API-app-ports-one-tab-each
     #[tokio::test]
     async fn a_rebuild_without_options_keeps_each_choice_of_the_old_container() {
         use crate::git_config::Git;

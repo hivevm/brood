@@ -1,5 +1,5 @@
 //! The subset of VS Code's `.vscode/tasks.json` and `.vscode/launch.json` that Brood runs
-//! (API-vscode-runs-with-aliases §1, §2, §4, §5, §6). It reads the files and substitutes their
+//! (API-vscode-runs-with-guessed-uri §1, §2, §4, §5, §6). It reads the files and substitutes their
 //! variables; `brood-api` runs what they describe.
 
 use serde_json::{Map, Value};
@@ -557,7 +557,7 @@ pub fn refusal(name: &str) -> String {
 }
 
 /// The refusal of an unclosed variable, `written` from its `${` to the end of its text
-/// (API-vscode-runs-with-aliases §6).
+/// (API-vscode-runs-with-guessed-uri §6).
 fn unclosed_refusal(written: &str) -> String {
     format!("the variable {written} is unclosed; brood reads a variable from '${{' to '}}'")
 }
@@ -648,7 +648,7 @@ pub fn unknown_variables(text: &str) -> Vec<String> {
 }
 
 /// The refusal of the unclosed variable of `text`, if it holds one, so that a run refuses it before
-/// anything runs, as it refuses an unknown one (API-vscode-runs-with-aliases §6).
+/// anything runs, as it refuses an unknown one (API-vscode-runs-with-guessed-uri §6).
 pub fn unclosed_variable(text: &str) -> Option<String> {
     pieces(text).find_map(|piece| match piece {
         Piece::Unclosed(written) => Some(unclosed_refusal(written)),
@@ -658,7 +658,7 @@ pub fn unclosed_variable(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-runs-with-aliases G-23
+    //! Verifies: API-vscode-runs-with-guessed-uri G-23
     use super::*;
 
     const TASKS: &str = r#"{
@@ -813,7 +813,7 @@ mod tests {
 
     #[test]
     fn an_unclosed_variable_is_refused_by_name() {
-        // Verifies: API-vscode-runs-with-aliases
+        // Verifies: API-vscode-runs-with-guessed-uri
         let env = |_: &str| None;
         let mut input = |_: &str| Ok(String::new());
         let mut vars = Variables {
@@ -863,7 +863,7 @@ mod tests {
 
     #[test]
     fn the_refusal_of_a_variable_names_each_one_brood_substitutes() {
-        // Verifies: API-vscode-runs-with-aliases
+        // Verifies: API-vscode-runs-with-guessed-uri
         let refused = refusal("file");
         for name in [
             "workspaceFolder",
@@ -880,7 +880,7 @@ mod tests {
 
     #[test]
     fn the_aliases_workspace_root_and_slash_read_as_their_variables() {
-        // Verifies: API-vscode-runs-with-aliases
+        // Verifies: API-vscode-runs-with-guessed-uri
         let env = |_: &str| None;
         let mut input = |_: &str| Ok(String::new());
         let mut vars = Variables {
@@ -897,7 +897,7 @@ mod tests {
 
     #[test]
     fn the_aliases_pwa_chrome_and_pwa_msedge_open_their_url() {
-        // Verifies: API-vscode-runs-with-aliases
+        // Verifies: API-vscode-runs-with-guessed-uri
         let (launches, _, _) = read_launch(
             r#"{ "configurations": [
               { "name": "Chrome", "type": "pwa-chrome", "request": "launch", "url": "http://localhost:5173" },

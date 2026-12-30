@@ -642,7 +642,7 @@ pub struct Request {
     /// `brood rebuild`, or `allowHostPorts` of the API's start.
     pub allow_host_ports: bool,
     /// Let a Git URL's Definition expose an `appPort` on the host address it names
-    /// (API-daemon-exposes-app-ports §15).
+    /// (API-app-ports-one-tab-each §15).
     pub allow_exposure: bool,
     /// The host's paths and variables a Git URL's Definition may reach
     /// (SEC-host-access-asked-each-start §4).
@@ -1171,7 +1171,7 @@ pub fn host_ports(plan: &Plan) -> Vec<u16> {
 
 /// Each `appPort` of the Workspace of `plan` exposed on the host address it names, with its host
 /// port: for a Git URL's Definition only where the user allowed it
-/// (API-daemon-exposes-app-ports §15).
+/// (API-app-ports-one-tab-each §15).
 pub fn exposed(plan: &Plan) -> Vec<std::net::SocketAddr> {
     if plan.kind.from_url() && !plan.request.allow_exposure {
         return Vec::new();
@@ -1198,7 +1198,7 @@ pub fn spec(plan: &Plan) -> ContainerSpec {
     if !d.forward_ports.is_empty() {
         metadata.insert("forwardPorts".into(), d.forward_ports.clone().into());
     }
-    // How each port is forwarded, as the Definition gives it (API-daemon-exposes-app-ports §2).
+    // How each port is forwarded, as the Definition gives it (API-app-ports-one-tab-each §2).
     d.ports_attributes.insert_into(&mut metadata);
     if !d.remote_env.is_empty() {
         let env = d
@@ -1600,7 +1600,7 @@ pub(crate) async fn reconcile<B: Backend>(
         )));
     }
     // A container keeps the addresses it exposes on; a Git URL's exposes only by this start's
-    // permission (API-daemon-exposes-app-ports §15).
+    // permission (API-app-ports-one-tab-each §15).
     let held = kept.exposed;
     let allowed = exposed(plan);
     if plan.kind.from_url() && !plan.request.allow_exposure && !held.is_empty() {
@@ -4134,7 +4134,7 @@ pub(crate) mod tests {
         assert_eq!(spec(&planned).labels[HOST_PORTS_LABEL], "9222");
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-26
+    // Verifies: API-app-ports-one-tab-each G-26
     #[test]
     fn a_local_folders_exposure_is_recorded_and_a_git_urls_only_where_allowed() {
         let source = folder(
@@ -4161,7 +4161,7 @@ pub(crate) mod tests {
         );
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-26
+    // Verifies: API-app-ports-one-tab-each G-26
     #[tokio::test]
     async fn a_git_urls_container_that_exposes_starts_only_by_its_permission() {
         let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
@@ -4203,7 +4203,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: API-daemon-exposes-app-ports SEC-host-access-asked-each-start G-26
+    // Verifies: API-app-ports-one-tab-each SEC-host-access-asked-each-start G-26
     #[tokio::test]
     async fn a_git_urls_container_refused_for_its_exposure_is_told_the_local_way_only_on_the_host()
     {
@@ -4967,7 +4967,7 @@ pub(crate) mod tests {
         }
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-26
+    // Verifies: API-app-ports-one-tab-each G-26
     #[tokio::test]
     async fn a_new_containers_exposure_is_held_back_per_source_unless_a_local_folder_or_allowed() {
         let named = r#"{ "image": "debian", "appPort": "0.0.0.0:4320:4320" }"#;
@@ -5176,7 +5176,7 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_workspaces_name_gives_its_container_and_another_name_stays_a_container() {
-        // Verifies: API-daemon-exposes-app-ports
+        // Verifies: API-app-ports-one-tab-each
         let backend = FakeBackend::with(&[
             ("abcdef0123456789", "alpha", "/src/alpha"),
             ("fedcba9876543210", "beta", "/src/beta"),
@@ -6566,7 +6566,7 @@ pub(crate) mod tests {
 
     // Verifies: ARC-record-labels-in-one-module SEC-logins-host-or-none-chosen
     // Verifies: SEC-host-display-only-where-asked SEC-git-config-in-a-volume
-    // Verifies: OPS-claude-data-kept-per-workspace API-daemon-exposes-app-ports
+    // Verifies: OPS-claude-data-kept-per-workspace API-app-ports-one-tab-each
     // Verifies: SEC-host-ports-allowed-per-start
     #[tokio::test]
     async fn a_start_names_each_kept_choice_it_asks_and_the_container_lacks() {
@@ -7412,7 +7412,7 @@ pub(crate) mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    // Verifies: API-daemon-exposes-app-ports G-26
+    // Verifies: API-app-ports-one-tab-each G-26
     #[tokio::test]
     async fn a_new_git_urls_workspace_exposes_only_with_allow_exposure_and_says_so() {
         let (home, env) = env_with_home("exposure-url");

@@ -133,7 +133,7 @@ pub fn container_substitute(text: &str, env: &dyn Fn(&str) -> Option<String>) ->
 
 /// A piece of a text as the one scanner of `${...}` reads it, for a definition
 /// (API-definition-subset-grown-by-adrs §4) and for the VS Code files
-/// (API-vscode-runs-with-aliases §6) alike. Each reader decides what an unclosed `${` means.
+/// (API-vscode-runs-with-guessed-uri §6) alike. Each reader decides what an unclosed `${` means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Piece<'a> {
     /// Text outside any variable.
@@ -211,7 +211,7 @@ mod tests {
         );
     }
 
-    // Verifies: API-definition-subset-grown-by-adrs API-vscode-runs-with-aliases
+    // Verifies: API-definition-subset-grown-by-adrs API-vscode-runs-with-guessed-uri
     #[test]
     fn the_pieces_of_a_text_are_the_text_again() {
         let text = "a $${x} ${env:A}}b${ ${open";

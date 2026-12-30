@@ -1,7 +1,7 @@
 # API-daemon-exposes-app-ports: The brood daemon holds every port between host and Workspace, and exposes an `appPort` on the host address it names
 
-- **Status:** 🟢 accepted
-- **Date:** 2026-12-23
+- **Status:** ⚪ superseded by API-app-ports-one-tab-each
+- **Date:** 2026-12-30
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-proto/`, `crates/brood-server/`, `crates/brood-client/`, `crates/brood-core/`, `crates/brood-devcontainer/`, `crates/brood-api/`, `crates/brood-cli/`, the commands `brood daemon`, `brood up`, `brood forward`, and `brood serve`, the web UI
 

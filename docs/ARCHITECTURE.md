@@ -36,7 +36,7 @@ loopback, where a browser or another UI drives Brood
 ([API-ui-through-local-http-api](adr/API-ui-through-local-http-api.md)). A `brood daemon` on the
 host serves each forwarded port of a Workspace on the host's loopback, and answers its clients on
 a Unix socket of the host's user
-([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). The engine pulls
+([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)). The engine pulls
 images from their registries, and short-lived helper containers fetch Features from a registry
 and clone Git URLs from their remotes. The host's `curl` loads Claude Code from Anthropic for the
 Workspaces that lack it; where it cannot, Anthropic's installer downloads it in the Workspace
@@ -265,15 +265,15 @@ The seven crates and the edges allowed between them are
   alone expands a compound and starts what runs detached; each part's address opens on its own,
   `brood launch` waits for them, and the API answers once the parts started. A caller runs only the
   main command it asked to attach
-  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its module `lines` cuts a
-  process's standard output and standard error into lines, with a buffer per stream, for `run`, for
-  the log records of `telemetry`, and for the terminal's side of `brood launch`. The page under
-  `web/` is plain scripts without a build step: `app.js` the page, `claude.js` the chat on one open
-  Claude Code ([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)),
+  ([API-vscode-runs-with-guessed-uri](adr/API-vscode-runs-with-guessed-uri.md)). Its module `lines`
+  cuts a process's standard output and standard error into lines, with a buffer per stream, for
+  `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`. The page
+  under `web/` is plain scripts without a build step: `app.js` the page, `claude.js` the chat on one
+  open Claude Code ([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)),
   `conversations.js`, `tools.js`, and `markdown.js` what the chat shows, `markdown.js` building
-  nodes and parsing no HTML, `settings.js` the settings dialog, and
-  `vendor/` xterm and facet's browser bundle, whose components the page takes up where facet has
-  one and whose typeface and colour roles the page's surfaces, text, lines, and accent follow
+  nodes and parsing no HTML, `settings.js` the settings dialog, and `vendor/` xterm and facet's
+  browser bundle, whose components the page takes up where facet has one and whose typeface and
+  colour roles the page's surfaces, text, lines, and accent follow
   ([ARC-web-ui-controls-from-facet](adr/ARC-web-ui-controls-from-facet.md)); `build.rs` embeds the
   scripts, style sheets, and typeface files that the bundle's `SHA256SUMS` lists. `app.js` also
   holds the dialog *About*, which shows the version that `GET /api/v1/version` reports of this
@@ -290,7 +290,7 @@ The seven crates and the edges allowed between them are
   it lists the tasks and launch configurations, asks for their inputs on the terminal, and writes
   what runs, opening the host's browser where a configuration's `serverReadyAction` asks; the
   API's module `run` dispatches them
-  ([API-vscode-runs-with-aliases](adr/API-vscode-runs-with-aliases.md)). Its tests hold the
+  ([API-vscode-runs-with-guessed-uri](adr/API-vscode-runs-with-guessed-uri.md)). Its tests hold the
   structural test of the crate graph and most integration tests against a real engine.
 - **The golden path** — a call end to end: `Ping` from its definition in `brood-proto`, through
   `BroodService` in `brood-server`, to `Connection::ping` in `brood-client`, and `brood ping` in
@@ -513,7 +513,7 @@ The files and processes services ride the same tunnel (G-4):
    names a host address is exposed there for a local folder, and for a Git URL only with
    `--allow-exposure`; without it, a new container of a Git URL serves the port on `127.0.0.1` and
    the phase `not-applied` says so, and a start of an existing one that exposes is refused
-   ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)). The host's display
+   ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)). The host's display
    is asked for by `--display`, and for a local folder also by `customizations.brood.display`
    ([SEC-host-display-only-where-asked](adr/SEC-host-display-only-where-asked.md)). Before it
    creates or starts a container, it compares `hostRequirements` with the CPUs and memory the engine
@@ -651,7 +651,7 @@ Workspace then mounts the clone's folder as it does a local one's. No file of th
 through a symbolic link, and a build reads nothing outside it.
 
 `brood daemon`
-([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)):
+([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)):
 
 1. The module `daemon` of `brood-cli` makes its directory, `$XDG_RUNTIME_DIR/brood/` or
    `/tmp/brood-<uid>/`, with the mode `0700`, and refuses one of another owner or mode. It takes
@@ -786,7 +786,7 @@ container's name or id. Given none, it takes the current Workspace's
 `brood stats` alone, given none, shows every running Workspace.
 
 `brood forward [<name>]`
-([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)) takes its argument
+([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)) takes its argument
 so. It refuses a container that is no Workspace, or one that is stopped,
 starts the daemon, and prints the daemon's forwards of the Workspace. It holds no forward itself;
 with `--host-port`, it holds the host's ports it names until it ends
@@ -800,7 +800,7 @@ that fails to open is tried again:
    port win. The ports of `appPort`, from the label `brood.app-ports`, are named as
    `forwardPorts` are, a pair at its host port. A pair whose host port the label `brood.exposed`
    names is served on that address alone, at its host port or not at all
-   ([API-daemon-exposes-app-ports](adr/API-daemon-exposes-app-ports.md)).
+   ([API-app-ports-one-tab-each](adr/API-app-ports-one-tab-each.md)).
 2. It opens the Exec Tunnel as `brood ping` does, and listens on the host's `127.0.0.1` at each
    port of `forwardPorts`, or at the next free port above a taken one. With `requireLocalPort`,
    a taken port stays closed, named.

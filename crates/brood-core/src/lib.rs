@@ -360,15 +360,15 @@ pub struct ContainerInfo {
     /// The directory its execs start in: the Workspace's folder.
     pub working_dir: String,
     /// The `forwardPorts` of its `devcontainer.metadata` label
-    /// (API-daemon-exposes-app-ports §2).
+    /// (API-app-ports-one-tab-each §2).
     pub forward_ports: Vec<u16>,
-    /// Its `portsAttributes` and `otherPortsAttributes` (API-daemon-exposes-app-ports §2).
+    /// Its `portsAttributes` and `otherPortsAttributes` (API-app-ports-one-tab-each §2).
     pub ports_attributes: brood_devcontainer::PortsAttributes,
     /// Whether it shares the host's network, where its ports are the host's already and none is
     /// forwarded as found.
     pub host_network: bool,
     /// Its labels, as the engine names them: Brood's own records of what the holder of its
-    /// forwards reads, such as `appPort` (API-daemon-exposes-app-ports §13).
+    /// forwards reads, such as `appPort` (API-app-ports-one-tab-each §13).
     pub labels: std::collections::HashMap<String, String>,
     /// The host paths it binds, each with its target, as the engine names them: what it was
     /// created with, which a start of it keeps (SEC-home-via-workspace-and-logins §5).
@@ -656,7 +656,7 @@ pub enum CoreError {
         message: String,
     },
     /// A Git URL's container exposes its ports on the host's `addresses`, which its start does not
-    /// allow (API-daemon-exposes-app-ports §15); `message` says what to do.
+    /// allow (API-app-ports-one-tab-each §15); `message` says what to do.
     Exposure {
         addresses: Vec<std::net::SocketAddr>,
         message: String,

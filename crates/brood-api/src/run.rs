@@ -1,5 +1,5 @@
 //! Runs a Workspace's VS Code tasks and launch configurations without a debugger, as `brood task`,
-//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-aliases). The files are
+//! `brood launch`, and the web UI's tab `Run` do (API-vscode-runs-with-guessed-uri). The files are
 //! read by `brood_devcontainer::vscode`; here their commands run through the Brood Server.
 
 use std::collections::HashMap;
@@ -107,7 +107,7 @@ fn shell_of(values: &Values<'_>) -> String {
 }
 
 /// Refuses an unclosed variable in `texts`, and every variable Brood does not interpret, before
-/// anything runs (API-vscode-runs-with-aliases §6).
+/// anything runs (API-vscode-runs-with-guessed-uri §6).
 fn refuse_unknown(texts: &[String]) -> Result<(), String> {
     if let Some(refusal) = texts.iter().find_map(|t| vscode::unclosed_variable(t)) {
         return Err(refusal);
@@ -937,7 +937,7 @@ pub fn launch_inputs(runnables: &Runnables, name: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    //! Verifies: API-vscode-runs-with-aliases G-23
+    //! Verifies: API-vscode-runs-with-guessed-uri G-23
     use super::*;
 
     #[test]
