@@ -2369,6 +2369,17 @@ async fn press(page: &mut Page, key: &str) {
     }
 }
 
+/// Shift and Tab pressed and let go: the focus goes back.
+async fn back_tab(page: &mut Page) {
+    for kind in ["keyDown", "keyUp"] {
+        page.call(
+            "Input.dispatchKeyEvent",
+            json!({ "type": kind, "key": "Tab", "code": "Tab", "windowsVirtualKeyCode": 9, "modifiers": 8 }),
+        )
+        .await;
+    }
+}
+
 fn two_questions() -> Value {
     json!([
         { "question": "Which database?", "header": "Store", "multiSelect": false, "options": [
@@ -4332,6 +4343,93 @@ async fn the_chat_shows_the_images_of_prompts_and_results_and_the_files_handed_o
             .await,
         Ok(json!(true))
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_the_tab_key() {
+    //! Verifies: ARC-web-ui-controls-from-facet
+    let (home, transcripts, claude) = conversations("page-outline");
+    std::fs::write(home.join("agents.json"), "[]").unwrap();
+    let uploads = home.join(".brood/uploads");
+    std::fs::create_dir_all(&uploads).unwrap();
+    let long = "A line of text.\n\n".repeat(60);
+    let marked = uploads.join("20-outline.md");
+    std::fs::write(
+        &marked,
+        format!("# Notes\n\n{long}## First\n\n{long}### Deep\n\n{long}## Second\n\n{long}"),
+    )
+    .unwrap();
+    let text = format!("Read this.\n\nAttached files:\n- {}", marked.display());
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        line(1, "user", &text) + "\n",
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "outline").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    page.run(&format!("{entry}.click()")).await;
+    page.until("document.querySelector('.message.user .file') !== null")
+        .await;
+    page.run("document.querySelector('.message.user .file').click()")
+        .await;
+    page.until("document.querySelectorAll('#preview-body h1, #preview-body h2, #preview-body h3').length === 4")
+        .await;
+
+    // Each heading is an entry of facet's list, at its level; the one read now is current.
+    const ENTRIES: &str = "[...document.querySelectorAll('#preview-outline h5-entry')]";
+    let current = format!("{ENTRIES}.findIndex((e) => e.current === 'location')");
+    assert_eq!(
+        page.ask(&format!("{ENTRIES}.map((e) => [e.textContent, e.level])"))
+            .await,
+        Ok(json!([
+            ["Notes", 1],
+            ["First", 2],
+            ["Deep", 3],
+            ["Second", 2]
+        ]))
+    );
+    assert_eq!(
+        page.ask("document.querySelector('#preview-outline h5-entry-list').roving")
+            .await,
+        Ok(json!(true))
+    );
+    page.until(&format!("{current} === 0")).await;
+
+    // The Tab key reaches the list at the current entry alone, and the arrows the others.
+    let focused = format!("{ENTRIES}.indexOf(document.activeElement)");
+    page.run("document.getElementById('preview-body').focus()")
+        .await;
+    back_tab(&mut page).await;
+    assert_eq!(page.ask(&focused).await, Ok(json!(0)));
+    press(&mut page, "ArrowDown").await;
+    press(&mut page, "ArrowDown").await;
+    assert_eq!(page.ask(&focused).await, Ok(json!(2)));
+    // An entry chosen goes to its heading, becomes current, and gives the focus back to the text.
+    press(&mut page, "Enter").await;
+    page.until(&format!(
+        "{current} === 2 && document.activeElement.id === 'preview-body'"
+    ))
+    .await;
+    let top = "(() => { const b = document.getElementById('preview-body'); \
+               const h = document.querySelector('#preview-body h3'); \
+               return Math.abs(h.getBoundingClientRect().top - b.getBoundingClientRect().top) < 30; })()";
+    assert_eq!(page.ask(top).await, Ok(json!(true)));
+    // Scrolled to its end, the text's last heading is the current one, and Tab reaches it.
+    page.run("const b = document.getElementById('preview-body'); b.scrollTop = b.scrollHeight")
+        .await;
+    page.until(&format!("{current} === 3")).await;
+    page.run("document.getElementById('preview-body').focus()")
+        .await;
+    back_tab(&mut page).await;
+    assert_eq!(page.ask(&focused).await, Ok(json!(3)));
 }
 
 /// A server of its own on the loopback, which answers as `app` says, and its address.

@@ -165,15 +165,18 @@ colours of facet's theme.
     is still open. The containers that use a volume or a network are entries that open their
     container, and Brood's own among them are named beneath. 5 of the page's own controls are
     left.
-- Brood's own, as read in v0.1.0 on 2026-12-28: the parts facet has no component for. Each takes
-  facet's colour roles, and each moves once facet gains a component for it. On 2026-12-28 the
+  - facet released v0.2.0-rc.1, a pre-release, with #55, #56, and #57 closed. Brood took it up on
+    2026-12-31 on a branch of its own, which waits for the maintainer's choice between facet's
+    v0.2.0 and an amendment of ARC-web-ui-controls-from-facet §2. The sections of the settings
+    show their icons in the entry's slot for one (#57). The headings beside a preview are an
+    `h5-entry-list` with `roving`, each heading an entry at its level, the one read now
+    `current="location"`, which Tab reaches alone (#56). Its rail of strokes stays the page's
+    own: no control, it shows where the reader is and opens the list under the pointer.
+- Brood's own, as read in v0.1.0 on 2026-12-28 and in v0.2.0-rc.1 on 2026-12-31: the parts facet
+  has no component for. Each takes facet's colour roles, and each moves once facet gains a
+  component for it. On 2026-12-28 the
   maintainer decided which of those still without an issue go to facet: the lists of entries to
   open and the path of folders, both now facet's. The others need none.
-  - The headings beside a preview: a rail of strokes that opens to their texts under the pointer
-    or the focus, which Tab reaches at the heading read now alone. `h5-entry-list` has the levels
-    and `current="location"` (#53), but it shows each entry in full, and Tab reaches every entry.
-    facet named one stop of the Tab key as an issue of its own; Brood needs it, and asks for it
-    as an issue (ARC-web-ui-controls-from-facet §1), once the maintainer approves its draft.
   - The Sessions beside a Workspace: each a command with its tools, and nothing to open by its
     name. Its tools are facet's icon buttons.
   - Sections that fold with a heading and a count: the sidebar's `<details>`.
