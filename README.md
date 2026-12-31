@@ -43,11 +43,10 @@ ticket per container. The full problem statement and goals live in
     [Dev Containers](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers)
     extension, or any DevContainer-compatible IDE;
   - Docker / Podman (rootless) available on the host;
-  - outside the Dev Container: bash 4.4 or later for the template's scripts, Brood's own, and
-    their self-tests ([NUC-checks-run-by-nuc §6](docs/adr/NUC-checks-run-by-nuc.md)), which macOS
-    does not ship, and
-    [`nuc`](https://github.com/hivevm/nuc-tools/releases) for the git hooks
-    ([NUC-hooks-and-index-run-nuc](docs/adr/NUC-hooks-and-index-run-nuc.md)).
+  - outside the Dev Container: [`nuc`](https://github.com/hivevm/nuc-tools/releases) for the git
+    hooks ([NUC-hooks-and-index-run-nuc](docs/adr/NUC-hooks-and-index-run-nuc.md)), and bash 4.4
+    or later, which macOS does not ship, for Brood's own scripts and their self-tests
+    ([NUC-checks-run-by-nuc §6](docs/adr/NUC-checks-run-by-nuc.md)).
 
 ## Getting Started
 
@@ -110,7 +109,7 @@ under `docs/plan/`.
 
 ## Template
 
-- **Template release:** v0.18.0 — the release of [NUC](https://github.com/hivevm/nuc) this
+- **Template release:** v0.19.0 — the release of [NUC](https://github.com/hivevm/nuc) this
   repository carries; a project moves the line when it takes up a later one
   ([NUC-releases-are-semver-tags §5](docs/adr/NUC-releases-are-semver-tags.md)).
 

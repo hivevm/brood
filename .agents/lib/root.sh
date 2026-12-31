@@ -3,10 +3,12 @@
 # on a repository other than its own. Sourced after .agents/lib/bash.sh and the other libraries,
 # since enter_root changes the directory and a library is found beside the script.
 #
-# Usage, from .agents/skills/<name>/<script>.sh:
-#     # shellcheck source-path=SCRIPTDIR source=../../lib/root.sh
-#     source "$(dirname "${BASH_SOURCE[0]}")/../../lib/root.sh"
-#     usage=".agents/skills/<name>/<script>.sh [--root <dir>] [--own-option] [--own-valued <value>]"
+# This project's own since template release v0.19.0, which dropped the template's of v0.18.0.
+#
+# Usage, from scripts/<script>.sh:
+#     # shellcheck source-path=SCRIPTDIR source=../.agents/lib/root.sh
+#     source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/root.sh"
+#     usage="scripts/<script>.sh [--root <dir>] [--own-option] [--own-valued <value>]"
 #     enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 #     set -- "${ARGS[@]}"
 #     ... the script's own options, each shifted off ...
@@ -58,7 +60,7 @@ enter_root() {
     fi
   done
   # The repository it lives in is the one two levels above this library, .agents/lib/, wherever
-  # the script that sources it stands, as one under .agents/skills/<name>/ or .github/scripts/ does.
+  # the script that sources it stands, as one under scripts/ or .github/scripts/ does.
   ((given)) || root="$(dirname "${BASH_SOURCE[0]}")/../.."
   if [[ -z "$root" ]] || ! cd -- "$root" 2>/dev/null; then
     echo "$name: '$root' is not a directory — usage: $usage" >&2
