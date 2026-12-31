@@ -3975,9 +3975,14 @@ function markOutline() {
     entry.current = i === now ? "location" : false;
   });
 }
+// A list closed by a click opens again once the pointer has left the rail and the list: out of the
+// outline, or onto its column beside them.
 $("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
+$("preview-outline").addEventListener("mouseover", (event) => {
+  if (event.target === $("preview-outline")) $("preview-outline").classList.remove("closed");
+});
 // A long list opens at the heading read now.
-$("preview-outline").addEventListener("mouseenter", () => {
+$("preview-outline").querySelector(".rail").addEventListener("mouseenter", () => {
   $("preview-outline").querySelector("h5-entry[current]").scrollIntoView({ block: "nearest" });
 });
 $("preview-body").addEventListener("scroll", markOutline);

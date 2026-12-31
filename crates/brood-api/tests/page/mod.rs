@@ -4497,6 +4497,47 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
     )
     .await;
     page.until(&format!("!({SHOWN})")).await;
+    // Below the rail, in the outline's column, the pointer opens nothing.
+    let below = page
+        .ask("(() => { const r = document.getElementById('preview-outline').getBoundingClientRect(); \
+              return [r.x + r.width / 2, r.bottom - 10]; })()")
+        .await
+        .unwrap();
+    page.call(
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": below[0], "y": below[1] }),
+    )
+    .await;
+    assert_eq!(
+        page.ask("document.getElementById('preview-outline').matches(':hover')")
+            .await,
+        Ok(json!(true))
+    );
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(false)));
+    // A list closed by a click opens again once the pointer went down the column and back.
+    point(&mut page, RAIL, false).await;
+    page.until(SHOWN).await;
+    point(
+        &mut page,
+        "document.querySelectorAll('#preview-outline h5-entry')[1]",
+        true,
+    )
+    .await;
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(false)));
+    page.call(
+        "Input.dispatchMouseEvent",
+        json!({ "type": "mouseMoved", "x": below[0], "y": below[1] }),
+    )
+    .await;
+    point(&mut page, RAIL, false).await;
+    page.until(SHOWN).await;
+    point(
+        &mut page,
+        "document.querySelector('#preview-body p')",
+        false,
+    )
+    .await;
+    page.until(&format!("!({SHOWN})")).await;
 
     // Scrolled to its end, the text's last heading is the current one, and Tab reaches it.
     page.run(
