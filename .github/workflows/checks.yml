@@ -6,9 +6,10 @@ name: Checks
 # rules nuc.toml turns on, and the checks its [[check]] tables declare. The rule github/check-lists
 # holds that each job of a workflow runs the gate and runs no check itself, and that the required
 # checks named in CONTRIBUTING.md name these jobs; the rule checks/declared holds that a job runs
-# each declared check. nuc gate runs every declared check, the self-tests among them, on every run
-# (NUC-checks-run-by-nuc §2). With --verbose, nuc gate shows all each check and sensor printed, for
-# the reviewer. Each rule's 'nuc explain' text, or each script's header, says what it checks.
+# each declared check. nuc gate runs every declared check, the self-tests of Brood's scripts among
+# them, on every run (NUC-checks-run-by-nuc §2). With --verbose, nuc gate shows all each check and
+# sensor printed, for the reviewer. Each rule's 'nuc explain' text, or the header of each script of
+# Brood's own, says what it checks.
 #
 # The template runs one job. This project runs one per engine its tests need, under the names its
 # accepted ADRs give them (OPS-engine-checks-gate-each-engine):
@@ -41,8 +42,8 @@ name: Checks
 # fixups check fails a pull request into main that carries a fixup commit. The review binding
 # sensor reads the hand-off commit at the head (AGENTS.md, section 5) and reports for the reviewer.
 # A push to main, the weekly run, and a run started by hand name no pull request, and nuc gate
-# reads as it does locally. The scripts that run on a human's instruction run here only as their
-# self-tests (NUC-checks-run-by-nuc §5).
+# reads as it does locally. The commands that run on a human's instruction, 'nuc sense
+# repo-settings' and 'nuc setup', do not run here (NUC-checks-run-by-nuc §5).
 #
 # podman serves Podman's Docker-compatible API, rootful and rootless, each on a socket of its own.
 # The rootful socket is opened to the runner's user with 'chmod a+rw', which a runner that lives

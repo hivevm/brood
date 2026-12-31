@@ -1,7 +1,8 @@
 # The nuc the git hooks hand their work to (NUC-hooks-and-index-run-nuc §3): the minimum release,
 # at least the one the shims under .githooks/ come from, and the rules it runs: every hook/ rule of
-# it, none of which a project removes, and each rule of the list nuc carries for the template
-# release.
+# it, none of which a project removes, each rule of the list nuc carries for the template release,
+# and the rules shell/grep-q-pipefail and shell/sed-in-place, which that list leaves off until
+# nuc.toml names them.
 minimum = "0.16.12"
 rules = [
   "boundary/core",
@@ -83,21 +84,8 @@ risky = [
   "scripts/build-release.sh",
 ]
 
-# The checks the list does not carry, which nuc gate runs beside it: the self-tests of the scripts
-# under .agents/ and .github/scripts/, and ShellCheck on those scripts. This project has no setup,
-# so the tables labelled "Setup " are left out.
-
-[[check]]
-label = "Repository settings sensor self-test (adapter)"
-run = ["bash", ".github/scripts/test-sensor-repo-settings.sh"]
-
-[[check]]
-label = "ShellCheck"
-run = [
-  "shellcheck", "-x",
-  ".agents/lib/bash.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
-  ".github/scripts/sensor-repo-settings.sh", ".github/scripts/test-sensor-repo-settings.sh",
-]
+# The checks the list does not carry go in [[check]] tables, which nuc gate runs beside it. The
+# template declares none, since nuc carries each of its former scripts as a command.
 
 # This project's own checks. The toolchain of OPS-rust-workspace-checked-by-nuc: format, lint,
 # build, and test of the workspace, and the tests against a real engine, which skip where none
@@ -148,6 +136,7 @@ run = ["bash", "scripts/test-selftest-lib.sh"]
 label = "ShellCheck (own)"
 run = [
   "shellcheck", "-x",
+  ".agents/lib/bash.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
   ".github/scripts/check-action-refs.sh", ".github/scripts/test-check-action-refs.sh",
   "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-build.sh",
   "scripts/check-integration.sh", "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
