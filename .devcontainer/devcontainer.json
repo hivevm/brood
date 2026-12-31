@@ -38,8 +38,7 @@
   },
 
   // Runs inside the container once it is created. ShellCheck comes from the base image's signed
-  // Debian archive, so the pre-push hook runs the shell lint CI runs; without it the lint skips
-  // itself locally.
+  // Debian archive, for the check ShellCheck (own) of nuc.toml.
   "postCreateCommand": {
     "shellcheck": "sudo apt-get update && sudo apt-get install -y --no-install-recommends shellcheck",
     // The release rust-toolchain.toml pins, installed once instead of on the first cargo call.

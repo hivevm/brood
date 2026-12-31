@@ -3,9 +3,8 @@
 # repository root, a temporary directory for the fixtures, the counters, the guard on a fixture's
 # path, the reader of the fixture tables, one counted assertion, and the summary.
 #
-# This project's own copy of the template's library of v0.14.5, which .agents/lib/selftest.sh
-# succeeds. It keeps what this project added: a self-test reads no git configuration and no
-# identity of the machine it runs on. The template's copy may change in any release.
+# This project's own copy of the template's library of v0.14.5. It keeps what this project added:
+# a self-test reads no git configuration and no identity of the machine it runs on.
 #
 # The checks a self-test exercises build fixture repositories under $work. Git hands a hook, a
 # linked worktree, and 'git -c' variables that bind every git command to one repository;
