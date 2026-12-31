@@ -4557,18 +4557,8 @@ async fn the_dialog_to_remove_asks_about_claude_codes_data_and_keeps_it_at_first
             page.run("document.getElementById('remove-keep').click()")
                 .await;
         }
-        // facet's dialog closes on the `close` event of its `<dialog>`, which comes a few
-        // milliseconds after the closing and would close the dialog opened again for the next
-        // Workspace before then. The test waits for it.
-        page.run(
-            "window.removeClosed = false; \
-             document.getElementById('remove').shadowRoot.querySelector('dialog') \
-               .addEventListener('close', () => { window.removeClosed = true; }, { once: true })",
-        )
-        .await;
         page.run("document.getElementById('remove-go').click()")
             .await;
-        page.until("window.removeClosed").await;
         // The folder goes after the container, and its record after the folder, so the test
         // waits for all three.
         let record = data.join(format!("{name}.brood-source"));
