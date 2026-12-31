@@ -162,13 +162,15 @@ colours of facet's theme.
     became `h5-entry-list`, and the paths of folders `h5-breadcrumbs`. A Compose project is a
     group that folds, its count beside its name, and its fold is kept as before. The sections of
     the settings, asked of facet as #39, are an entry list with an icon before each name; #39
-    is still open. The containers that use a volume or a network are entries that open their
-    container, and Brood's own among them are named beneath. 5 of the page's own controls are
-    left.
+    closed later that day, the entry list covering it but for the icon, asked as #57. The
+    containers that use a volume or a network are entries that open their container, and Brood's
+    own among them are named beneath. 5 of the page's own controls are left.
   - facet released v0.2.0-rc.1, a pre-release, with #55, #56, and #57 closed. Brood took it up on
     2026-12-31 on a branch of its own, which waits for the maintainer's choice between facet's
-    v0.2.0 and an amendment of ARC-web-ui-controls-from-facet §2. The sections of the settings
-    show their icons in the entry's slot for one (#57). The headings beside a preview are an
+    v0.2.0 and an ADR that supersedes ARC-web-ui-controls-from-facet, since
+    [ARC-web-ui-controls-from-facet §2](../adr/ARC-web-ui-controls-from-facet.md) bars a
+    pre-release. The sections of the settings show their icons in the entry's slot for one
+    (#57). The headings beside a preview are an
     `h5-entry-list` with `roving`, each heading an entry at its level, the one read now
     `current="location"`, which Tab reaches alone (#56). Its rail of strokes stays the page's
     own: no control, it shows where the reader is, and facet's list opens over it under the
@@ -203,7 +205,8 @@ colours of facet's theme.
   - The terminal, and the logs and outputs as text.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
-- facet: v0.1.0, its first release that is no pre-release, of 2026-12-28.
+- facet: v0.1.0, its first release that is no pre-release, of 2026-12-28; v0.2.0-rc.1, a
+  pre-release of 2026-12-31, taken up on a branch that waits for the maintainer's choice.
 
 **Where:** `crates/brood-api/web/`;
 [API-ui-through-local-http-api §6](../adr/API-ui-through-local-http-api.md); `docs/CONVENTIONS.md`,

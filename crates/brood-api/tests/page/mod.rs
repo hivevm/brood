@@ -2011,6 +2011,15 @@ async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own()
         Ok(json!(OWN_CONTROLS)),
         "a control of the page's own came or went: one that moved to facet lowers OWN_CONTROLS"
     );
+    // The icon of each section of the settings lies in facet's slot for it (facet's #57).
+    assert_eq!(
+        page.ask(
+            "(() => { const e = [...document.querySelectorAll('.settings > .sections h5-entry')]; \
+             return e.length > 0 && e.every((n) => n.querySelector('svg')?.assignedSlot?.name === 'icon'); })()"
+        )
+        .await,
+        Ok(json!(true))
+    );
     // An action that destroys takes facet's tone for it.
     assert_eq!(
         page.ask(
