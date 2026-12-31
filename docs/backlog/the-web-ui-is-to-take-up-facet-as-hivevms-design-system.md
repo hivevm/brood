@@ -171,12 +171,16 @@ colours of facet's theme.
     show their icons in the entry's slot for one (#57). The headings beside a preview are an
     `h5-entry-list` with `roving`, each heading an entry at its level, the one read now
     `current="location"`, which Tab reaches alone (#56). Its rail of strokes stays the page's
-    own: no control, it shows where the reader is and opens the list under the pointer.
+    own: no control, it shows where the reader is, and facet's list opens over it under the
+    pointer or the focus.
 - Brood's own, as read in v0.1.0 on 2026-12-28 and in v0.2.0-rc.1 on 2026-12-31: the parts facet
   has no component for. Each takes facet's colour roles, and each moves once facet gains a
   component for it. On 2026-12-28 the
   maintainer decided which of those still without an issue go to facet: the lists of entries to
   open and the path of folders, both now facet's. The others need none.
+  - The rail of strokes beside a preview: one for each heading, the one read now in the accent,
+    and many sharing the height there is, which facet's entries at Compact's density do not. It
+    is no control; facet's list of the headings opens over it.
   - The Sessions beside a Workspace: each a command with its tools, and nothing to open by its
     name. Its tools are facet's icon buttons.
   - Sections that fold with a heading and a count: the sidebar's `<details>`.

@@ -3926,6 +3926,9 @@ let outlined = [];
 // The one chosen in it, and how far the file was scrolled then: near the end a heading does not
 // reach the top.
 let chosenHeading = null;
+// The outlines drawn: each drawing names its entries anew, since facet keeps the stop of the Tab
+// key by the entry's value, and a stop of another file's outline is no place in this one.
+let outlines = 0;
 
 // Draws the outline: a stroke for each heading on a rail of the page's own, and over it, under
 // the pointer or the focus, facet's list of their texts, which goes to a heading on a click. Tab
@@ -3939,13 +3942,14 @@ function showOutline(headings) {
   outline.hidden = !outlined.length;
   outline.classList.remove("closed");
   outline.querySelector(".rail").replaceChildren(...outlined.map(() => element("span")));
+  outlines += 1;
   outline.querySelector("h5-entry-list").replaceChildren(...outlined.map((heading, i) =>
-    element("h5-entry", { value: String(i), level: Number(heading.tagName.slice(1)), textContent: heading.textContent })));
+    element("h5-entry", { value: `${outlines}:${i}`, level: Number(heading.tagName.slice(1)), textContent: heading.textContent })));
   markOutline();
 }
 $("preview-outline").addEventListener("action", (event) => {
-  const i = Number(event.target.value);
-  outlined[i]?.scrollIntoView();
+  const i = [...event.target.parentElement.children].indexOf(event.target);
+  outlined[i].scrollIntoView();
   chosenHeading = { i, top: $("preview-body").scrollTop };
   markOutline();
   // The list closes: for the pointer until it comes back, for the keyboard without the focus.
@@ -3974,7 +3978,7 @@ function markOutline() {
 $("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
 // A long list opens at the heading read now.
 $("preview-outline").addEventListener("mouseenter", () => {
-  $("preview-outline").querySelector("h5-entry[current]")?.scrollIntoView({ block: "nearest" });
+  $("preview-outline").querySelector("h5-entry[current]").scrollIntoView({ block: "nearest" });
 });
 $("preview-body").addEventListener("scroll", markOutline);
 addEventListener("resize", markOutline);

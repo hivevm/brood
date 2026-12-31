@@ -2369,6 +2369,27 @@ async fn press(page: &mut Page, key: &str) {
     }
 }
 
+/// The pointer moved to the middle of what `at` finds, and there pressed and let go where `click`.
+async fn point(page: &mut Page, at: &str, click: bool) {
+    let middle = format!(
+        "(() => {{ const r = ({at}).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }})()"
+    );
+    let xy = page.ask(&middle).await.unwrap();
+    let (x, y) = (xy[0].as_f64().unwrap(), xy[1].as_f64().unwrap());
+    let kinds: &[&str] = if click {
+        &["mouseMoved", "mousePressed", "mouseReleased"]
+    } else {
+        &["mouseMoved"]
+    };
+    for kind in kinds {
+        page.call(
+            "Input.dispatchMouseEvent",
+            json!({ "type": kind, "x": x, "y": y, "button": "left", "clickCount": 1 }),
+        )
+        .await;
+    }
+}
+
 /// Shift and Tab pressed and let go: the focus goes back.
 async fn back_tab(page: &mut Page) {
     for kind in ["keyDown", "keyUp"] {
@@ -4353,13 +4374,26 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
     let uploads = home.join(".brood/uploads");
     std::fs::create_dir_all(&uploads).unwrap();
     let long = "A line of text.\n\n".repeat(60);
-    let marked = uploads.join("20-outline.md");
-    std::fs::write(
-        &marked,
-        format!("# Notes\n\n{long}## First\n\n{long}### Deep\n\n{long}## Second\n\n{long}"),
-    )
-    .unwrap();
-    let text = format!("Read this.\n\nAttached files:\n- {}", marked.display());
+    let headings = |n: usize| {
+        (1..=n)
+            .map(|i| format!("## Part {i}\n\nText.\n\n"))
+            .collect::<String>()
+    };
+    let files = [
+        (
+            "20-outline.md",
+            format!("# Notes\n\n{long}## First\n\n{long}### Deep\n\n{long}## Second\n\n{long}"),
+        ),
+        ("21-one.md", "# One\n\nOne heading alone.".to_string()),
+        ("22-long.md", headings(200)),
+        ("23-many.md", headings(1001)),
+    ]
+    .map(|(name, text)| {
+        let path = uploads.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.display().to_string()
+    });
+    let text = format!("Read these.\n\nAttached files:\n- {}", files.join("\n- "));
     std::fs::write(
         transcripts.join(format!("{FIRST}.jsonl")),
         line(1, "user", &text) + "\n",
@@ -4376,10 +4410,10 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
     let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
     page.until(&format!("{entry} !== null")).await;
     page.run(&format!("{entry}.click()")).await;
-    page.until("document.querySelector('.message.user .file') !== null")
+    page.until("document.querySelectorAll('.message.user .file').length === 4")
         .await;
-    page.run("document.querySelector('.message.user .file').click()")
-        .await;
+    const OPEN: &str = "document.querySelectorAll('.message.user .file')";
+    page.run(&format!("{OPEN}[0].click()")).await;
     page.until("document.querySelectorAll('#preview-body h1, #preview-body h2, #preview-body h3').length === 4")
         .await;
 
@@ -4402,6 +4436,13 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
         Ok(json!(true))
     );
     page.until(&format!("{current} === 0")).await;
+    // A stroke on the rail for each, and the list over it unseen until the pointer or the focus.
+    const STROKES: &str =
+        "[...document.querySelectorAll('#preview-outline .rail span')].map((s) => s.className)";
+    const SHOWN: &str =
+        "getComputedStyle(document.querySelector('#preview-outline .headings')).opacity === '1'";
+    assert_eq!(page.ask(STROKES).await, Ok(json!(["now", "", "", ""])));
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(false)));
 
     // The Tab key reaches the list at the current entry alone, and the arrows the others.
     let focused = format!("{ENTRIES}.indexOf(document.activeElement)");
@@ -4409,6 +4450,7 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
         .await;
     back_tab(&mut page).await;
     assert_eq!(page.ask(&focused).await, Ok(json!(0)));
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(true)));
     press(&mut page, "ArrowDown").await;
     press(&mut page, "ArrowDown").await;
     assert_eq!(page.ask(&focused).await, Ok(json!(2)));
@@ -4422,14 +4464,113 @@ async fn the_headings_beside_a_preview_are_facets_entry_list_with_one_stop_of_th
                const h = document.querySelector('#preview-body h3'); \
                return Math.abs(h.getBoundingClientRect().top - b.getBoundingClientRect().top) < 30; })()";
     assert_eq!(page.ask(top).await, Ok(json!(true)));
+    assert_eq!(
+        page.ask(STROKES).await,
+        Ok(json!(["read", "read", "now", ""]))
+    );
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(false)));
+
+    // The pointer on the rail opens the list; a click in it closes it until the pointer leaves.
+    const RAIL: &str = "document.querySelector('#preview-outline .rail')";
+    point(&mut page, RAIL, false).await;
+    page.until(SHOWN).await;
+    point(
+        &mut page,
+        "document.querySelectorAll('#preview-outline h5-entry')[1]",
+        true,
+    )
+    .await;
+    page.until(&format!("{current} === 1")).await;
+    assert_eq!(page.ask(SHOWN).await, Ok(json!(false)));
+    point(
+        &mut page,
+        "document.querySelector('#preview-body p')",
+        false,
+    )
+    .await;
+    point(&mut page, RAIL, false).await;
+    page.until(SHOWN).await;
+    point(
+        &mut page,
+        "document.querySelector('#preview-body p')",
+        false,
+    )
+    .await;
+    page.until(&format!("!({SHOWN})")).await;
+
     // Scrolled to its end, the text's last heading is the current one, and Tab reaches it.
-    page.run("const b = document.getElementById('preview-body'); b.scrollTop = b.scrollHeight")
-        .await;
+    page.run(
+        "{ const b = document.getElementById('preview-body'); b.scrollTop = b.scrollHeight; }",
+    )
+    .await;
     page.until(&format!("{current} === 3")).await;
     page.run("document.getElementById('preview-body').focus()")
         .await;
     back_tab(&mut page).await;
     assert_eq!(page.ask(&focused).await, Ok(json!(3)));
+
+    // A place the arrows reached in one file's outline is no stop of the next file's, though the
+    // heading read now is the first in both.
+    page.run("{ const b = document.getElementById('preview-body'); b.focus(); b.scrollTop = 0; }")
+        .await;
+    page.until(&format!("{current} === 0")).await;
+    back_tab(&mut page).await;
+    press(&mut page, "ArrowDown").await;
+    press(&mut page, "ArrowDown").await;
+    assert_eq!(page.ask(&focused).await, Ok(json!(2)));
+    page.run("document.getElementById('preview-body').focus()")
+        .await;
+    page.run(&format!("{OPEN}[2].click()")).await;
+    page.until(&format!("{ENTRIES}.length === 200")).await;
+    page.until(&format!("{current} === 0")).await;
+    page.run("document.getElementById('preview-body').focus()")
+        .await;
+    back_tab(&mut page).await;
+    assert_eq!(page.ask(&focused).await, Ok(json!(0)));
+
+    // A long list opens at the heading read now.
+    page.run(
+        "{ const b = document.getElementById('preview-body'); b.focus(); b.scrollTop = b.scrollHeight; }",
+    )
+    .await;
+    page.until(&format!("{current} === 199")).await;
+    point(&mut page, RAIL, false).await;
+    page.until(SHOWN).await;
+    assert_eq!(
+        page.ask(
+            "(() => { const l = document.querySelector('#preview-outline .headings').getBoundingClientRect(); \
+             const e = document.querySelector('#preview-outline h5-entry[current]').getBoundingClientRect(); \
+             return e.top >= l.top && e.bottom <= l.bottom; })()"
+        )
+        .await,
+        Ok(json!(true))
+    );
+    point(
+        &mut page,
+        "document.querySelector('#preview-body p')",
+        false,
+    )
+    .await;
+
+    // One heading needs no outline, and more than a thousand find no room.
+    page.run(&format!("{OPEN}[1].click()")).await;
+    page.until(
+        "document.getElementById('preview-body').textContent.includes('One heading alone.')",
+    )
+    .await;
+    assert_eq!(
+        page.ask("document.getElementById('preview-outline').hidden")
+            .await,
+        Ok(json!(true))
+    );
+    page.run(&format!("{OPEN}[3].click()")).await;
+    page.until("document.querySelectorAll('#preview-body h2').length === 1001")
+        .await;
+    assert_eq!(
+        page.ask("document.getElementById('preview-outline').hidden")
+            .await,
+        Ok(json!(true))
+    );
 }
 
 /// A server of its own on the loopback, which answers as `app` says, and its address.
