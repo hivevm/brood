@@ -2018,7 +2018,8 @@ async fn the_controls_of_the_web_ui_move_to_facet_and_none_is_added_of_its_own()
              return e.length > 0 && e.every((n) => n.querySelector('svg')?.assignedSlot?.name === 'icon'); })()"
         )
         .await,
-        Ok(json!(true))
+        Ok(json!(true)),
+        "the icon of a section of the settings lies outside facet's slot icon"
     );
     // An action that destroys takes facet's tone for it.
     assert_eq!(
