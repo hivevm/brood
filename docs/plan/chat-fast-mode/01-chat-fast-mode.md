@@ -58,8 +58,9 @@ puts a line into the conversation.
 - Touches: `crates/brood-api/web/app.js` (the menus of the model and the effort, `argsOf`, the
   control requests of the options), `crates/brood-api/web/claude.js` (`initialize`, `modelsIn`),
   and `crates/brood-api/src/lib.rs` where a start argument is needed.
-- ADR: [API-chat-holds-one-open-claude](../../adr/API-chat-holds-one-open-claude.md), goal G-34
-  of the specification.
+- ADR:
+  [API-chat-holds-one-restartable-claude](../../adr/API-chat-holds-one-restartable-claude.md),
+  goal G-34 of the specification.
 - Golden path: the effort, which a menu changes in the open Claude Code by
   `apply_flag_settings` and which a fresh one gets as `--effort`.
 - Seam of the tests: the page tests of the model menu in

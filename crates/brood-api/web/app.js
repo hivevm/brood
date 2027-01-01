@@ -1309,7 +1309,8 @@ function still(workspace) {
 }
 
 // Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and,
-// with Remote Control on, those of claude.ai too (API-chat-holds-one-open-claude). The history
+// with Remote Control on, those of claude.ai too (API-chat-holds-one-restartable-claude). The
+// history
 // comes from the transcript of Claude Code. The browser keeps each Workspace's options, its
 // conversation, and the prompts not taken up yet, and nothing of the history.
 
@@ -1531,7 +1532,7 @@ function choicesOf(key, menu, more = null) {
 }
 
 function entriesOf(menu) {
-  return [...menu.children].filter((node) => node.matches("button"));
+  return [...menu.children].filter((node) => node.matches("button:not(:disabled)"));
 }
 
 function focusChosen(menu) {
@@ -1565,6 +1566,21 @@ function moreEntry() {
   if (!more.length) return [];
   const chosen = more.find(([v]) => v === chosenOf(chat, "model"));
   return subMenu("more", "More models", chosen?.[1] ?? "", choicesOf("model", $("model-menu"), more));
+}
+
+// The entry that restarts the chat's Claude Code, where the chat holds one. It waits while
+// Claude Code works, asks, or runs Remote Control.
+function restartEntry() {
+  const workspace = selected;
+  const claude = held[workspace.name];
+  if (!claude) return [];
+  const entry = element("button", { type: "button", id: "restart-entry", role: "menuitem", disabled: !isIdle(workspace.name, claude) },
+    element("span", { className: "label", textContent: "Restart Claude Code" }));
+  entry.addEventListener("click", () => {
+    $("model-menu").hidePopover();
+    restart(workspace);
+  });
+  return [element("hr"), entry];
 }
 
 // An entry of the model's menu that opens a menu of `entries` beside it.
@@ -1614,7 +1630,7 @@ for (const key of ["model", "mode"]) {
     const kept = key === "model" && chatOf(selected.name).modelsKept;
     menu.replaceChildren(...(kept ? [element("p", { className: "kept", textContent: "From the last chat" })] : []),
       ...choicesOf(key, menu),
-      ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry()] : []));
+      ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry(), ...restartEntry()] : []));
     const at = button.getBoundingClientRect();
     Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
   });
@@ -1878,7 +1894,7 @@ function stateShown(name) {
 }
 
 // Whether a prompt must wait: another process writes the conversation, or may
-// (API-conversations-listed-by-transcript §7, API-chat-holds-one-open-claude §10).
+// (API-conversations-listed-by-transcript §7, API-chat-holds-one-restartable-claude §10).
 function isBlocked(name) {
   const known = stateShown(name);
   return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
@@ -2201,7 +2217,7 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
 }
 
 // What the line above the prompt says of Remote Control and of the conversation, and what it offers
-// there (API-chat-holds-one-open-claude §7, §10, API-conversations-listed-by-transcript §7).
+// there (API-chat-holds-one-restartable-claude §7, §10, API-conversations-listed-by-transcript §7).
 function showChatState() {
   const { name } = selected;
   const workspace = selected;
@@ -2606,6 +2622,7 @@ async function attachTo(workspace, chat, session, given = null) {
     throw e;
   }
   saveChat(name, chat);
+  if (given === null) askModels(name, chat, claude);
   // A page opened later tells by its start that the Session is the same one.
   fetchSessions(workspace).then((sessions) => {
     if (chat.process?.session !== session) return;
@@ -2615,9 +2632,34 @@ async function attachTo(workspace, chat, session, given = null) {
   return claude;
 }
 
+// Asks a Claude Code that runs already for its models again, since the account may be offered
+// others since its start. Claude Code 2.1.352 keeps the model, the effort, and the mode chosen
+// through a repeated `initialize`. One that refuses, names none, or does not answer leaves the
+// chat's models as they are.
+async function askModels(name, chat, claude) {
+  let models;
+  try {
+    models = await claude.initialize();
+  } catch {
+    return;
+  }
+  if (held[name] === claude) tookModels(name, chat, models);
+}
+
+// The menus offer what this Claude Code knows, from now on and after a reload. Models kept from
+// the chat before give way to this answer, and lose their mark; one that names none leaves them,
+// marked.
+function tookModels(name, chat, models) {
+  if (!models.length || chats[name] !== chat) return;
+  chat.models = models;
+  delete chat.modelsKept;
+  saveChat(name, chat);
+  if (selected?.name === name) showOptions(chat);
+}
+
 // Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
 // it does not start, and with `isBlocked` where another process writes the conversation
-// (API-chat-holds-one-open-claude §10).
+// (API-chat-holds-one-restartable-claude §10).
 async function openClaude(workspace, chat) {
   const { name } = workspace;
   const toCopy = () => chat.copy === true && Boolean(chat.conversation);
@@ -2653,16 +2695,7 @@ async function openClaude(workspace, chat) {
       saveChat(name, chat);
       const claude = await attachTo(workspace, chat, session, given);
       try {
-        // The menus offer what this Claude Code knows, from now on and after a reload.
-        // Models kept from the chat before give way to this answer, and lose their mark; one that
-        // names none leaves them, marked.
-        const kept = await claude.initialize();
-        if (kept.length) {
-          chat.models = kept;
-          delete chat.modelsKept;
-          saveChat(name, chat);
-          if (selected?.name === name && chats[name] === chat) showOptions(chat);
-        }
+        tookModels(name, chat, await claude.initialize());
       } catch (e) {
         // One that is only slow takes the prompt once it is ready.
         if (claude.over) {
@@ -2853,15 +2886,7 @@ $("prompt").addEventListener("submit", async (event) => {
   try {
     const before = held[name];
     // An option it could not take needs another process.
-    if (before?.renew.size && !before.busy && before.remote.state === "off") {
-      opening.add(name);
-      try {
-        await endHeld(name, before);
-        forget(chat);
-      } finally {
-        opening.delete(name);
-      }
-    }
+    if (before?.renew.size && isIdle(name, before)) await endForStart(name, chat, before);
     const claude = await openClaude(workspace, chat);
     claude.prompt(text, message.uuid);
   } catch (e) {
@@ -2893,6 +2918,42 @@ function newId() {
   bytes[8] = (bytes[8] & 0x3f) | 0x80;
   const hex = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
   return hex.replace(/^(.{8})(.{4})(.{4})(.{4})/, "$1-$2-$3-$4-");
+}
+
+// Whether the chat's Claude Code may end for another: it works on no turn, asks nothing, and runs
+// no Remote Control.
+function isIdle(name, claude) {
+  return !opening.has(name) && !claude.busy && !claude.questions.size && claude.remote.state === "off";
+}
+
+// Ends the chat's Claude Code, so that the next start begins another on its conversation.
+async function endForStart(name, chat, claude) {
+  opening.add(name);
+  try {
+    await endHeld(name, claude);
+    forget(chat);
+  } finally {
+    opening.delete(name);
+  }
+}
+
+// Starts the chat's Claude Code anew on its conversation, with its options, so that it names the
+// models offered since the one before started. A start that fails says so as a prompt's does.
+async function restart(workspace) {
+  const { name } = workspace;
+  const chat = chatOf(name);
+  const claude = held[name];
+  if (!claude || !isIdle(name, claude)) return;
+  try {
+    await endForStart(name, chat, claude);
+    await openClaude(workspace, chat);
+  } catch (e) {
+    if (chats[name] !== chat) return;
+    chat.messages.push({ role: "error", text: e.message ?? String(e), stderr: e.stderr });
+    saveChat(name, chat);
+    if (still(workspace)) renderChat();
+    if (e.isBlocked) lookAtConversation();
+  }
 }
 
 // Begins another chat, whose Claude Code ends with it (§5), and answers whether it did. Another

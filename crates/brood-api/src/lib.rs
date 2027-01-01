@@ -1844,9 +1844,10 @@ struct ClaudeRequest {
 /// `POST /api/v1/workspaces/{name}/claude`: runs Claude Code headless with a prompt in the
 /// Workspace's folder, through the login shell, and answers with what it printed and how it
 /// ended, once it ended. With `detach`, it answers with the Session's id once that runs
-/// (API-chat-holds-one-open-claude §2). With `open` in place of a prompt, it starts Claude Code
+/// (API-chat-holds-one-restartable-claude §2). With `open` in place of a prompt, it starts
+/// Claude Code
 /// with its input open, for a client that sends prompts over `.../process`
-/// (API-chat-holds-one-open-claude §1).
+/// (API-chat-holds-one-restartable-claude §1).
 async fn claude<B: Backend>(
     State(shared): State<Arc<Shared<B>>>,
     Path(name): Path<String>,
@@ -1956,7 +1957,7 @@ async fn claude<B: Backend>(
 
 /// Starts `argv` as a Session that runs on without a client, and returns its id. It gets no input,
 /// but where `open` leaves that to the clients that attach. Where logs are sent, a watcher reads it
-/// from its start (API-chat-holds-one-open-claude §4).
+/// from its start (API-chat-holds-one-restartable-claude §4).
 async fn claude_detached<B: Backend>(
     shared: &Shared<B>,
     mut connection: Connection,
@@ -2201,7 +2202,7 @@ fn terminal_claude_args(opening: &Opening) -> Result<Vec<String>, String> {
     }
     // Two that write one conversation lose messages of each other: who drives Claude Code remotely
     // goes on in a copy, unless the client says that nobody else writes
-    // (API-chat-holds-one-open-claude §11).
+    // (API-chat-holds-one-restartable-claude §11).
     if opening.remote_control == Some(true)
         && opening.resume.is_some()
         && opening.fork != Some(false)

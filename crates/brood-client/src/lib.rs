@@ -565,7 +565,7 @@ impl Connection {
 
     /// Watches the process Session `id` as [`Connection::watch_process`] does, but leaves its
     /// exit to the Session's clients from the start: it confirms none, so that the Session stays
-    /// listed with its output (API-chat-holds-one-open-claude §4).
+    /// listed with its output (API-chat-holds-one-restartable-claude §4).
     pub async fn observe_process(&mut self, id: u64) -> Result<Process, ClientError> {
         let mut process = self.watch_process(id).await?;
         process.leaves_exit = true;

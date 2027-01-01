@@ -1376,8 +1376,10 @@ fn speaking(home: &std::path::Path, claude: &str) {
 /// must hold no `'`, since the script quotes it so. It answers `initialize` with the line of
 /// `models.json` in `home`, where there is one, Remote Control with a link, and every other control
 /// request with `{}`. It writes each control request it gets to `controls`, and refuses `set_model`
-/// where `home` holds `refuses-model`. It refuses to resume a conversation `home` holds no
-/// transcript of, as Claude Code 2.1.352 did when probed on 2026-12-24.
+/// where `home` holds `refuses-model`, and `initialize` where it holds `refuses-initialize`. It
+/// ends at its start where `home` holds `fails-start`, and works on a prompt without an end where
+/// it holds `holds-turn`. It refuses to resume a conversation `home` holds no transcript of, as
+/// Claude Code 2.1.352 did when probed on 2026-12-24.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1385,6 +1387,7 @@ fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value
 cd "$(dirname "$0")" || exit 1
 if [ "$1" = agents ]; then cat agents.json; exit; fi
 echo "$*" >>started
+if [ -f fails-start ]; then echo "Claude Code cannot start now." >&2; exit 1; fi
 id=44444444-4444-4444-8444-444444444444
 last=
 resumed=
@@ -1411,12 +1414,17 @@ while read -r line; do
           printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"The model cannot change now."}}\n' "$asked"
           continue
         fi;;
-        *'"subtype":"initialize"'*) [ -f models.json ] && response=$(cat models.json);;
+        *'"subtype":"initialize"'*) if [ -f refuses-initialize ]; then
+          printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Already initialized."}}\n' "$asked"
+          continue
+        fi
+        [ -f models.json ] && response=$(cat models.json);;
         *'"subtype":"remote_control","enabled":true'*) response='{"session_url":"https://claude.ai/code/session_1"}';;
       esac
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
     *'"type":"user"'*)
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
+      if [ -f holds-turn ]; then say '{"type":"text","text":"I work on it."}'; continue; fi
       say '{"type":"text","text":"I look at the folder first."}'
       tool=tool-$n
       input='@INPUT@'
@@ -1455,7 +1463,7 @@ const QUESTION: &str = "document.querySelector('#questions .question')";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chat_shows_the_answers_and_the_tools_and_passes_a_permission_on() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let (home, _, claude) = conversations("page-chat");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -1553,7 +1561,8 @@ async fn the_model_menu_offers_the_models_claude_code_names() {
             "Sonnet 5.6",
             "Default (Opus 5.6)",
             "More models",
-            "Effort"
+            "Effort",
+            "Restart Claude Code"
         ]))
     );
     assert_eq!(
@@ -1875,7 +1884,12 @@ async fn a_new_chat_marks_the_models_of_the_last_chat_until_its_own_claude_code_
     page.run(close).await;
     assert_eq!(
         offered(&mut page).await,
-        json!(["Sonnet 5.6", "Default (Sonnet 5.6)", "Effort"])
+        json!([
+            "Sonnet 5.6",
+            "Default (Sonnet 5.6)",
+            "Effort",
+            "Restart Claude Code"
+        ])
     );
 }
 
@@ -1919,7 +1933,13 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
     assert_eq!(efforts(&mut page).await, every);
     prompt(&mut page, "Hello").await;
     page.until(&format!("{QUESTION} !== null")).await;
-    let named = json!(["Opus 5.6", "X 1", "Default (Opus 5.6)", "Effort"]);
+    let named = json!([
+        "Opus 5.6",
+        "X 1",
+        "Default (Opus 5.6)",
+        "Effort",
+        "Restart Claude Code"
+    ]);
     assert_eq!(offered(&mut page).await, named);
     assert_eq!(efforts(&mut page).await, every);
     // The page keeps each in the form the menus read it in.
@@ -1963,6 +1983,259 @@ async fn the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_
     let mark = "(document.getElementById('model-menu').showPopover(), \
                 document.querySelector('#model-menu > .kept')?.textContent ?? null)";
     assert_eq!(page.ask(mark).await, Ok(json!("From the last chat")));
+}
+
+/// The models of a Claude Code that names Sonnet beside Opus, as one may after its account was
+/// offered another model.
+fn sonnet_offered_since(home: &std::path::Path) {
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-6", "displayName": "Default (recommended)",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "opus", "resolvedModel": "claude-opus-5-6", "displayName": "Opus 5.6",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+        { "value": "sonnet", "resolvedModel": "claude-sonnet-5-6", "displayName": "Sonnet 5.6",
+          "supportsEffort": true, "supportedEffortLevels": ["low", "medium", "high"] },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+}
+
+const MARK: &str = "(document.getElementById('model-menu').showPopover(), \
+                    document.querySelector('#model-menu > .kept')?.textContent ?? null)";
+const CLOSE_MODELS: &str = "document.getElementById('model-menu').hidePopover()";
+const STORED_MODELS: &str =
+    "JSON.parse(localStorage.getItem('brood.chat.alpha')).models.map((m) => m.value)";
+const ALLOW: &str = "[...document.querySelector('#questions .question').querySelectorAll('h5-button')]\
+                     .find((b) => b.textContent === 'Allow').click()";
+
+/// Opens the page again, on the chat of `alpha`.
+async fn reopened(page: &mut Page) {
+    page.reload().await;
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_page_that_attaches_to_a_running_claude_code_asks_it_for_its_models_again() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, _, claude) = conversations("page-models-asked-anew");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-asked-anew").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    // Chosen after Claude Code started, while its turn waits on the permission.
+    prompt(&mut page, "/model opus").await;
+    prompt(&mut page, "/effort high").await;
+    prompt(&mut page, "/mode plan").await;
+    controls_until(&home, &["set_permission_mode"], |asked| !asked.is_empty()).await;
+    // Claude Code names others by now.
+    sonnet_offered_since(&home);
+    reopened(&mut page).await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.until(&format!("{STORED_MODELS}.includes('sonnet')"))
+        .await;
+    assert_eq!(page.ask(MARK).await, Ok(Value::Null));
+    page.run(CLOSE_MODELS).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!([
+            "Opus 5.6",
+            "Sonnet 5.6",
+            "Default (Opus 5.6)",
+            "Effort",
+            "Restart Claude Code"
+        ])
+    );
+    // Pin: the options chosen stay chosen.
+    page.until(&format!("{SHOWN_MODEL} === 'Opus 5.6High'"))
+        .await;
+    assert_eq!(
+        page.ask("document.getElementById('chat-mode').textContent")
+            .await,
+        Ok(json!("Plan"))
+    );
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_running_claude_code_that_refuses_to_name_its_models_again_leaves_the_kept_ones() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, _, claude) = conversations("page-models-not-asked-anew");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-not-asked-anew").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    let kept = json!(["default", "opus", "haiku"]);
+    let listed = json!([
+        "Opus 5.6",
+        "Haiku 4.5",
+        "Default (Opus 5.6)",
+        "Effort",
+        "Restart Claude Code"
+    ]);
+    // One refuses the question, one names no models, and one refuses it where the chat's models
+    // are marked as those of the chat before.
+    sonnet_offered_since(&home);
+    std::fs::write(home.join("refuses-initialize"), "").unwrap();
+    for asked in [2, 3, 4] {
+        if asked == 3 {
+            std::fs::remove_file(home.join("refuses-initialize")).unwrap();
+            std::fs::remove_file(home.join("models.json")).unwrap();
+        }
+        let mark = if asked == 4 {
+            sonnet_offered_since(&home);
+            std::fs::write(home.join("refuses-initialize"), "").unwrap();
+            // Set as the next document loads, since the page leaving saves the chat it holds.
+            let marked = "localStorage.setItem('brood.chat.alpha', JSON.stringify({ \
+                          ...JSON.parse(localStorage.getItem('brood.chat.alpha')), modelsKept: true }))";
+            page.call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": marked }),
+            )
+            .await;
+            json!("From the last chat")
+        } else {
+            Value::Null
+        };
+        reopened(&mut page).await;
+        controls_until(&home, &["initialize"], |a| a.len() == asked).await;
+        assert_eq!(page.ask(STORED_MODELS).await, Ok(kept.clone()));
+        assert_eq!(page.ask(MARK).await, Ok(mark));
+        page.run(CLOSE_MODELS).await;
+        assert_eq!(offered(&mut page).await, listed);
+    }
+    // The chat takes prompts as before, in the same Claude Code.
+    prompt(&mut page, "Again").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    assert_eq!(page.ask(STORED_MODELS).await, Ok(kept));
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    assert_eq!(started.lines().count(), 1, "{started}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_model_menu_restarts_claude_code_so_that_it_names_its_models_anew() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, transcripts, claude) = conversations("page-models-restart");
+    speaking(&home, &claude);
+    haiku_without_effort(&home);
+    // The conversation the stand-in names, which a restart resumes.
+    let id = "44444444-4444-4444-8444-444444444444";
+    std::fs::write(
+        transcripts.join(format!("{id}.jsonl")),
+        line(1, "user", "Said before") + "\n",
+    )
+    .unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "models-restart").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    let entry = "(document.getElementById('model-menu').showPopover(), \
+                 document.getElementById('restart-entry')?.disabled ?? null)";
+    // A chat that holds no Claude Code has nothing to restart.
+    assert_eq!(page.ask(entry).await, Ok(Value::Null));
+    page.run(CLOSE_MODELS).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    // Not while a permission question waits.
+    assert_eq!(page.ask(entry).await, Ok(json!(true)));
+    page.run(CLOSE_MODELS).await;
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // Nor while Remote Control runs.
+    page.run("document.getElementById('remote').click()").await;
+    page.until("document.getElementById('remote').pressed === true")
+        .await;
+    assert_eq!(page.ask(entry).await, Ok(json!(true)));
+    page.run(CLOSE_MODELS).await;
+    page.run("document.getElementById('remote').click()").await;
+    page.until("document.getElementById('remote').pressed === false")
+        .await;
+    assert_eq!(page.ask(entry).await, Ok(json!(false)));
+    page.run(CLOSE_MODELS).await;
+    prompt(&mut page, "/model opus").await;
+    prompt(&mut page, "/effort high").await;
+    // The account offers another model by now.
+    sonnet_offered_since(&home);
+    page.run(
+        "(document.getElementById('model-menu').showPopover(), \
+              document.getElementById('restart-entry').click())",
+    )
+    .await;
+    page.until(&format!("{STORED_MODELS}.includes('sonnet')"))
+        .await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    let lines: Vec<_> = started.lines().collect();
+    assert_eq!(lines.len(), 2, "{started}");
+    assert!(
+        lines[1].contains(&format!("--resume {id}"))
+            && lines[1].contains("--model opus --effort high --permission-mode acceptEdits"),
+        "{started}"
+    );
+    assert_eq!(page.ask(MARK).await, Ok(Value::Null));
+    page.run(CLOSE_MODELS).await;
+    assert_eq!(
+        offered(&mut page).await,
+        json!([
+            "Opus 5.6",
+            "Sonnet 5.6",
+            "Default (Opus 5.6)",
+            "Effort",
+            "Restart Claude Code"
+        ])
+    );
+    // A start that fails says so, and the next prompt starts Claude Code again.
+    std::fs::write(home.join("fails-start"), "").unwrap();
+    page.run(
+        "(document.getElementById('model-menu').showPopover(), \
+              document.getElementById('restart-entry').click())",
+    )
+    .await;
+    page.until("document.querySelector('#chat .message.error')?.textContent.includes('Claude Code ended with status 1')")
+        .await;
+    std::fs::remove_file(home.join("fails-start")).unwrap();
+    prompt(&mut page, "Again").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    let started = std::fs::read_to_string(home.join("started")).unwrap();
+    assert_eq!(started.lines().count(), 4, "{started}");
+    // Nor while Claude Code works on a turn that asks nothing yet.
+    page.run(ALLOW).await;
+    page.until(&format!("{QUESTION} === null")).await;
+    std::fs::write(home.join("holds-turn"), "").unwrap();
+    prompt(&mut page, "Work on").await;
+    page.until("document.getElementById('chat').textContent.includes('I work on it.')")
+        .await;
+    assert_eq!(page.ask(entry).await, Ok(json!(true)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -2426,7 +2699,7 @@ fn two_questions() -> Value {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_next() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let Some((mut page, home, _served)) = asked("ask-pages", two_questions()).await else {
         return;
     };
@@ -2487,7 +2760,7 @@ async fn a_question_card_pages_between_its_questions_and_a_choice_moves_to_the_n
 
 #[tokio::test(flavor = "multi_thread")]
 async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_denies() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let Some((mut page, home, _served)) = asked("ask-send-all", two_questions()).await else {
         return;
     };
@@ -2520,7 +2793,7 @@ async fn send_all_stays_disabled_until_every_question_has_an_answer_and_decline_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let questions = json!([{ "question": "Which cache?", "header": "Cache", "multiSelect": false, "options": [
         { "label": "None", "description": "No cache" },
         { "label": "Memory", "description": "In the process" },
@@ -2564,7 +2837,7 @@ async fn something_else_becomes_a_field_whose_text_is_sent_in_place_of_a_choice(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_multi_select_question_takes_several_options_and_something_else_beside_them() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
         { "label": "Lint", "description": "" },
         { "label": "Test", "description": "" },
@@ -2607,7 +2880,7 @@ async fn a_multi_select_question_takes_several_options_and_something_else_beside
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let Some((mut page, home, _served)) = asked("ask-keys", two_questions()).await else {
         return;
     };
@@ -2640,7 +2913,7 @@ async fn the_letter_keys_choose_an_option_and_the_arrow_keys_page() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_focus_moves_into_the_next_question_and_its_rows_are_one_tab_stop() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let Some((mut page, home, _served)) = asked("ask-focus", two_questions()).await else {
         return;
     };
@@ -2680,7 +2953,7 @@ async fn the_focus_moves_into_the_next_question_and_its_rows_are_one_tab_stop() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_pager_keeps_the_focus_where_it_is() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let mut three = two_questions();
     three.as_array_mut().unwrap().push(json!(
         { "question": "Which user?", "header": "User", "multiSelect": false, "options": [
@@ -2715,7 +2988,7 @@ async fn the_pager_keeps_the_focus_where_it_is() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let Some((mut page, home, _served)) = asked("ask-enter", two_questions()).await else {
         return;
     };
@@ -2749,7 +3022,7 @@ async fn enter_in_the_field_goes_on_to_the_open_question_and_sends_the_last() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn something_else_keeps_its_text_when_it_is_chosen_off_and_on_again() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let questions = json!([{ "question": "What runs?", "header": "Checks", "multiSelect": true, "options": [
         { "label": "Lint", "description": "" },
     ] }]);
@@ -2877,7 +3150,8 @@ const STATE: &str = "document.getElementById('chat-state').textContent";
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
-    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-restartable-claude API-conversations-listed-by-transcript
+    //! Verifies: G-34 G-35
     let (home, _, claude) = conversations("page-gone");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -2904,7 +3178,7 @@ async fn a_chat_whose_conversation_is_gone_begins_a_new_one_with_its_options() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
     let (home, _, claude) = conversations("page-gone-remote");
     speaking(&home, &claude);
     let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
@@ -2935,7 +3209,7 @@ async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() 
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_ended_conversation_warns_of_a_claude_code_of_its_own_also_without_a_login() {
-    //! Verifies: API-chat-holds-one-open-claude
+    //! Verifies: API-chat-holds-one-restartable-claude
     let (home, transcripts, claude) = conversations("page-foreign");
     speaking(&home, &claude);
     std::fs::write(
@@ -2978,7 +3252,8 @@ async fn an_ended_conversation_warns_of_a_claude_code_of_its_own_also_without_a_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
-    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-restartable-claude API-conversations-listed-by-transcript
+    //! Verifies: G-34 G-35
     use std::os::unix::fs::PermissionsExt;
     let (home, transcripts, claude) = conversations("page-gone-unknown");
     speaking(&home, &claude);
@@ -4738,7 +5013,8 @@ fn holds(actual: &Value, expected: &Value) -> bool {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_chat_reads_each_line_of_both_dialects_of_claude_code_as_its_table_says() {
-    //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
+    //! Verifies: API-chat-holds-one-restartable-claude API-conversations-listed-by-transcript
+    //! Verifies: G-34 G-35
     // Each row holds lines of Claude Code, in its transcript or in its live output, and what the
     // chat shows of them: the messages `spoken` reads of each line, as `grouped` puts them
     // together. A row names what it must show of a message, and need not name all of it. Each line

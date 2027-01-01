@@ -269,7 +269,8 @@ The seven crates and the edges allowed between them are
   cuts a process's standard output and standard error into lines, with a buffer per stream, for
   `run`, for the log records of `telemetry`, and for the terminal's side of `brood launch`. The page
   under `web/` is plain scripts without a build step: `app.js` the page, `claude.js` the chat on one
-  open Claude Code ([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)),
+  open Claude Code
+  ([API-chat-holds-one-restartable-claude](adr/API-chat-holds-one-restartable-claude.md)),
   `conversations.js`, `tools.js`, and `markdown.js` what the chat shows, `markdown.js` building
   nodes and parsing no HTML, `settings.js` the settings dialog, and `vendor/` xterm and facet's
   browser bundle, whose components the page takes up where facet has one and whose typeface and
@@ -454,7 +455,7 @@ The files and processes services ride the same tunnel (G-4):
    streams, and ends with its status. Ctrl-C sends `SIGINT`; `SIGTERM`, `SIGHUP`, `SIGQUIT`, and a
    lost tunnel detach. The UI's chat holds one Claude Code open as such a Session and writes each
    prompt to its input
-   ([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)).
+   ([API-chat-holds-one-restartable-claude](adr/API-chat-holds-one-restartable-claude.md)).
 5. A `start` with `login_shell` runs the command through the login shell, as the terminal does.
    `brood claude -p` runs Claude Code so, and closes its input at once where `brood`'s own is a
    terminal, since Claude Code reads a piped input up to its end.
@@ -692,7 +693,8 @@ through a symbolic link, and a build reads nothing outside it.
    which places the server, installs `gh` and Claude Code, and runs the lifecycle commands. The chat
    starts Claude Code as a process Session by `run_session` and attaches to it by `attach_process`
    as the writer of its input
-   ([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)). The endpoints for the
+   ([API-chat-holds-one-restartable-claude](adr/API-chat-holds-one-restartable-claude.md)). The
+   endpoints for the
    files call `list_dir` and `show_file_up_to`, and an upload calls `write_file`
    ([API-uploads-written-into-workspace](adr/API-uploads-written-into-workspace.md)). The
    settings dialog changes `settings.json` through the endpoints of `settings`.
@@ -716,7 +718,7 @@ through a symbolic link, and a build reads nothing outside it.
    `observe_process` of `brood-client`, a watcher that leaves the Session's exit to its clients
    from its start, so that the export never decides when the Brood Server lets a Session go
    ([OPS-one-collector-shown-per-signal](adr/OPS-one-collector-shown-per-signal.md),
-   [API-chat-holds-one-open-claude §4](adr/API-chat-holds-one-open-claude.md)).
+   [API-chat-holds-one-restartable-claude §4](adr/API-chat-holds-one-restartable-claude.md)).
 8. Ctrl-C ends it. It then waits at most two seconds for the engine and the daemon, and names the
    running and paused Workspaces and the daemon, which run on, with the command that ends each.
 

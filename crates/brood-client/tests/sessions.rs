@@ -477,7 +477,7 @@ async fn an_exit_no_client_confirmed_stays_for_the_next_attach() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_observer_reads_the_exit_and_leaves_it_for_the_sessions_client() {
-    //! Verifies: API-chat-holds-one-open-claude API-sessions-resume-where-stopped
+    //! Verifies: API-chat-holds-one-restartable-claude API-sessions-resume-where-stopped
     let server = server();
     let mut connection = connect(&server).await;
     let ran = process(&mut connection, "echo observed; exit 7").await;

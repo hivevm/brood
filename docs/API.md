@@ -132,12 +132,12 @@ With `"detach": true`, the server answers `{ "session": 7 }` as soon as the Sess
 then reads it as it comes with `GET /api/v1/workspaces/{name}/process?session=7`, up to its exit. No
 limit cuts the end of the output. A client that attaches late or reads slower than Claude Code
 prints gets its last 1 MiB, and may find its first line cut
-([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)).
+([API-chat-holds-one-restartable-claude](adr/API-chat-holds-one-restartable-claude.md)).
 
 With `"open": true` and no `prompt`, the server starts `claude -p` with `args`, leaves its input
 open, and answers `{ "session": 7 }` as soon as the Session runs. The client writes to it and reads
 it over the same `.../process`, until it ends the Session
-([API-chat-holds-one-open-claude](adr/API-chat-holds-one-open-claude.md)):
+([API-chat-holds-one-restartable-claude](adr/API-chat-holds-one-restartable-claude.md)):
 
 ```json
 { "open": true, "args": ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] }
