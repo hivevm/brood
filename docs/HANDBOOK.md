@@ -1245,9 +1245,9 @@ one to go to its place in the chat. *Show earlier prompts* reads the ones before
 - **One that ended** takes your next prompt.
 - **Where nobody knows,** as with a Claude Code too old for `claude agents --json`, the chat goes on
   in a copy alone. The line above the prompt offers it.
-- **Another container is not seen.** With the host's logins, a Claude Code on the
-  host or in another container can have the same conversation open, where its folder has the same
-  path. The chat says so before your first prompt in a conversation you opened.
+- **A Claude Code that Brood did not start is not seen.** One in a terminal of the Workspace can
+  have an ended conversation open, with the host's login or without. The chat says so before your
+  first prompt in a conversation you opened, and offers to go on in a copy.
 
 Claude Code removes a conversation after 30 days by default. A new version of it may write its
 record in a form the page cannot read; the page then says so, and `claude --resume` in the terminal
