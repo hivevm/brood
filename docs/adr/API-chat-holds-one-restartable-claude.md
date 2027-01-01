@@ -1,6 +1,6 @@
 # API-chat-holds-one-restartable-claude: The chat of the web UI holds one Claude Code open for its conversation, switches Remote Control on in it, and restarts it from the model menu
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2027-01-01
 - **Deciders:** Brood maintainers
 - **Applies to:** `crates/brood-client/`, `crates/brood-api/`, the Claude Code endpoint and the terminal endpoint of the API where it starts Claude Code, the Claude chat, its model menu, and the button *Remote* of the web UI

@@ -2836,7 +2836,7 @@ async fn start_over(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_runs_headless_with_a_prompt_and_reports_its_status() {
-    //! Verifies: API-chat-holds-one-open-claude G-33
+    //! Verifies: API-chat-holds-one-restartable-claude G-33
     let served = Served::start(Fake::with(TWO)).await;
     let (status, body) = served
         .post(
@@ -2888,7 +2888,7 @@ async fn detached(fake: Fake, name: &str, claude: &str) -> (Served, u64) {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_is_read_while_claude_code_runs() {
-    //! Verifies: API-chat-holds-one-open-claude G-33
+    //! Verifies: API-chat-holds-one-restartable-claude G-33
     // It ends only once the test saw its first line, and finds its input at the end at once.
     let seen = scratch().join("detached-seen");
     let _ = std::fs::remove_file(&seen);
@@ -2914,7 +2914,7 @@ async fn a_detached_prompt_is_read_while_claude_code_runs() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
-    //! Verifies: API-chat-holds-one-open-claude
+    //! Verifies: API-chat-holds-one-restartable-claude
     // 6 MiB before anybody reads, more than the waiting endpoint and the Session keep.
     let printed = scratch().join("long-printed");
     let _ = std::fs::remove_file(&printed);
@@ -2941,7 +2941,7 @@ async fn a_detached_prompt_keeps_its_last_line_past_every_limit() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_held_open_answers_line_by_line_and_outlives_its_client() {
-    //! Verifies: API-chat-holds-one-open-claude G-33 G-34
+    //! Verifies: API-chat-holds-one-restartable-claude G-33 G-34
     use std::os::unix::fs::PermissionsExt;
     let path = scratch().join("claude-held");
     let script = "#!/bin/sh\necho \"held [$*]\"\n\
@@ -3036,7 +3036,7 @@ async fn claude_opens_interactively_in_the_terminal() {
     assert_eq!(exit["exit"]["code"], 7);
 }
 
-// Verifies: API-chat-holds-one-open-claude
+// Verifies: API-chat-holds-one-restartable-claude
 #[tokio::test(flavor = "multi_thread")]
 async fn claude_in_the_terminal_takes_remote_control_a_conversation_and_a_model() {
     let served = Served::start(Fake::with(TWO)).await;
@@ -3919,7 +3919,7 @@ fn holds(received: &std::sync::Mutex<Vec<(String, Vec<u8>)>>, path: &str, needle
 
 #[tokio::test(flavor = "multi_thread")]
 async fn serve_sends_its_spans_the_metrics_and_the_logs_of_its_workspaces_to_the_collector() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-open-claude G-41
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-restartable-claude G-41
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
     let served = Served::start_exporting(fake.clone(), &stub().display().to_string(), &url).await;
@@ -4056,7 +4056,7 @@ async fn a_session_watched_for_the_export_keeps_its_exit_for_its_client() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_headless_prompt_whose_client_left_is_sent_on() {
-    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-open-claude G-41
+    //! Verifies: OPS-one-collector-shown-per-signal API-chat-holds-one-restartable-claude G-41
     use std::os::unix::fs::PermissionsExt;
     let (url, received) = collector().await;
     let fake = Fake::with(TWO);
@@ -5952,7 +5952,7 @@ async fn the_version_of_brood_serve_is_answered() {
 /// is looked for in its scripts.
 #[test]
 fn the_web_ui_asks_for_thoughts_and_goes_on_without_where_claude_code_refuses_the_option() {
-    // Verifies: API-chat-holds-one-open-claude
+    // Verifies: API-chat-holds-one-restartable-claude
     let app = include_str!("../web/app.js");
     for rule in [
         r#"["--thinking-display", "summarized"],"#,

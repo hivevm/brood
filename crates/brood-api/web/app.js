@@ -1309,7 +1309,8 @@ function still(workspace) {
 }
 
 // Claude Code as a chat: one process stays open for it as a Session, which takes each prompt and,
-// with Remote Control on, those of claude.ai too (API-chat-holds-one-open-claude). The history
+// with Remote Control on, those of claude.ai too (API-chat-holds-one-restartable-claude). The
+// history
 // comes from the transcript of Claude Code. The browser keeps each Workspace's options, its
 // conversation, and the prompts not taken up yet, and nothing of the history.
 
@@ -1893,7 +1894,7 @@ function stateShown(name) {
 }
 
 // Whether a prompt must wait: another process writes the conversation, or may
-// (API-conversations-listed-by-transcript §7, API-chat-holds-one-open-claude §10).
+// (API-conversations-listed-by-transcript §7, API-chat-holds-one-restartable-claude §10).
 function isBlocked(name) {
   const known = stateShown(name);
   return Boolean(known && known.state !== "ended" && !chatOf(name).copy && !held[name]);
@@ -2216,7 +2217,7 @@ function choiceOf({ question, header, options, multiSelect }, n, changed) {
 }
 
 // What the line above the prompt says of Remote Control and of the conversation, and what it offers
-// there (API-chat-holds-one-open-claude §7, §10, API-conversations-listed-by-transcript §7).
+// there (API-chat-holds-one-restartable-claude §7, §10, API-conversations-listed-by-transcript §7).
 function showChatState() {
   const { name } = selected;
   const workspace = selected;
@@ -2658,7 +2659,7 @@ function tookModels(name, chat, models) {
 
 // Starts Claude Code for the chat, or goes on with the one that still runs for it. It throws where
 // it does not start, and with `isBlocked` where another process writes the conversation
-// (API-chat-holds-one-open-claude §10).
+// (API-chat-holds-one-restartable-claude §10).
 async function openClaude(workspace, chat) {
   const { name } = workspace;
   const toCopy = () => chat.copy === true && Boolean(chat.conversation);

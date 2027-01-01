@@ -1,4 +1,5 @@
-// One Claude Code that stays open for a chat (API-chat-holds-one-open-claude). It runs as a Session
+// One Claude Code that stays open for a chat (API-chat-holds-one-restartable-claude). It runs as a
+// Session
 // of the Workspace; this page writes prompts and answers to its input and reads its output, both
 // one JSON object per line. The same process serves claude.ai, where Remote Control is on in it, so
 // what comes from there stands in the same output. Nothing here draws.
