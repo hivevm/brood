@@ -84,6 +84,9 @@ export class Held {
     this.questions = new Map();
     // `state` is `off`, `connecting`, `on`, or `failed`; `url` the remote session, `why` a reason.
     this.remote = { state: "off", url: null, why: null };
+    // Its fast mode as it reported it last: `state` is `on`, `off`, or `cooldown`, null before it
+    // said; `why` the code of what keeps it off, where something does.
+    this.fast = { state: null, why: null };
     this.stderr = "";
     this.other = "";
     this.exit = null;
@@ -203,8 +206,14 @@ export class Held {
   // Asks Claude Code for what it offers, and comes back with its models in the form of
   // `modelsIn`; with none where it named none.
   async initialize() {
-    const { models } = await this.ask({ subtype: "initialize" });
-    return Array.isArray(models) ? modelsIn(models) : [];
+    const answer = await this.ask({ subtype: "initialize" });
+    this.tookFast(answer);
+    return Array.isArray(answer.models) ? modelsIn(answer.models) : [];
+  }
+
+  // The state of fast mode that `initialize`, `system/init`, and each result report.
+  tookFast({ fast_mode_state: state, fast_mode_disabled_reason: why }) {
+    if (typeof state === "string") this.fast = { state, why: typeof why === "string" ? why : null };
   }
 
   // Answers what Claude Code asked: `{behavior: "allow", updatedInput}` or
@@ -303,6 +312,7 @@ export class Held {
   system(line) {
     if (line.subtype === "init") {
       this.model = line.model ?? this.model;
+      this.tookFast(line);
       this.inTurn = true;
     }
     // It comes again and again while Claude Code thinks; the thought itself comes once it is over.
@@ -372,6 +382,7 @@ export class Held {
     if (this.startupFailure === "resume_target_not_found") return;
     this.inTurn = false;
     this.since = null;
+    this.tookFast(line);
     this.thinking = null;
     this.lastAt = null;
     this.running.clear();
@@ -436,16 +447,18 @@ function linkOf(answer) {
 
 // The models of Claude Code's answer to `initialize`, in the form the menus read and a page keeps:
 // each with its `value`, its `displayName`, the model `resolvedModel` it stands for, whether it
-// belongs under *More models* (`overflow`), and its effort levels `efforts`, null where it takes
-// each. The entry of `value` "default" is Claude Code's default.
+// belongs under *More models* (`overflow`), its effort levels `efforts`, null where it takes
+// each, and `fast` where it takes fast mode. The entry of `value` "default" is Claude Code's
+// default.
 function modelsIn(models) {
   return models.filter((m) => typeof m?.value === "string" && typeof m.displayName === "string")
-    .map(({ value, displayName, resolvedModel, overflow, supportsEffort, supportedEffortLevels }) => ({
+    .map(({ value, displayName, resolvedModel, overflow, supportsEffort, supportedEffortLevels, supportsFastMode }) => ({
       value,
       displayName,
       resolvedModel: resolvedModel ?? value,
       overflow: overflow === true,
       efforts: supportsEffort ? supportedEffortLevels ?? null : [],
+      ...(supportsFastMode === true ? { fast: true } : {}),
     }));
 }
 
@@ -466,6 +479,11 @@ export function modelOf(models, model) {
 // The effort levels `model` takes: null where it takes each, or where it is not among `models`.
 export function effortsOf(models, model) {
   return modelOf(models, model)?.efforts ?? null;
+}
+
+// Whether `model` takes fast mode, as Claude Code named it among `models`.
+export function takesFast(models, model) {
+  return modelOf(models, model)?.fast === true;
 }
 
 // The model the default stands for.

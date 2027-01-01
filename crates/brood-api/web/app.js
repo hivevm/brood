@@ -5,7 +5,7 @@
 import { Terminal } from "/vendor/xterm.mjs";
 import { FitAddon } from "/vendor/addon-fit.mjs";
 import { render as renderMarkdown } from "/markdown.js";
-import { Held, defaultModel, effortsOf, fixedModels, isHeld, listedModels, modelOf, moreModels, start as startHeld } from "/claude.js";
+import { Held, defaultModel, effortsOf, fixedModels, isHeld, listedModels, modelOf, moreModels, start as startHeld, takesFast } from "/claude.js";
 import { History, grouped, list as listConversations, title as titleOfConversation } from "/conversations.js";
 // facet's components that the page takes (ARC-web-ui-controls-from-facet).
 import "/vendor/facet/breadcrumbs.js";
@@ -1369,7 +1369,8 @@ function saveChat(name, chat) {
 const presetMode = "acceptEdits";
 
 // What each prompt hands Claude Code besides the conversation, by Workspace: `model`, `effort`,
-// and the permission `mode`; empty for Claude Code's own default. The chat keeps them.
+// and the permission `mode`, empty for Claude Code's own default; and whether `fast` mode is on,
+// for the models that take it. The chat keeps them.
 function optionsOf(chat) {
   chat.options ??= { model: "", effort: "", mode: presetMode };
   return chat.options;
@@ -1405,12 +1406,16 @@ function modelsOf(chat) {
 }
 
 // The buttons under the prompt show what is chosen. The default model shows the one Claude Code
-// picked last; the default effort shows nothing.
+// picked last; the default effort shows nothing; fast mode shows where the model takes it.
 function showOptions(chat) {
-  const { model, effort, mode } = optionsOf(chat);
+  const { model, effort, mode, fast } = optionsOf(chat);
   const shown = model || chat.model;
+  const isFast = Boolean(fast) && takesFast(modelsOf(chat), model);
   $("chat-model").replaceChildren(shown ? nameOf("model", shown, chat) : "Default model",
-    ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []));
+    ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []),
+    ...(isFast ? [element("span", { className: "fast", textContent: "Fast" })] : []));
+  const toggle = $("fast-entry")?.querySelector("h5-switch");
+  if (toggle) toggle.checked = Boolean(fast);
   $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
   // The style sheet marks the modes that ask for nothing.
   $("chat-mode").dataset.mode = mode;
@@ -1432,6 +1437,9 @@ function setOption(key, value) {
   if (!claude) return;
   applyOption(selected.name, chat, claude, key, value, dropped ? effort : "");
   if (dropped) applyOption(selected.name, chat, claude, "effort", "");
+  // Claude Code 2.1.352 may leave fast mode off on a model that takes it, where it started on
+  // one that does not; so it gets it again.
+  if (key === "model" && options.fast && takesFast(modelsOf(chat), value)) applyOption(selected.name, chat, claude, "fast", true);
 }
 
 // Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
@@ -1443,11 +1451,14 @@ async function applyOption(name, chat, claude, key, value, dropped = "") {
     model: { subtype: "set_model", ...(value ? { model: value } : {}) },
     effort: { subtype: "apply_flag_settings", settings: { effortLevel: value || null } },
     mode: { subtype: "set_permission_mode", mode: value || "default" },
+    fast: { subtype: "apply_flag_settings", settings: { fastMode: value } },
   }[key];
   try {
     await claude.ask(request);
     claude.options[key] = value;
     claude.renew.delete(key);
+    // Whether it runs in fast mode, it says only when asked.
+    if (key === "fast" && value) claude.initialize().then(() => keptFast(name, chat, claude, true), () => {});
   } catch (e) {
     if (held[name] !== claude || optionsOf(chat)[key] !== value) return;
     if (!claude.busy && claude.remote.state === "off") {
@@ -1464,6 +1475,31 @@ async function applyOption(name, chat, claude, key, value, dropped = "") {
     if (selected?.name === name) showOptions(chat);
     alert(`/${key}: ${e.message}\nIt can be chosen once Claude Code is idle and Remote Control is off.`);
   }
+}
+
+// What keeps fast mode off, by the code Claude Code reports it with.
+const fastReasons = {
+  free: "It needs a paid plan or usage credits.",
+  preference: "Your organization turned it off.",
+  extra_usage_disabled: "Usage credits are turned off for the account.",
+  network_error: "Claude Code could not reach api.anthropic.com to check it.",
+  unknown: "Claude Code could not tell whether it is available.",
+  not_first_party: "The provider of this session offers no fast mode.",
+  disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set, or the model's region offers none.",
+  model_not_allowed: "Your organization does not allow its model.",
+  pending: "Claude Code has not finished checking whether it is available.",
+};
+
+// A Claude Code that keeps fast mode off on a model that takes it, where the chat has it on,
+// turns the switch off; where the user turned it on (`asked`), the chat says why.
+function keptFast(name, chat, claude, asked) {
+  const options = optionsOf(chat);
+  if (held[name] !== claude || !options.fast || claude.fast.state !== "off" || !takesFast(modelsOf(chat), options.model)) return;
+  options.fast = false;
+  saveChat(name, chat);
+  if (selected?.name === name) showOptions(chat);
+  applyOption(name, chat, claude, "fast", false);
+  if (asked) alert(`/fast: ${fastReasons[claude.fast.why] ?? "Claude Code keeps fast mode off for this model."}`);
 }
 
 // The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
@@ -1583,6 +1619,22 @@ function restartEntry() {
   return [element("hr"), entry];
 }
 
+// The switch of fast mode, where the chosen model takes it. It is billed at a higher rate; paused
+// after a rate limit, it counts as on.
+function fastEntry() {
+  const { name } = selected;
+  const chat = chatOf(name);
+  const { model, fast } = optionsOf(chat);
+  if (!takesFast(modelsOf(chat), model)) return [];
+  const paused = Boolean(fast) && held[name]?.fast.state === "cooldown";
+  const toggle = element("h5-switch", { checked: Boolean(fast), ariaLabel: "Fast mode" });
+  toggle.addEventListener("change", () => setOption("fast", toggle.checked));
+  return [element("label", { id: "fast-entry", className: "toggle" },
+    element("span", { className: "label", textContent: "Fast mode" }),
+    element("span", { className: "aside", textContent: `${paused ? "Paused for now · b" : "B"}illed at a higher rate` }),
+    toggle)];
+}
+
 // An entry of the model's menu that opens a menu of `entries` beside it.
 function subMenu(id, label, aside, entries) {
   const sub = element("div", { id: `${id}-menu`, className: "choices", role: "menu", ariaLabel: label, popover: "auto" });
@@ -1630,7 +1682,7 @@ for (const key of ["model", "mode"]) {
     const kept = key === "model" && chatOf(selected.name).modelsKept;
     menu.replaceChildren(...(kept ? [element("p", { className: "kept", textContent: "From the last chat" })] : []),
       ...choicesOf(key, menu),
-      ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry(), ...restartEntry()] : []));
+      ...(key === "model" ? [...moreEntry(), element("hr"), ...effortEntry(), ...fastEntry(), ...restartEntry()] : []));
     const at = button.getBoundingClientRect();
     Object.assign(menu.style, { right: `${innerWidth - at.right}px`, bottom: `${innerHeight - at.top + 6}px` });
   });
@@ -1654,11 +1706,12 @@ function openChoices(key) {
   if (key === "effort") $("effort-entry").click();
 }
 
-function argsOf({ model, effort, mode }) {
+function argsOf({ model, effort, mode, fast }) {
   return [
     ...(model ? ["--model", model] : []),
     ...(effort ? ["--effort", effort] : []),
     ...(mode ? ["--permission-mode", mode] : []),
+    ...(fast ? ["--settings", JSON.stringify({ fastMode: true })] : []),
   ];
 }
 
@@ -2643,7 +2696,9 @@ async function askModels(name, chat, claude) {
   } catch {
     return;
   }
-  if (held[name] === claude) tookModels(name, chat, models);
+  if (held[name] !== claude) return;
+  tookModels(name, chat, models);
+  keptFast(name, chat, claude, false);
 }
 
 // The menus offer what this Claude Code knows, from now on and after a reload. Models kept from
@@ -2696,6 +2751,7 @@ async function openClaude(workspace, chat) {
       const claude = await attachTo(workspace, chat, session, given);
       try {
         tookModels(name, chat, await claude.initialize());
+        keptFast(name, chat, claude, false);
       } catch (e) {
         // One that is only slow takes the prompt once it is ready.
         if (claude.over) {
@@ -2718,7 +2774,7 @@ async function openClaude(workspace, chat) {
         claude.isStarting = false;
       }
       const chosen = optionsOf(chat);
-      await Promise.all(["model", "effort", "mode"].filter((key) => chosen[key] !== given[key])
+      await Promise.all(["model", "effort", "mode", "fast"].filter((key) => chosen[key] !== given[key])
         .map((key) => applyOption(name, chat, claude, key, chosen[key])));
       return claude;
     }
