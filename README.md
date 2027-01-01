@@ -79,9 +79,10 @@ several agents side by side, Git URLs and the host's logins, what Brood reads of
 
 ## Build, Test & Run
 
-`nuc gate` runs each of them as a check of its own, and the tests against a real container engine
-through `scripts/check-integration.sh`, which skips where no engine answers, as in the Dev
-Container ([OPS-rust-workspace-checks-declared](docs/adr/OPS-rust-workspace-checks-declared.md)).
+`nuc gate` runs the build, the test, and the two lint commands below as a check each, and the tests
+against a real container engine through `scripts/check-integration.sh`, which skips where no engine
+answers, as in the Dev Container
+([OPS-rust-workspace-checks-declared](docs/adr/OPS-rust-workspace-checks-declared.md)).
 
 - **Build:** `cargo build --workspace --locked`
 - **Test:** `cargo test --workspace --locked`; with an engine,
