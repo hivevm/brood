@@ -37,12 +37,22 @@ human.
       attaches to it after a reload, then the menu lists the models it names now, the question
       shows, and once allowed the turn's answer shows.
 - [ ] Given a chat whose model, effort, and mode were chosen after its Claude Code started, when
-      the page attaches to it after a reload and asks, then the menus show them as chosen; and
-      where the session found that `initialize` resets them, the stand-in's `controls` file shows
-      `set_model`, `apply_flag_settings`, and `set_permission_mode` with them after the
-      `initialize`.
+      the page attaches to it after a reload and asks, then the menus show them as chosen. This
+      is a pin: a repeated `initialize` keeps them (see *Where it stands*).
 - [ ] Given a new chat, when its own Claude Code has not answered yet, then the menu shows the
       models of the chat before, marked, as it does now.
+- [ ] Given a chat that holds a Claude Code, when the user opens the model menu, then it shows an
+      entry *Restart Claude Code* below *Effort*; given a chat that holds none, it shows no such
+      entry.
+- [ ] Given a chat whose Claude Code works on a turn, waits on a permission question, or runs
+      Remote Control, when the user opens the model menu, then the restart entry is disabled.
+- [ ] Given a chat whose Claude Code is idle, when the user chooses the restart entry, then the
+      page ends the held Claude Code and starts another, as a prompt does after a refused option:
+      it resumes the chat's conversation with the chat's model, effort, and mode.
+- [ ] Given a restarted Claude Code that names other models than the one before, when it answered,
+      then the menu lists the models it names, unmarked, and the browser keeps those.
+- [ ] Given a restart whose new Claude Code does not start, when it fails, then the chat shows the
+      error as a prompt's failed start shows it, and the next prompt starts Claude Code again.
 
 ## Read first
 
@@ -101,3 +111,10 @@ The session stopped before any code, at the first stop of the *Mode*.
   answer is fresh where Claude Code fetches it anew), or offer a fresh start of Claude Code from
   the menu, or first test a second `initialize` on a process in their Workspace that has run
   since before a model was offered.
+
+**The human's decision (2027-01-01):** both. The chat asks a running Claude Code again with
+`initialize` when it attaches to one, and the model menu offers a restart of Claude Code, so that
+models offered since its start show. The restart follows the path a prompt takes after a refused
+option (`claude.renew` in the submit handler: `endHeld`, `forget`, `openClaude`). The `controls`
+part of the fourth criterion was dropped, since the probe showed that a repeated `initialize`
+keeps the chosen options.
