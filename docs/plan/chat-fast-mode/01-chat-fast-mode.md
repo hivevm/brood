@@ -55,6 +55,11 @@ puts a line into the conversation.
       off for this model.
 - [ ] Given a chat whose fast mode is on, when the user looks at the model button under the
       prompt, then it names fast mode beside the model and the effort.
+- [ ] Given a model menu that shows the switch, when the user looks at it, then a short note
+      beside it says that fast mode is billed at a higher rate; turning it on asks for no
+      confirmation.
+- [ ] Given an open Claude Code that reports `fast_mode_state` `"cooldown"`, when the user opens
+      the model menu, then the switch shows on, with a note that fast mode is paused for now.
 
 ## Read first
 
@@ -186,11 +191,10 @@ a switch under Remote Control. The docs say `fastMode` applies by the next turn 
 being refused while busy, and the binary says Remote Control lets `fastMode` alone through; a
 refusal still comes back as an error answer and falls under the criterion of refusals.
 
-### Open for the human
+### Decided by the human, 2027-01-01
 
-- Fast mode is billed from usage credits at a higher price per token, even where the plan has
-  usage left, and the first fast prompt bills the conversation so far as a cache write at fast
-  pricing. Whether the switch needs a warning, and whether a session may run one fast prompt to
-  see it work, is the human's call.
-- `fast_mode_state: "cooldown"` (paused after a rate limit) has no criterion yet: shown as on,
-  as off, or as on with a note.
+- Billing: the switch carries a short note that fast mode is billed at a higher rate. No
+  confirmation dialog.
+- `cooldown`: the switch shows on, with a note that fast mode is paused for now.
+- Live test: no session sends a real prompt in fast mode. The tests use the stand-in Claude Code;
+  the human tries the real switch after the merge.
