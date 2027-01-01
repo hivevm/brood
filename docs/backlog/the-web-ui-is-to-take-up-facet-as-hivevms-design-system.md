@@ -162,30 +162,42 @@ colours of facet's theme.
     became `h5-entry-list`, and the paths of folders `h5-breadcrumbs`. A Compose project is a
     group that folds, its count beside its name, and its fold is kept as before. The sections of
     the settings, asked of facet as #39, are an entry list with an icon before each name; #39
-    is still open. The containers that use a volume or a network are entries that open their
-    container, and Brood's own among them are named beneath. 5 of the page's own controls are
-    left.
-- Brood's own, as read in v0.1.0 on 2026-12-28: the parts facet has no component for. Each takes
-  facet's colour roles, and each moves once facet gains a component for it. On 2026-12-28 the
+    closed later that day, the entry list covering it but for the icon, asked as #57. The
+    containers that use a volume or a network are entries that open their container, and Brood's
+    own among them are named beneath. 5 of the page's own controls are left.
+  - facet released v0.2.0-rc.1, a pre-release, with #55, #56, and #57 closed. Brood took it up on
+    2026-12-31 on a branch of its own; since
+    [ARC-web-ui-controls-from-facet §2](../adr/ARC-web-ui-controls-from-facet.md) bars a
+    pre-release, the maintainer chose to wait for facet's v0.2.0, not to supersede the ADR.
+    facet released v0.2.0 on 2027-01-01; it gathers rc.1 and rc.2 and changed only its checks
+    since rc.2. The branch vendors it in place of rc.1. The sections of the settings show
+    their icons in the entry's slot for one (#57). The headings beside a preview are an
+    `h5-entry-list` with `roving`, each heading an entry at its level, the one read now
+    `current="location"`, which Tab reaches alone (#56). Its rail of strokes stays the page's
+    own: no control, it shows where the reader is, and facet's list opens over it under the
+    pointer or the focus.
+- Brood's own, as read in v0.1.0 on 2026-12-28 and in v0.2.0 on 2027-01-01: the parts facet
+  has no component for. Each takes facet's colour roles, and each moves once facet gains a
+  component for it. On 2026-12-28 the
   maintainer decided which of those still without an issue go to facet: the lists of entries to
   open and the path of folders, both now facet's. The others need none.
-  - The headings beside a preview: a rail of strokes that opens to their texts under the pointer
-    or the focus, which Tab reaches at the heading read now alone. `h5-entry-list` has the levels
-    and `current="location"` (#53), but it shows each entry in full, and Tab reaches every entry.
-    facet named one stop of the Tab key as an issue of its own; Brood needs it, and asks for it
-    as an issue (ARC-web-ui-controls-from-facet §1), once the maintainer approves its draft.
+  - The rail of strokes beside a preview: one for each heading, the one read now in the accent,
+    and many sharing the height there is, which facet's entries at Compact's density do not. It
+    is no control; facet's list of the headings opens over it.
   - The Sessions beside a Workspace: each a command with its tools, and nothing to open by its
     name. Its tools are facet's icon buttons.
   - Sections that fold with a heading and a count: the sidebar's `<details>`.
   - Meters of CPU, memory, and disk. `h5-progress` shows how much of a task is done, not a level.
   - The composer: a text area that grows, and the commands offered under it as one types `/`.
-    `h5-area-text` grows too, but shows no text where it is empty, which the composer needs for
-    the prompt Claude Code suggests and Tab takes (facet's ADR 028 rules out a placeholder). Its
-    list of commands points at the active one with `aria-activedescendant`, which cannot reach an
-    input in facet's shadow root. Asked of facet as issue #44, posted on 2026-12-28.
+    `h5-area-text` grew too, but in v0.1.0 showed no text where it is empty, which the composer
+    needs for the prompt Claude Code suggests and Tab takes (facet's ADR 028 rules out a
+    placeholder). Its list of commands points at the active one with `aria-activedescendant`,
+    which cannot reach an input in facet's shadow root. Asked of facet as issue #44, posted on
+    2026-12-28, closed in v0.2.0 by `suggestion` and `completions`; the move is open.
   - The chat's menus of the model, the effort, the mode, and the conversations: a digit chooses,
-    an item shows a value at its end, and lines say a state, none of which `h5-menu` has. Asked of
-    facet as issue #41, posted on 2026-12-28.
+    an item shows a value at its end, and lines say a state, none of which `h5-menu` had in
+    v0.1.0. Asked of facet as issue #41, posted on 2026-12-28, closed in v0.2.0 by shortcuts,
+    end texts, and lines; the move is open.
   - The files attached to a prompt, each with its picture or its name and a way to leave it out.
     `h5-chip` shows no picture.
   - The dot of a Session, a state without a word, beside its command.
@@ -196,7 +208,8 @@ colours of facet's theme.
   - The terminal, and the logs and outputs as text.
 - Dropped: tokens for the typeface, the type sizes, the radii, and the density, and a second
   accent with status colours, since these belong to the design.
-- facet: v0.1.0, its first release that is no pre-release, of 2026-12-28.
+- facet: v0.1.0, its first release that is no pre-release, of 2026-12-28; v0.2.0, of
+  2027-01-01.
 
 **Where:** `crates/brood-api/web/`;
 [API-ui-through-local-http-api §6](../adr/API-ui-through-local-http-api.md); `docs/CONVENTIONS.md`,

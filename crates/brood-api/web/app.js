@@ -3926,35 +3926,39 @@ let outlined = [];
 // The one chosen in it, and how far the file was scrolled then: near the end a heading does not
 // reach the top.
 let chosenHeading = null;
+// The outlines drawn: each drawing names its entries anew, since facet keeps the stop of the Tab
+// key by the entry's value, and a stop of another file's outline is no place in this one.
+let outlines = 0;
 
-// Draws the outline: a stroke for each heading, which opens to a list of their texts under the
-// pointer or the focus, and goes to the heading on a click. One heading needs none, and more than a
-// thousand find no room.
+// Draws the outline: a stroke for each heading on a rail of the page's own, and over it, under
+// the pointer or the focus, facet's list of their texts, which goes to a heading on a click. Tab
+// reaches the list at the heading read now alone, and the arrows the others (facet's #56). One
+// heading needs none, and more than a thousand find no room.
 function showOutline(headings) {
   const named = headings.filter((heading) => heading.textContent);
   outlined = named.length > 1 && named.length <= 1000 ? named : [];
   chosenHeading = null;
-  $("preview-outline").hidden = !outlined.length;
-  $("preview-outline").classList.remove("closed");
-  $("preview-outline").firstElementChild.replaceChildren(...outlined.map((heading, i) => {
-    const entry = element("button", { type: "button" }, element("span", { textContent: heading.textContent }));
-    entry.dataset.level = heading.tagName.slice(1);
-    entry.addEventListener("click", () => {
-      heading.scrollIntoView();
-      chosenHeading = { i, top: $("preview-body").scrollTop };
-      markOutline();
-      // The list closes: for the pointer until it comes back, for the keyboard without the focus.
-      $("preview-outline").classList.toggle("closed", $("preview-outline").matches(":hover"));
-      $("preview-body").focus();
-    });
-    return entry;
-  }));
+  const outline = $("preview-outline");
+  outline.hidden = !outlined.length;
+  outline.classList.remove("closed");
+  outline.querySelector(".rail").replaceChildren(...outlined.map(() => element("span")));
+  outlines += 1;
+  outline.querySelector("h5-entry-list").replaceChildren(...outlined.map((heading, i) =>
+    element("h5-entry", { value: `${outlines}:${i}`, level: Number(heading.tagName.slice(1)), textContent: heading.textContent })));
   markOutline();
 }
+$("preview-outline").addEventListener("action", (event) => {
+  const i = [...event.target.parentElement.children].indexOf(event.target);
+  outlined[i].scrollIntoView();
+  chosenHeading = { i, top: $("preview-body").scrollTop };
+  markOutline();
+  // The list closes: for the pointer until it comes back, for the keyboard without the focus.
+  $("preview-outline").classList.toggle("closed", $("preview-outline").matches(":hover"));
+  $("preview-body").focus();
+});
 
-// Marks the heading read now, and those before it: the one chosen until the file is scrolled on,
-// else the last one at or above the top, and at the end of the file the last. Tab reaches the
-// marked one, and the arrows the others.
+// Marks the heading read now, and on the rail those before it: the one chosen until the file is
+// scrolled on, else the last one at or above the top, and at the end of the file the last.
 function markOutline() {
   if (!outlined.length) return;
   const body = $("preview-body");
@@ -3963,22 +3967,23 @@ function markOutline() {
   if (chosenHeading?.top !== body.scrollTop) chosenHeading = null;
   const now = chosenHeading ? chosenHeading.i : atEnd ? outlined.length - 1
     : Math.max(0, outlined.findLastIndex((heading) => heading.getBoundingClientRect().top <= top));
-  [...$("preview-outline").firstElementChild.children].forEach((entry, i) => {
-    entry.classList.toggle("read", i < now);
-    entry.ariaCurrent = i === now ? "location" : null;
-    entry.tabIndex = i === now ? 0 : -1;
+  [...$("preview-outline").querySelector(".rail").children].forEach((stroke, i) => {
+    stroke.classList.toggle("read", i < now);
+    stroke.classList.toggle("now", i === now);
+  });
+  [...$("preview-outline").querySelector("h5-entry-list").children].forEach((entry, i) => {
+    entry.current = i === now ? "location" : false;
   });
 }
+// A list closed by a click opens again once the pointer has left the rail and the list: out of the
+// outline, or onto its column beside them.
 $("preview-outline").addEventListener("mouseleave", () => $("preview-outline").classList.remove("closed"));
-// A long list opens at the heading read now.
-$("preview-outline").addEventListener("mouseenter", () => {
-  $("preview-outline").querySelector("[aria-current]").scrollIntoView({ block: "nearest" });
+$("preview-outline").addEventListener("mouseover", (event) => {
+  if (event.target === $("preview-outline")) $("preview-outline").classList.remove("closed");
 });
-$("preview-outline").addEventListener("keydown", (event) => {
-  const to = { ArrowDown: "nextElementSibling", ArrowUp: "previousElementSibling" }[event.key];
-  if (!to) return;
-  event.preventDefault();
-  document.activeElement[to]?.focus();
+// A long list opens at the heading read now.
+$("preview-outline").querySelector(".rail").addEventListener("mouseenter", () => {
+  $("preview-outline").querySelector("h5-entry[current]").scrollIntoView({ block: "nearest" });
 });
 $("preview-body").addEventListener("scroll", markOutline);
 addEventListener("resize", markOutline);
