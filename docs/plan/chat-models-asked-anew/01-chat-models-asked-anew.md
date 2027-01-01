@@ -69,3 +69,35 @@ human.
 with the human: whether a running Claude Code names models offered after its start is not known,
 and where it does not, the human decides what the menu offers in its place; and where a repeated
 `initialize` resets the chosen options and the session cannot tell, the human decides too.
+
+## Where it stands (2027-01-01, first session)
+
+The session stopped before any code, at the first stop of the *Mode*.
+
+- **A repeated `initialize` keeps the chosen options.** Probed on Claude Code 2.1.352 in this
+  repository's Dev Container, `claude -p --input-format stream-json --output-format stream-json
+  --verbose`, with `set_model`, `apply_flag_settings` (`effortLevel`), and `set_permission_mode`
+  (`acceptEdits`) sent before a second `initialize`:
+  - its answer holds `current_permission_mode: "acceptEdits"`;
+  - `get_settings` after it answers `applied.effort: "max"` where `max` was applied;
+  - the next turn's `system/init` names the model set (`claude-haiku-4-5-20251001`) and
+    `permissionMode: "acceptEdits"`, and its `modelUsage` names that model.
+  So the page need not send the options again after the new ask.
+- **Whether a running Claude Code names models offered after its start is not settled.**
+  - The documentation does not say. `code.claude.com/docs/en/agent-sdk/typescript` says only
+    that `reinitialize()` sends `initialize` again and returns "a fresh result instead of the
+    cached first-connect result", not whether the models in it are fetched anew.
+    `code.claude.com/docs/en/model-config` says of an access change that "the `/model` picker
+    reflects it the next time a session starts" (read through a summary, not verbatim).
+  - No probe can show it here. This container's cached model catalog
+    (`~/.claude/cache/model-catalog/*.json`, fetched at each start, `staleAt` about an hour
+    later) names `claude-opus-5-6` and maps the alias `opus` to it, yet a fresh `initialize`
+    here names `opus` as "Opus 5.5". Strings in the 2.1.352 binary say sessions with a claude.ai
+    login take their models from a per-user model-selector service, not from that catalog. So
+    the list in the answer comes from a service this session cannot change, and nothing new
+    appears here to watch for.
+  - The human's evidence does not tell either: the old process was never asked again.
+- The human decides: ask again anyway (the ask at least fixes a list kept across reloads, and the
+  answer is fresh where Claude Code fetches it anew), or offer a fresh start of Claude Code from
+  the menu, or first test a second `initialize` on a process in their Workspace that has run
+  since before a model was offered.
