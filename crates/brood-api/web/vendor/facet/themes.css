@@ -1,5 +1,8 @@
 /* The presets of the compact design. Load after theme.css and set one on the root: <html data-h5-theme="blue">. */
-/* Without the attribute, the theme of theme.css applies. Behind each color: its tonal palette and tone, in light and dark. */
+/*
+ * Without the attribute, the theme of theme.css applies. Behind each color: its tonal palette and
+ * tone, in light and dark.
+ */
 /* Presets: blue, slate, forest, violet, cobalt */
 /* Compact theme: accent #2f7de1, neutrals warm */
 :root[data-h5-theme="blue"] {
