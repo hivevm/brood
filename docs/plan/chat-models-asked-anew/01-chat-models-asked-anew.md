@@ -14,22 +14,28 @@ After this ticket, the chat asks the Claude Code for its models each time it att
 runs, as it does after a start, and the menu lists what it names now.
 
 Observed on Claude Code 2.1.352 on 2027-01-01: a second `initialize` to the same process in
-stream-json mode succeeds and names the models again. Whether that answer holds models offered
-only after the process started was not seen. The session must find out, by the documentation of
-Claude Code or the Agent SDK or by a probe. Where a running process keeps the models of its
-start, asking again does not show new ones. The session then stops and asks the human whether the
-menu is to offer a fresh start of Claude Code instead.
+stream-json mode succeeds and names the models again, and one sent during a turn is answered at
+once while the turn goes on to its result. Whether that answer holds models offered only after
+the process started was not seen. The session must find out, by the documentation of Claude Code
+or the Agent SDK or by a probe. Where a running process keeps the models of its start, or where
+neither the documentation nor a probe tells, the session stops before any code and asks the human
+whether asking again is still wanted, or whether the menu is to offer a fresh start of Claude Code
+instead. The session must also find out whether a repeated `initialize` leaves the model, the
+effort, and the mode chosen since as they were.
 
 ## Acceptance criteria
 
 - [ ] Given a chat whose kept models are those of an earlier answer, and a running Claude Code
       that now names others, when the page attaches to it, as after a reload, then the menu lists
-      the models it names now, and the browser keeps those.
-- [ ] Given a running Claude Code that refuses the repeated `initialize`, or names no models,
-      when the page attaches to it, then the menu keeps the models it listed, and the chat works
-      as before.
-- [ ] Given a running Claude Code in the middle of a turn, when the page attaches to it and asks,
-      then the turn goes on and its answer is shown whole.
+      the models it names now, unmarked, and the browser keeps those.
+- [ ] Given a running Claude Code that refuses the repeated `initialize`, names no models, or does
+      not answer within `ANSWER_LIMIT`, when the page attaches to it, then the menu keeps the
+      models it listed, with their mark, and the chat takes prompts as before.
+- [ ] Given a running Claude Code whose turn waits on a permission question, when the page
+      attaches to it after a reload, then the menu lists the models it names now, the question
+      shows, and once allowed the turn's answer shows.
+- [ ] Given a chat whose model, effort, and mode were chosen after its Claude Code started, when
+      the page attaches to it and asks, then the model, the effort, and the mode stay as chosen.
 - [ ] Given a new chat, when its own Claude Code has not answered yet, then the menu shows the
       models of the chat before, marked, as it does now.
 
@@ -40,11 +46,14 @@ menu is to offer a fresh start of Claude Code instead.
 - ADR: [API-chat-holds-one-open-claude](../../adr/API-chat-holds-one-open-claude.md), goal G-34
   of the specification.
 - Golden path: the call of `claude.initialize()` after `startHeld` in `openClaude`, which drops
-  the mark of kept models and saves the answer.
+  the mark of kept models and saves the answer. The new ask goes where `attachTo` runs without
+  `given`: the `isHeld` return of `openClaude` and both calls of `regain`. A start keeps its own
+  ask, since `attachTo` runs after `startHeld` too.
 - Seam of the tests: the page tests of the model menu in `crates/brood-api/tests/page/mod.rs`,
   `the_menus_offer_the_fixed_list_until_claude_code_names_models_and_keep_what_it_named` and
   `a_new_chat_marks_the_models_of_the_last_chat_until_its_own_claude_code_names_them`, whose
-  stand-in Claude Code answers `initialize` with its `models.json`, which a test can change.
+  stand-in Claude Code answers `initialize` with its `models.json`, which a test can change. A
+  test that needs a refusal adds a switch to the stand-in as `refuses-model` does.
 
 ## Blocked by
 
