@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # The root a script reads and the arguments it refuses, the same way in every script that can run
-# on a repository other than its own. Sourced after bash.sh and the other libraries,
-# since enter_root changes the directory and a library is found beside the script.
+# on a repository other than its own. Sourced after bash.sh and the other libraries, since
+# enter_root changes the directory and a script finds each library by its own path.
 #
 # This project's own since template release v0.19.0, which dropped the template's of v0.18.0.
 #
