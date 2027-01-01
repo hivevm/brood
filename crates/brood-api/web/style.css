@@ -674,6 +674,7 @@ main {
   cursor: pointer;
 }
 .choices button:focus, .choices button[aria-expanded="true"] { background: var(--hover); }
+.choices button:disabled { color: var(--muted); cursor: default; }
 .choices .label { flex: 1; white-space: nowrap; }
 .choices .aside { color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 .choices svg { color: var(--muted); }
