@@ -63,8 +63,16 @@ jobs:
         run: bash scripts/build-release.sh --check-tag "$VERSION"
       - name: Install the toolchain rust-toolchain.toml pins
         run: rustup toolchain install
-      - name: Run the build checks
-        run: bash scripts/check-build.sh
+      # The commands of the README's Build, Test & Run, one step each
+      # (OPS-rust-workspace-checks-declared §4).
+      - name: Check the format
+        run: cargo fmt --all --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Build
+        run: cargo build --workspace --locked
+      - name: Test
+        run: cargo test --workspace --locked
       - name: Build the archive and its checksum
         env:
           VERSION: ${{ steps.tag.outputs.version }}

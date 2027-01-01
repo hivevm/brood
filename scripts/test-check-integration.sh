@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Self-test of scripts/check-integration.sh.
-# Verifies: OPS-rust-workspace-checked-by-nuc OPS-engine-checks-gate-each-engine
+# Verifies: OPS-rust-workspace-checks-declared OPS-engine-checks-gate-each-engine
 # Verifies: SEC-selinux-off-and-no-relabel OPS-release-is-one-static-archive
 #
 # Each case builds a directory under a temporary directory with a fake scripts/build-server.sh, and
@@ -9,7 +9,7 @@
 # exit code and the key of the line that says why. The cases stand in
 # scripts/fixtures/check-integration.txt, which says its format: no engine, with and without
 # --require-engine (OPS-engine-checks-gate-each-engine §3, §4, §10); the server failing to build;
-# the ignored tests passing and failing (OPS-rust-workspace-checked-by-nuc §5); and --idle, which
+# the ignored tests passing and failing (OPS-rust-workspace-checks-declared §5); and --idle, which
 # runs the idle test alone where the default run skips it; the default run builds the tests with the
 # servers embedded (OPS-release-is-one-static-archive §5); and --checklist, which runs Q-4's
 # checklist alone, and the test that writes into a bound host folder where the fake 'docker info'
