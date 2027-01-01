@@ -10,7 +10,7 @@
 # release workflow, a major tag inside it, and a root without the Dependabot entry fail; a root
 # without a release workflow passes on its tags alone; without nuc on the PATH the check exits 2.
 #
-# Inputs: .github/scripts/check-action-refs.sh .agents/lib/ nuc.toml
+# Inputs: .github/scripts/check-action-refs.sh scripts/lib/ nuc.toml
 #
 # Usage:
 #     .github/scripts/test-check-action-refs.sh
@@ -18,8 +18,8 @@
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=../../.agents/lib/selftest.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/selftest.sh"
+# shellcheck source-path=SCRIPTDIR source=../../scripts/lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/selftest.sh"
 CHECK="$ROOT/.github/scripts/check-action-refs.sh"
 SHA="3d3c42e5aac5ba805825da76410c181273ba90b1"
 
@@ -38,16 +38,23 @@ root() {
 
 # case <name> <want: pass|fail> <checks ref> <release ref or -> <dependabot> [<release comment>]
 case_() {
-  local d="$work/$RANDOM$RANDOM"
+  local d="$work/$RANDOM$RANDOM" failed_before="$failed"
   root "$d" "$3" "$4" "$5" "${6-# v7.0.1}"
   local out
-  out="$(bash "$CHECK" --root "$d" 2>&1)"
+  # The check runs in the machine's git configuration, as the gate runs it: nuc refuses to sense
+  # where the environment hides a setting its own git reader sees, such as the git-lfs filter of
+  # a runner's system configuration. The settings this library counts need no unset, since the
+  # bash floor the check sources drops GIT_CONFIG_COUNT. The check commits nothing, so it borrows
+  # no identity.
+  out="$(env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM bash "$CHECK" --root "$d" 2>&1)"
   local code=$?
   if [[ "$2" == pass ]]; then
     check "$1" bash -c '[[ $1 -eq 0 && "$2" == *"action-refs/check:passed"* ]]' _ "$code" "$out"
   else
     check "$1" bash -c '[[ $1 -eq 1 && "$2" == *"action-refs/check:failed"* ]]' _ "$code" "$out"
   fi
+  # A failed case shows what the check printed, and its exit code, so that CI names the cause.
+  ((failed == failed_before)) || printf '    exit %s: %s\n' "$code" "${out//$'\n'/$'\n'    }" >&2
 }
 
 case_ "major tags, and the release workflow by SHA, pass" pass v7 "$SHA" yes

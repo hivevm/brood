@@ -67,7 +67,8 @@ Cargo.lock
 .cargo/               # the linker of the Brood Server's musl targets
 crates/               # the crates and their dependency graph, as ARC-crates-with-local-api decides
 scripts/              # this project's own scripts: the build, the release, and the integration
-                      # check, their self-tests, their library lib/, and their cases fixtures/
+                      # check, their self-tests, Brood's library lib/ that its scripts source,
+                      # and their cases fixtures/
 .githooks/            # git hooks, the pinned shims of nuc: nothing lands on main locally; checks
                       # before a commit, a merge, and a push; their blob list nuc.blobs
 nuc.toml              # the minimum nuc the hooks need, the rules it runs: the hook/ rules, the
@@ -83,7 +84,6 @@ nuc.toml              # the minimum nuc the hooks need, the rules it runs: the h
 .gitignore            # what git leaves out, .scratch/ for session artifacts among it
 .agents/skills/       # the procedures of AGENTS.md as Agent Skills, one directory each,
                       # with their templates (ticket.md)
-.agents/lib/          # Brood's library, once the template's, that its scripts source
 .claude/CLAUDE.md     # pointer for Claude Code to read AGENTS.md
 .claude/skills/       # pointers (one symlink per skill) for Claude Code to read .agents/skills/
 .claude/settings.json # Claude Code permissions: deny reading .env files (see SECURITY.md)
@@ -108,12 +108,11 @@ own for the floor, and the review holds the rest. The rule `shell/mode` fails
 on a tracked script `scripts/*.sh`, `.agents/skills/<name>/*.sh`, or `.github/scripts/*.sh` whose
 mode in the index is not 100755. A project's own scripts outside the paths of the clause are not
 bound by it, as its Latitude says; `shell/mode` and `boundary/core` still hold those under
-`scripts/`. Brood's library is `.agents/lib/`, the template's of v0.18.0, kept as Brood's own
-when v0.19.0 dropped it. Brood's scripts under `scripts/` and `.github/scripts/` source its bash
-floor `bash.sh` first, and `root.sh` for `--root`. `.github/scripts/test-check-action-refs.sh`
-sources its `selftest.sh`. The self-tests under `scripts/` source `scripts/lib/selftest.sh`, this
-project's copy of the template's library of v0.14.5, which reads no git configuration and no
-identity of the machine. `ShellCheck (own)` lints each.
+`scripts/`. Brood's library is `scripts/lib/`. Its bash floor `bash.sh` and `root.sh` are the
+template's of v0.18.0, kept as Brood's own when v0.19.0 dropped them. Brood's scripts under
+`scripts/` and `.github/scripts/` source `bash.sh` first, and `root.sh` for `--root`. Their
+self-tests source `selftest.sh`, this project's copy of the template's library of v0.14.5, which
+reads no git configuration and no identity of the machine. `ShellCheck (own)` lints each.
 
 ## Dev Container
 
@@ -235,7 +234,7 @@ Where `nuc` is installed, a hook needs one no older than the `minimum` of [`nuc.
 Its `rules` turn on every `hook/` rule, none of which a project removes. They also turn on each
 rule of the list `nuc` carries for the template release, which `nuc gate` runs itself.
 Its `[[check]]` tables declare the checks the list does not carry: ShellCheck on Brood's scripts
-under `scripts/` and `.github/scripts/` and on its library under `.agents/lib/`, their
+under `scripts/` and `.github/scripts/` and on its library under `scripts/lib/`, their
 self-tests, and this project's build, release, and integration checks. The Dev Container
 installs `nuc` by its Feature, and CI from the
 release [`checks.yml`](.github/workflows/checks.yml) names, verified against the checksum there,

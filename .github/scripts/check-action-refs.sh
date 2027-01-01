@@ -18,12 +18,12 @@
 #     .github/scripts/check-action-refs.sh [--root <dir>]
 # Exit code 0 when both forms hold, 1 when either fails, 2 on wrong arguments or where 'nuc'
 # cannot read a temporary repository.
-# shellcheck source-path=SCRIPTDIR source=../../.agents/lib/bash.sh
-# shellcheck source-path=SCRIPTDIR source=../../.agents/lib/root.sh
+# shellcheck source-path=SCRIPTDIR source=../../scripts/lib/bash.sh
+# shellcheck source-path=SCRIPTDIR source=../../scripts/lib/root.sh
 
 set -uo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/bash.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/root.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/bash.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/root.sh"
 own="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 usage=".github/scripts/check-action-refs.sh [--root <dir>]"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"

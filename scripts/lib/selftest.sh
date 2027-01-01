@@ -1,7 +1,8 @@
 # shellcheck shell=bash
-# Shared by the self-tests under scripts/ (scripts/test-*.sh), sourced as their first act: the
-# repository root, a temporary directory for the fixtures, the counters, the guard on a fixture's
-# path, the reader of the fixture tables, one counted assertion, and the summary.
+# Shared by the self-tests of this project's scripts, those under scripts/ and the host adapter's,
+# sourced as their first act: the repository root, a temporary directory for the fixtures, the
+# counters, the guard on a fixture's path, the reader of the fixture tables, one counted assertion,
+# and the summary.
 #
 # This project's own copy of the template's library of v0.14.5. It keeps what this project added:
 # a self-test reads no git configuration and no identity of the machine it runs on.
@@ -12,14 +13,14 @@
 # this library sources first unsets them, so a self-test run from anywhere is as safe as one run
 # by hand (see .githooks/pre-push).
 #
-# Usage, from scripts/test-<name>.sh:
+# Usage, from scripts/test-<name>.sh (another directory names its own path to this one):
 #     # shellcheck source-path=SCRIPTDIR source=lib/selftest.sh
 #     source "$(dirname "${BASH_SOURCE[0]}")/lib/selftest.sh"
 #     ...
 #     summary "<Name> self-test"
 
-# shellcheck source=.agents/lib/bash.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/bash.sh"
+# shellcheck source=scripts/lib/bash.sh
+source "$(dirname "${BASH_SOURCE[0]}")/bash.sh"
 
 # shellcheck disable=SC2034 # ROOT is the sourcing self-test's
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

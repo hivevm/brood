@@ -14,7 +14,7 @@
 # a commit off main), --check-inputs, and, for a build, the archive's layout without a folder
 # brood-server/, its modes, and that SHA256SUMS checks it.
 #
-# Inputs: scripts/build-release.sh scripts/lib/ .agents/lib/
+# Inputs: scripts/build-release.sh scripts/lib/
 #
 # Usage:
 #     scripts/test-build-release.sh
