@@ -1531,7 +1531,7 @@ function choicesOf(key, menu, more = null) {
 }
 
 function entriesOf(menu) {
-  return [...menu.children].filter((node) => node.matches("button"));
+  return [...menu.children].filter((node) => node.matches("button:not(:disabled)"));
 }
 
 function focusChosen(menu) {
@@ -2951,6 +2951,7 @@ async function restart(workspace) {
     chat.messages.push({ role: "error", text: e.message ?? String(e), stderr: e.stderr });
     saveChat(name, chat);
     if (still(workspace)) renderChat();
+    if (e.isBlocked) lookAtConversation();
   }
 }
 

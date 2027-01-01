@@ -1377,8 +1377,9 @@ fn speaking(home: &std::path::Path, claude: &str) {
 /// `models.json` in `home`, where there is one, Remote Control with a link, and every other control
 /// request with `{}`. It writes each control request it gets to `controls`, and refuses `set_model`
 /// where `home` holds `refuses-model`, and `initialize` where it holds `refuses-initialize`. It
-/// ends at its start where `home` holds `fails-start`. It refuses to resume a conversation `home`
-/// holds no transcript of, as Claude Code 2.1.352 did when probed on 2026-12-24.
+/// ends at its start where `home` holds `fails-start`, and works on a prompt without an end where
+/// it holds `holds-turn`. It refuses to resume a conversation `home` holds no transcript of, as
+/// Claude Code 2.1.352 did when probed on 2026-12-24.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1423,6 +1424,7 @@ while read -r line; do
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
     *'"type":"user"'*)
       printf '%s\n' "$line" | sed "s/\"session_id\":\"\"/\"session_id\":\"$id\",\"isReplay\":true/"
+      if [ -f holds-turn ]; then say '{"type":"text","text":"I work on it."}'; continue; fi
       say '{"type":"text","text":"I look at the folder first."}'
       tool=tool-$n
       input='@INPUT@'
@@ -2096,18 +2098,34 @@ async fn a_running_claude_code_that_refuses_to_name_its_models_again_leaves_the_
         "Effort",
         "Restart Claude Code"
     ]);
-    // One refuses the question, and one names no models.
+    // One refuses the question, one names no models, and one refuses it where the chat's models
+    // are marked as those of the chat before.
     sonnet_offered_since(&home);
     std::fs::write(home.join("refuses-initialize"), "").unwrap();
-    for asked in [2, 3] {
+    for asked in [2, 3, 4] {
         if asked == 3 {
             std::fs::remove_file(home.join("refuses-initialize")).unwrap();
             std::fs::remove_file(home.join("models.json")).unwrap();
         }
+        let mark = if asked == 4 {
+            sonnet_offered_since(&home);
+            std::fs::write(home.join("refuses-initialize"), "").unwrap();
+            // Set as the next document loads, since the page leaving saves the chat it holds.
+            let marked = "localStorage.setItem('brood.chat.alpha', JSON.stringify({ \
+                          ...JSON.parse(localStorage.getItem('brood.chat.alpha')), modelsKept: true }))";
+            page.call(
+                "Page.addScriptToEvaluateOnNewDocument",
+                json!({ "source": marked }),
+            )
+            .await;
+            json!("From the last chat")
+        } else {
+            Value::Null
+        };
         reopened(&mut page).await;
         controls_until(&home, &["initialize"], |a| a.len() == asked).await;
         assert_eq!(page.ask(STORED_MODELS).await, Ok(kept.clone()));
-        assert_eq!(page.ask(MARK).await, Ok(Value::Null));
+        assert_eq!(page.ask(MARK).await, Ok(mark));
         page.run(CLOSE_MODELS).await;
         assert_eq!(offered(&mut page).await, listed);
     }
@@ -2121,7 +2139,7 @@ async fn a_running_claude_code_that_refuses_to_name_its_models_again_leaves_the_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn the_model_menu_restarts_claude_code_so_that_it_names_its_models_anew() {
-    //! Verifies: API-chat-holds-one-open-claude G-34
+    //! Verifies: API-chat-holds-one-open-claude API-chat-holds-one-restartable-claude G-34
     let (home, transcripts, claude) = conversations("page-models-restart");
     speaking(&home, &claude);
     haiku_without_effort(&home);
@@ -2210,6 +2228,14 @@ async fn the_model_menu_restarts_claude_code_so_that_it_names_its_models_anew() 
     page.until(&format!("{QUESTION} !== null")).await;
     let started = std::fs::read_to_string(home.join("started")).unwrap();
     assert_eq!(started.lines().count(), 4, "{started}");
+    // Nor while Claude Code works on a turn that asks nothing yet.
+    page.run(ALLOW).await;
+    page.until(&format!("{QUESTION} === null")).await;
+    std::fs::write(home.join("holds-turn"), "").unwrap();
+    prompt(&mut page, "Work on").await;
+    page.until("document.getElementById('chat').textContent.includes('I work on it.')")
+        .await;
+    assert_eq!(page.ask(entry).await, Ok(json!(true)));
 }
 
 #[tokio::test(flavor = "multi_thread")]
