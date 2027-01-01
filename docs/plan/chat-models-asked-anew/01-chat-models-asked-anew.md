@@ -21,7 +21,9 @@ or the Agent SDK or by a probe. Where a running process keeps the models of its 
 neither the documentation nor a probe tells, the session stops before any code and asks the human
 whether asking again is still wanted, or whether the menu is to offer a fresh start of Claude Code
 instead. The session must also find out whether a repeated `initialize` leaves the model, the
-effort, and the mode chosen since as they were.
+effort, and the mode chosen since as they were. Where it does not, the page sends them again after
+the answer, as `applyOption` does. Where that cannot be told, the session stops and asks the
+human.
 
 ## Acceptance criteria
 
@@ -30,12 +32,14 @@ effort, and the mode chosen since as they were.
       the models it names now, unmarked, and the browser keeps those.
 - [ ] Given a running Claude Code that refuses the repeated `initialize`, names no models, or does
       not answer within `ANSWER_LIMIT`, when the page attaches to it, then the menu keeps the
-      models it listed, with their mark, and the chat takes prompts as before.
+      models it listed, marked or not as they were, and the chat takes prompts as before.
 - [ ] Given a running Claude Code whose turn waits on a permission question, when the page
       attaches to it after a reload, then the menu lists the models it names now, the question
       shows, and once allowed the turn's answer shows.
 - [ ] Given a chat whose model, effort, and mode were chosen after its Claude Code started, when
-      the page attaches to it and asks, then the model, the effort, and the mode stay as chosen.
+      the page attaches to it after a reload and asks, then the menus show them as chosen; and
+      where the session found that `initialize` resets them, the stand-in's `controls` file shows
+      `set_model` and `apply_flag_settings` with them after the `initialize`.
 - [ ] Given a new chat, when its own Claude Code has not answered yet, then the menu shows the
       models of the chat before, marked, as it does now.
 
@@ -62,4 +66,5 @@ effort, and the mode chosen since as they were.
 ## Mode
 
 with the human: whether a running Claude Code names models offered after its start is not known,
-and where it does not, the human decides what the menu offers in its place.
+and where it does not, the human decides what the menu offers in its place; and where a repeated
+`initialize` resets the chosen options and the session cannot tell, the human decides too.
