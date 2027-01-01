@@ -38,7 +38,7 @@ root() {
 
 # case <name> <want: pass|fail> <checks ref> <release ref or -> <dependabot> [<release comment>]
 case_() {
-  local d="$work/$RANDOM$RANDOM"
+  local d="$work/$RANDOM$RANDOM" failed_before="$failed"
   root "$d" "$3" "$4" "$5" "${6-# v7.0.1}"
   local out
   out="$(bash "$CHECK" --root "$d" 2>&1)"
@@ -48,6 +48,8 @@ case_() {
   else
     check "$1" bash -c '[[ $1 -eq 1 && "$2" == *"action-refs/check:failed"* ]]' _ "$code" "$out"
   fi
+  # A failed case shows what the check printed, and its exit code, so that CI names the cause.
+  ((failed == failed_before)) || printf '    exit %s: %s\n' "$code" "${out//$'\n'/$'\n'    }" >&2
 }
 
 case_ "major tags, and the release workflow by SHA, pass" pass v7 "$SHA" yes
