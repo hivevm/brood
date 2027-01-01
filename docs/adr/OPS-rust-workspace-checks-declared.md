@@ -3,7 +3,7 @@
 - **Status:** 🟡 proposed
 - **Date:** 2027-01-01
 - **Deciders:** Brood maintainers
-- **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `nuc.toml`, `.github/workflows/checks.yml`, the step of `.github/workflows/release.yml` that checks the workspace before the build
+- **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `nuc.toml`, `.github/workflows/checks.yml`, the steps of `.github/workflows/release.yml` that check the workspace before the build
 - **Supersedes:** [OPS-rust-workspace-checked-by-nuc](OPS-rust-workspace-checked-by-nuc.md)
 - **Role:** toolchain
 
@@ -42,7 +42,7 @@ itself: a command runs in the gate only as the `run` of a `[[check]]` table. Its
 OPS-rust-workspace-checked-by-nuc ran the four commands through `scripts/check-build.sh`. The
 script ran a fixed list: it ordered the commands only to stop at the first that failed, and it
 prepared nothing but a message where `cargo` was missing. It carried a self-test, a table of
-cases, a line of ShellCheck, and the copy of the template's bash library it sourced. A survey of
+cases, and a line of ShellCheck. A survey of
 the bash scripts of the projects on the template (hivevm/brood#186) asks that such a script
 become `[[check]]` tables.
 
@@ -102,7 +102,7 @@ with `protox` and hands its descriptors to `tonic-prost-build`.
 - **The script `scripts/check-build.sh`, run by one table** — the decision of
   OPS-rust-workspace-checked-by-nuc, with every other clause as here. It stopped at the first
   failing command and named a missing `cargo`. Both only save a reader time, and they cost a
-  script, its self-test, its table of cases, and the library it sources.
+  script, its self-test, and its table of cases.
 - **One table whose `run` is `sh -c` with the four commands joined by `&&`** — keeps the stop at
   the first failure, but is a script in a string of TOML that ShellCheck does not read.
 - **The release workflow running the tables by `nuc gate --only`** — installs `nuc` in the part
