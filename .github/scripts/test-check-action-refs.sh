@@ -41,7 +41,10 @@ case_() {
   local d="$work/$RANDOM$RANDOM" failed_before="$failed"
   root "$d" "$3" "$4" "$5" "${6-# v7.0.1}"
   local out
-  out="$(bash "$CHECK" --root "$d" 2>&1)"
+  # The check runs in the machine's git configuration, as the gate runs it: nuc refuses to sense
+  # where the environment hides a setting its own git reader sees, such as the git-lfs filter of
+  # a runner's system configuration. The check commits nothing, so it borrows no identity.
+  out="$(env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM bash "$CHECK" --root "$d" 2>&1)"
   local code=$?
   if [[ "$2" == pass ]]; then
     check "$1" bash -c '[[ $1 -eq 0 && "$2" == *"action-refs/check:passed"* ]]' _ "$code" "$out"
