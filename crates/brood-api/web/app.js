@@ -2211,7 +2211,7 @@ function showChatState() {
   showSend();
   const info = known?.session == null ? null : listed.find((s) => s.id === known.session && !s.exit);
   // Built again only when it changed, so that the focus stays on its buttons.
-  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, chat.anew, selected.logins, Boolean(claude), claude?.remote, opening.has(name)]);
+  const key = JSON.stringify([name, known, info?.kind, chat.copy, chat.foreign, chat.conversation, chat.anew, Boolean(claude), claude?.remote, opening.has(name)]);
   if ($("chat-state").dataset.key === key) return;
   $("chat-state").dataset.key = key;
   const shown = [];
@@ -2252,8 +2252,8 @@ function showChatState() {
     } else if (known.state === "unknown") {
       say(`Whether Claude Code runs this conversation is not known: ${known.why ?? "no reason given"}. Two that write it lose messages.`);
       offerCopy();
-    } else if (chat.foreign && selected.logins !== "none") {
-      say("A Claude Code on the host or in another container that shares these logins may have this conversation open, which Brood does not see.");
+    } else if (chat.foreign) {
+      say("A Claude Code of this Workspace that Brood did not start, such as one in a terminal, may have this conversation open, which Brood does not see.");
       offerCopy();
     }
   }

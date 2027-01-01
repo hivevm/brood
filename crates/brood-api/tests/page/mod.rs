@@ -2892,6 +2892,49 @@ async fn remote_control_of_a_chat_whose_conversation_is_gone_begins_a_new_one() 
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn an_ended_conversation_warns_of_a_claude_code_of_its_own_also_without_a_login() {
+    //! Verifies: API-chat-holds-one-open-claude
+    let (home, transcripts, claude) = conversations("page-foreign");
+    speaking(&home, &claude);
+    std::fs::write(
+        transcripts.join(format!("{FIRST}.jsonl")),
+        line(1, "user", &format!("Said in {FIRST}")) + "\n",
+    )
+    .unwrap();
+    // A Workspace without the host's logins: a Claude Code in its own terminal may still write.
+    let fake = Fake::with(TWO);
+    fake.containers.lock().unwrap()[0]
+        .labels
+        .insert("brood.logins".into(), "none".into());
+    let served = Served::start_at(fake, &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "foreign").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run(OPEN_MENU).await;
+    let entry = format!(r#"document.querySelector('#conversations-menu [title="{FIRST}"]')"#);
+    page.until(&format!("{entry} !== null")).await;
+    page.run(&format!("{entry}.click()")).await;
+    let copy = "[...document.querySelectorAll('#chat-state h5-button')]\
+                .find((b) => b.textContent === 'Go on in a copy')";
+    page.until(&format!("{copy} !== undefined")).await;
+    let said = page
+        .ask("document.getElementById('chat-state').textContent")
+        .await
+        .unwrap();
+    let said = said.as_str().unwrap();
+    assert!(said.contains("terminal"), "{said}");
+    assert!(!said.contains("host"), "{said}");
+    // It warns and does not block: the conversation is ended.
+    assert_eq!(
+        page.ask("document.getElementById('send').disabled").await,
+        Ok(json!(false))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_chat_that_could_not_read_its_list_begins_anew_once_claude_code_finds_no_conversation() {
     //! Verifies: API-chat-holds-one-open-claude API-conversations-listed-by-transcript G-34 G-35
     use std::os::unix::fs::PermissionsExt;
