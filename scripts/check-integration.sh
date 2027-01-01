@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Integration tests against a real container engine (OPS-rust-workspace-checked-by-nuc §5,
+# Integration tests against a real container engine (OPS-rust-workspace-checks-declared §5,
 # OPS-engine-checks-gate-each-engine §4).
 #
 # Builds the Brood Server for both musl targets with scripts/build-server.sh, and a server of

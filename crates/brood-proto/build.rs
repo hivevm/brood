@@ -1,5 +1,5 @@
 // Compiles the protocol with protox, so the build needs no protoc binary
-// (OPS-rust-workspace-checked-by-nuc).
+// (OPS-rust-workspace-checks-declared).
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proto = "brood/v1/brood.proto";
     println!("cargo:rerun-if-changed=proto/{proto}");

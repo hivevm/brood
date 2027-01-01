@@ -1,6 +1,6 @@
 # OPS-rust-workspace-checks-declared: One Cargo workspace on a pinned stable Rust, its format, lint, build, and test each a check of `nuc.toml`, its protocol compiled without protoc
 
-- **Status:** 🟡 proposed
+- **Status:** 🟢 accepted
 - **Date:** 2027-01-01
 - **Deciders:** Brood maintainers
 - **Applies to:** `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `crates/`, `nuc.toml`, `.github/workflows/checks.yml`, the steps of `.github/workflows/release.yml` that check the workspace before the build
