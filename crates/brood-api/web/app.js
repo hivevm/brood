@@ -1408,14 +1408,14 @@ function modelsOf(chat) {
 // The buttons under the prompt show what is chosen. The default model shows the one Claude Code
 // picked last; the default effort shows nothing; fast mode shows where the model takes it.
 function showOptions(chat) {
-  const { model, effort, mode, fast } = optionsOf(chat);
+  const { model, effort, mode } = optionsOf(chat);
   const shown = model || chat.model;
-  const isFast = Boolean(fast) && takesFast(modelsOf(chat), model);
+  const isFast = fastRuns(chat);
   $("chat-model").replaceChildren(shown ? nameOf("model", shown, chat) : "Default model",
     ...(effort ? [element("span", { className: "effort", textContent: nameOf("effort", effort) })] : []),
     ...(isFast ? [element("span", { className: "fast", textContent: "Fast" })] : []));
   const toggle = $("fast-entry")?.querySelector("h5-switch");
-  if (toggle) toggle.checked = Boolean(fast);
+  if (toggle) toggle.checked = isFast;
   $("chat-mode").textContent = mode ? nameOf("mode", mode) : "Default mode";
   // The style sheet marks the modes that ask for nothing.
   $("chat-mode").dataset.mode = mode;
@@ -1437,9 +1437,14 @@ function setOption(key, value) {
   if (!claude) return;
   applyOption(selected.name, chat, claude, key, value, dropped ? effort : "");
   if (dropped) applyOption(selected.name, chat, claude, "effort", "");
-  // Claude Code 2.1.352 may leave fast mode off on a model that takes it, where it started on
-  // one that does not; so it gets it again.
-  if (key === "model" && options.fast && takesFast(modelsOf(chat), value)) applyOption(selected.name, chat, claude, "fast", true);
+  if (key === "model") fastAgain(selected.name, chat, claude);
+}
+
+// Claude Code 2.1.352 leaves fast mode off on a model that takes it, where it started on one that
+// does not; so one that did not report it on gets it again, once the chat picked such a model.
+function fastAgain(name, chat, claude) {
+  const { model, fast } = optionsOf(chat);
+  if (fast && claude.fast.state !== "on" && takesFast(modelsOf(chat), model)) applyOption(name, chat, claude, "fast", true);
 }
 
 // Hands an option to the Claude Code that is open. Where it refuses, as it does a mode without
@@ -1459,8 +1464,17 @@ async function applyOption(name, chat, claude, key, value, dropped = "") {
     claude.renew.delete(key);
     // Whether it runs in fast mode, it says only when asked.
     if (key === "fast" && value) claude.initialize().then(() => keptFast(name, chat, claude, true), () => {});
+    if (key === "fast" && !value) claude.fast = { state: "off", why: null };
   } catch (e) {
     if (held[name] !== claude || optionsOf(chat)[key] !== value) return;
+    // It takes fast mode by the next turn, also under Remote Control; a refusal is final.
+    if (key === "fast") {
+      if (value) optionsOf(chat).fast = false;
+      saveChat(name, chat);
+      if (selected?.name === name) showOptions(chat);
+      alert(`/fast: ${e.message}`);
+      return;
+    }
     if (!claude.busy && claude.remote.state === "off") {
       claude.renew.add(key);
       return;
@@ -1477,29 +1491,54 @@ async function applyOption(name, chat, claude, key, value, dropped = "") {
   }
 }
 
-// What keeps fast mode off, by the code Claude Code reports it with.
+// What keeps fast mode off, by the code Claude Code reports it with, as the reason codes of the
+// Agent SDK's TypeScript reference say.
 const fastReasons = {
-  free: "It needs a paid plan or usage credits.",
-  preference: "Your organization turned it off.",
+  free: "The account doesn't have the paid subscription or usage credits fast mode requires.",
+  preference: "The organization has disabled fast mode.",
   extra_usage_disabled: "Usage credits are turned off for the account.",
-  network_error: "Claude Code could not reach api.anthropic.com to check it.",
-  unknown: "Claude Code could not tell whether it is available.",
-  not_first_party: "The provider of this session offers no fast mode.",
-  disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set, or the model's region offers none.",
-  model_not_allowed: "Your organization does not allow its model.",
-  pending: "Claude Code has not finished checking whether it is available.",
+  network_error: "The availability check couldn't reach api.anthropic.com.",
+  unknown: "Claude Code couldn't determine availability.",
+  not_first_party: "The session uses a provider that doesn't offer fast mode.",
+  disabled_by_env: "CLAUDE_CODE_DISABLE_FAST_MODE is set, or the model's region on Google Cloud's Agent Platform doesn't offer fast mode.",
+  model_not_allowed: "The fast mode model isn't in the organization's availableModels allowlist, or the provider refused fast mode for the session's model.",
+  pending: "The availability check hasn't completed yet.",
 };
 
+// The reasons that may pass by themselves: the chat keeps fast mode on through them.
+const fastForNow = new Set(["pending", "network_error", "unknown"]);
+
+function fastWhy(why) {
+  return fastReasons[why] ?? "Claude Code keeps fast mode off for this model.";
+}
+
+// Whether fast mode is on in the chat of the selected Workspace, for a model that takes it, and
+// not held off for now by its Claude Code.
+function fastRuns(chat) {
+  const { model, fast } = optionsOf(chat);
+  const reported = selected && held[selected.name]?.fast;
+  return Boolean(fast) && takesFast(modelsOf(chat), model)
+    && !(reported?.state === "off" && fastForNow.has(reported.why));
+}
+
 // A Claude Code that keeps fast mode off on a model that takes it, where the chat has it on,
-// turns the switch off; where the user turned it on (`asked`), the chat says why.
+// turns the switch off, and the chat says why: by a dialog where the user turned it on
+// (`asked`), by a line otherwise. One that holds it off for now, the chat keeps it on for.
 function keptFast(name, chat, claude, asked) {
   const options = optionsOf(chat);
-  if (held[name] !== claude || !options.fast || claude.fast.state !== "off" || !takesFast(modelsOf(chat), options.model)) return;
+  const { state, why } = claude.fast;
+  if (held[name] !== claude || !options.fast || state !== "off" || !takesFast(modelsOf(chat), options.model)) return;
+  if (!asked && fastForNow.has(why)) {
+    if (selected?.name === name) showOptions(chat);
+    return;
+  }
   options.fast = false;
+  if (!asked) chat.messages.push({ role: "error", text: `Fast mode is off: ${fastWhy(why)}` });
   saveChat(name, chat);
   if (selected?.name === name) showOptions(chat);
+  draw(name);
   applyOption(name, chat, claude, "fast", false);
-  if (asked) alert(`/fast: ${fastReasons[claude.fast.why] ?? "Claude Code keeps fast mode off for this model."}`);
+  if (asked) alert(`/fast: ${fastWhy(why)}`);
 }
 
 // The modes Shift+Tab goes through, in Claude Code's order; from any other it goes to the first.
@@ -1627,7 +1666,7 @@ function fastEntry() {
   const { model, fast } = optionsOf(chat);
   if (!takesFast(modelsOf(chat), model)) return [];
   const paused = Boolean(fast) && held[name]?.fast.state === "cooldown";
-  const toggle = element("h5-switch", { checked: Boolean(fast), ariaLabel: "Fast mode" });
+  const toggle = element("h5-switch", { checked: fastRuns(chat), ariaLabel: "Fast mode" });
   toggle.addEventListener("change", () => setOption("fast", toggle.checked));
   return [element("label", { id: "fast-entry", className: "toggle" },
     element("span", { className: "label", textContent: "Fast mode" }),
@@ -2774,8 +2813,9 @@ async function openClaude(workspace, chat) {
         claude.isStarting = false;
       }
       const chosen = optionsOf(chat);
-      await Promise.all(["model", "effort", "mode", "fast"].filter((key) => chosen[key] !== given[key])
-        .map((key) => applyOption(name, chat, claude, key, chosen[key])));
+      const changed = ["model", "effort", "mode", "fast"].filter((key) => chosen[key] !== given[key]);
+      await Promise.all(changed.map((key) => applyOption(name, chat, claude, key, chosen[key])));
+      if (changed.includes("model") && !changed.includes("fast")) fastAgain(name, chat, claude);
       return claude;
     }
   } finally {
