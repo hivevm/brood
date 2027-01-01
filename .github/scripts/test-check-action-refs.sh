@@ -43,7 +43,9 @@ case_() {
   local out
   # The check runs in the machine's git configuration, as the gate runs it: nuc refuses to sense
   # where the environment hides a setting its own git reader sees, such as the git-lfs filter of
-  # a runner's system configuration. The check commits nothing, so it borrows no identity.
+  # a runner's system configuration. The settings this library counts need no unset, since the
+  # bash floor the check sources drops GIT_CONFIG_COUNT. The check commits nothing, so it borrows
+  # no identity.
   out="$(env -u GIT_CONFIG_GLOBAL -u GIT_CONFIG_NOSYSTEM bash "$CHECK" --root "$d" 2>&1)"
   local code=$?
   if [[ "$2" == pass ]]; then
