@@ -39,7 +39,8 @@ human.
 - [ ] Given a chat whose model, effort, and mode were chosen after its Claude Code started, when
       the page attaches to it after a reload and asks, then the menus show them as chosen; and
       where the session found that `initialize` resets them, the stand-in's `controls` file shows
-      `set_model` and `apply_flag_settings` with them after the `initialize`.
+      `set_model`, `apply_flag_settings`, and `set_permission_mode` with them after the
+      `initialize`.
 - [ ] Given a new chat, when its own Claude Code has not answered yet, then the menu shows the
       models of the chat before, marked, as it does now.
 
