@@ -10,7 +10,7 @@
 # passing, cargo missing, and each of the four commands failing
 # (OPS-rust-workspace-checked-by-nuc §3, §4).
 #
-# Inputs: scripts/check-build.sh scripts/lib/ .agents/lib/ scripts/fixtures/check-build.txt
+# Inputs: scripts/check-build.sh scripts/lib/ scripts/fixtures/check-build.txt
 #
 # Usage:
 #     scripts/test-check-build.sh

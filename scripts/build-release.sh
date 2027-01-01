@@ -28,12 +28,12 @@
 #     scripts/build-release.sh [--root <dir>] [--check-tag] <X.Y.Z>
 #     scripts/build-release.sh [--root <dir>] --check-inputs
 # Exit code 0 on success, 1 when the version is refused or a step fails, 2 on wrong arguments.
-# shellcheck source-path=SCRIPTDIR source=../.agents/lib/bash.sh
-# shellcheck source-path=SCRIPTDIR source=../.agents/lib/root.sh
+# shellcheck source-path=SCRIPTDIR source=lib/bash.sh
+# shellcheck source-path=SCRIPTDIR source=lib/root.sh
 
 set -uo pipefail
-source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/bash.sh"
-source "$(dirname "${BASH_SOURCE[0]}")/../.agents/lib/root.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/bash.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/lib/root.sh"
 usage="scripts/build-release.sh [--root <dir>] [--check-tag] <X.Y.Z> | --check-inputs"
 enter_root "${BASH_SOURCE[0]}" "$usage" "$@"
 set -- "${ARGS[@]}"

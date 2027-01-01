@@ -10,7 +10,7 @@
 # release workflow, a major tag inside it, and a root without the Dependabot entry fail; a root
 # without a release workflow passes on its tags alone; without nuc on the PATH the check exits 2.
 #
-# Inputs: .github/scripts/check-action-refs.sh .agents/lib/ nuc.toml
+# Inputs: .github/scripts/check-action-refs.sh scripts/lib/ nuc.toml
 #
 # Usage:
 #     .github/scripts/test-check-action-refs.sh
@@ -18,8 +18,8 @@
 
 set -uo pipefail
 
-# shellcheck source-path=SCRIPTDIR source=../../.agents/lib/selftest.sh
-source "$(dirname "${BASH_SOURCE[0]}")/../../.agents/lib/selftest.sh"
+# shellcheck source-path=SCRIPTDIR source=../../scripts/lib/selftest.sh
+source "$(dirname "${BASH_SOURCE[0]}")/../../scripts/lib/selftest.sh"
 CHECK="$ROOT/.github/scripts/check-action-refs.sh"
 SHA="3d3c42e5aac5ba805825da76410c181273ba90b1"
 

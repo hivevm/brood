@@ -9,7 +9,7 @@
 # scripts/test-git-hooks.sh, which left with the template's scripts in v0.15.0.
 #
 # Verifies: NUC-checks-run-by-nuc
-# Inputs: scripts/lib/selftest.sh .agents/lib/
+# Inputs: scripts/lib/
 #
 # Usage:
 #     scripts/test-selftest-lib.sh

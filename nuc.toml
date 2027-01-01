@@ -136,10 +136,10 @@ run = ["bash", "scripts/test-selftest-lib.sh"]
 label = "ShellCheck (own)"
 run = [
   "shellcheck", "-x",
-  ".agents/lib/bash.sh", ".agents/lib/root.sh", ".agents/lib/selftest.sh",
   ".github/scripts/check-action-refs.sh", ".github/scripts/test-check-action-refs.sh",
   "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-build.sh",
-  "scripts/check-integration.sh", "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
+  "scripts/check-integration.sh", "scripts/lib/bash.sh", "scripts/lib/root.sh",
+  "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
   "scripts/test-check-build.sh", "scripts/test-check-integration.sh",
   "scripts/test-selftest-lib.sh",
 ]
