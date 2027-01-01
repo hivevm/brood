@@ -87,22 +87,30 @@ risky = [
 # The checks the list does not carry go in [[check]] tables, which nuc gate runs beside it. The
 # template declares none, since nuc carries each of its former scripts as a command.
 
-# This project's own checks. The toolchain of OPS-rust-workspace-checked-by-nuc: format, lint,
-# build, and test of the workspace, and the tests against a real engine, which skip where none
-# answers. The integration check reads the options a job of CI sets in BROOD_INTEGRATION itself
-# (OPS-engine-checks-gate-each-engine §10), since a table's run takes no variable. The release
-# inputs are checked here; the release workflow builds the archive
+# This project's own checks. The toolchain of OPS-rust-workspace-checks-declared: format, lint,
+# build, and test of the workspace, each the README's command alone, and the tests against a real
+# engine, which skip where none answers. The integration check reads the options a job of CI sets
+# in BROOD_INTEGRATION itself (OPS-engine-checks-gate-each-engine §10), since a table's run takes
+# no variable. The release inputs are checked here; the release workflow builds the archive
 # (OPS-release-is-one-static-archive). The action references of
 # SEC-actions-pinned-checked-by-adapter are checked by the adapter's script. scripts/build-server.sh
 # runs on instruction, and through the integration check and the release.
 
 [[check]]
-label = "Build check self-test"
-run = ["bash", "scripts/test-check-build.sh"]
+label = "Format"
+run = ["cargo", "fmt", "--all", "--check"]
+
+[[check]]
+label = "Lint"
+run = ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
 
 [[check]]
 label = "Build"
-run = ["bash", "scripts/check-build.sh"]
+run = ["cargo", "build", "--workspace", "--locked"]
+
+[[check]]
+label = "Test"
+run = ["cargo", "test", "--workspace", "--locked"]
 
 [[check]]
 label = "Build release self-test"
@@ -137,9 +145,8 @@ label = "ShellCheck (own)"
 run = [
   "shellcheck", "-x",
   ".github/scripts/check-action-refs.sh", ".github/scripts/test-check-action-refs.sh",
-  "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-build.sh",
-  "scripts/check-integration.sh", "scripts/lib/bash.sh", "scripts/lib/root.sh",
-  "scripts/lib/selftest.sh", "scripts/test-build-release.sh",
-  "scripts/test-check-build.sh", "scripts/test-check-integration.sh",
+  "scripts/build-release.sh", "scripts/build-server.sh", "scripts/check-integration.sh",
+  "scripts/lib/bash.sh", "scripts/lib/root.sh", "scripts/lib/selftest.sh",
+  "scripts/test-build-release.sh", "scripts/test-check-integration.sh",
   "scripts/test-selftest-lib.sh",
 ]
