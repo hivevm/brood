@@ -1379,7 +1379,12 @@ fn speaking(home: &std::path::Path, claude: &str) {
 /// where `home` holds `refuses-model`, and `initialize` where it holds `refuses-initialize`. It
 /// ends at its start where `home` holds `fails-start`, and works on a prompt without an end where
 /// it holds `holds-turn`. It refuses to resume a conversation `home` holds no transcript of, as
-/// Claude Code 2.1.352 did when probed on 2026-12-24.
+/// Claude Code 2.1.352 did when probed on 2026-12-24. Its fast mode is on from `--settings` with
+/// `"fastMode":true`, but not where it starts on `haiku`, and by `apply_flag_settings` of
+/// `fastMode`, as 2.1.352 did when probed on 2027-01-01. `initialize` reports it: off on `haiku`,
+/// as `cooldown` where `home` holds `fast-cooldown`, and off where it holds `fast-refused`, with
+/// the reason that file holds, where it holds one. It refuses `fastMode: true` where `home` holds
+/// `refuses-fast`.
 fn speaking_with(home: &std::path::Path, claude: &str, tool: &str, input: &Value) {
     let input = input.to_string();
     assert!(!input.contains('\''), "{input}");
@@ -1391,13 +1396,21 @@ if [ -f fails-start ]; then echo "Claude Code cannot start now." >&2; exit 1; fi
 id=44444444-4444-4444-8444-444444444444
 last=
 resumed=
-for arg; do [ "$last" = --resume ] && id=$arg resumed=$arg; last=$arg; done
+model=
+for arg; do
+  [ "$last" = --resume ] && id=$arg resumed=$arg
+  [ "$last" = --model ] && model=$arg
+  last=$arg
+done
 if [ -n "$resumed" ] && ! ls .claude/projects/*/"$resumed.jsonl" >/dev/null 2>&1; then
   echo "No conversation found with session ID: $resumed" >&2
   printf '{"type":"result","subtype":"error_during_execution","is_error":true,"errors":["No conversation found with session ID: %s"],"startup_failure_reason":"resume_target_not_found"}\n' "$resumed"
   exit 1
 fi
 case "$*" in *--fork-session*) id=55555555-5555-4555-8555-555555555555;; esac
+fast=off
+case "$*" in *'"fastMode":true'*) fast=on;; esac
+[ "$model" = haiku ] && fast=off
 n=0
 say() {
   n=$((n + 1))
@@ -1413,12 +1426,25 @@ while read -r line; do
         *'"subtype":"set_model"'*) if [ -f refuses-model ]; then
           printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"The model cannot change now."}}\n' "$asked"
           continue
-        fi;;
+        fi
+        model=$(printf %s "$line" | sed -n 's/.*"model":"\([^"]*\)".*/\1/p');;
         *'"subtype":"initialize"'*) if [ -f refuses-initialize ]; then
           printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Already initialized."}}\n' "$asked"
           continue
         fi
-        [ -f models.json ] && response=$(cat models.json);;
+        state=$fast why=
+        [ $fast = on ] && [ -f fast-cooldown ] && state=cooldown
+        [ $fast = on ] && [ -f fast-refused ] && state=off
+        [ $fast = on ] && [ -s fast-refused ] && why=',"fast_mode_disabled_reason":"'$(cat fast-refused)'"'
+        [ "$model" = haiku ] && state=off why=
+        response='{"fast_mode_state":"'$state'"'$why'}'
+        [ -f models.json ] && response=$(sed 's/^{/{"fast_mode_state":"'$state'"'"$why"',/' models.json);;
+        *'"subtype":"apply_flag_settings"'*'"fastMode":true'*) if [ -f refuses-fast ]; then
+          printf '{"type":"control_response","response":{"subtype":"error","request_id":"%s","error":"Fast mode cannot change now."}}\n' "$asked"
+          continue
+        fi
+        fast=on;;
+        *'"subtype":"apply_flag_settings"'*'"fastMode":false'*) fast=off;;
         *'"subtype":"remote_control","enabled":true'*) response='{"session_url":"https://claude.ai/code/session_1"}';;
       esac
       printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":%s}}\n' "$asked" "$response";;
@@ -1777,6 +1803,218 @@ async fn a_refused_model_gives_back_the_effort_it_dropped() {
             .map(|o| (o["model"].clone(), o["effort"].clone())),
         Ok((json!("opus"), json!("high")))
     );
+}
+
+/// The models of a Claude Code where Opus takes fast mode and Haiku does not, as `models.json`
+/// holds them.
+fn opus_with_fast_mode(home: &std::path::Path) {
+    let models = json!({ "models": [
+        { "value": "default", "resolvedModel": "claude-opus-5-5", "displayName": "Default (recommended)",
+          "supportsFastMode": true },
+        { "value": "opus", "resolvedModel": "claude-opus-5-5", "displayName": "Opus 5.5",
+          "supportsFastMode": true },
+        { "value": "haiku", "resolvedModel": "claude-haiku-5-5", "displayName": "Haiku 5.5" },
+    ] });
+    std::fs::write(home.join("models.json"), models.to_string()).unwrap();
+}
+
+/// The switch of fast mode in the model menu, opened anew: whether it is on, and its note; null
+/// where the menu shows none.
+const FAST: &str = "(document.getElementById('model-menu').hidePopover(), \
+                    document.getElementById('model-menu').showPopover(), \
+                    (() => { const row = document.getElementById('fast-entry'); \
+                    return row && { on: row.querySelector('h5-switch').checked, \
+                    note: row.querySelector('.aside').textContent }; })())";
+const FAST_SWITCH: &str = "document.querySelector('#fast-entry h5-switch').click()";
+const RESTART: &str = "(document.getElementById('model-menu').showPopover(), \
+                       document.getElementById('restart-entry').click())";
+const FAST_KEPT: &str = "JSON.parse(localStorage.getItem('brood.chat.alpha')).options.fast";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_fast_mode_switch_shows_for_a_model_that_takes_it_and_switches_the_open_claude_code() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, _, claude) = conversations("page-fast-mode");
+    speaking(&home, &claude);
+    opus_with_fast_mode(&home);
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "fast-mode").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    // Before Claude Code named its models, nothing says which takes fast mode.
+    assert_eq!(page.ask(FAST).await, Ok(Value::Null));
+    page.run(CLOSE_MODELS).await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    let shown = page.ask(FAST).await.unwrap();
+    assert_eq!(shown["on"], false, "{shown}");
+    assert!(
+        shown["note"].as_str().unwrap().contains("higher rate"),
+        "{shown}"
+    );
+    page.run(FAST_SWITCH).await;
+    let asked = controls_until(&home, &["apply_flag_settings", "initialize"], |asked| {
+        asked.len() >= 3
+    })
+    .await;
+    assert_eq!(asked[1]["settings"]["fastMode"], true, "{asked:?}");
+    assert_eq!(asked[2]["subtype"], "initialize", "{asked:?}");
+    page.until(&format!("{SHOWN_MODEL} === 'Default modelFast'"))
+        .await;
+    page.run(CLOSE_MODELS).await;
+    // A model without it hides the switch and the mark, and the chat keeps it on.
+    choose_model(&mut page, "Haiku 5.5").await;
+    page.until(&format!("{SHOWN_MODEL} === 'Haiku 5.5'")).await;
+    assert_eq!(page.ask(FAST).await, Ok(Value::Null));
+    page.run(CLOSE_MODELS).await;
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options.fast")
+            .await,
+        Ok(json!(true))
+    );
+    // A Claude Code started on it gets fast mode again once the chat picks one that takes it.
+    page.run(RESTART).await;
+    wait::within(WAIT, async || {
+        let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+        started.contains(r#"--model haiku"#).then_some(())
+    })
+    .await
+    .expect("Claude Code started again");
+    controls_until(&home, &["initialize"], |asked| asked.len() >= 3).await;
+    choose_model(&mut page, "Opus 5.5").await;
+    let asked = controls_until(&home, &["set_model", "apply_flag_settings"], |asked| {
+        asked.len() >= 4
+    })
+    .await;
+    assert_eq!(asked[2]["model"], "opus", "{asked:?}");
+    assert_eq!(asked[3]["settings"]["fastMode"], true, "{asked:?}");
+    page.until(&format!("{SHOWN_MODEL} === 'Opus 5.5Fast'"))
+        .await;
+    assert_eq!(page.ask(FAST).await.unwrap()["on"], true);
+    page.run(FAST_SWITCH).await;
+    let asked = controls_until(&home, &["apply_flag_settings"], |asked| asked.len() >= 3).await;
+    assert_eq!(asked[2]["settings"]["fastMode"], false, "{asked:?}");
+    page.until(&format!("{SHOWN_MODEL} === 'Opus 5.5'")).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_fresh_claude_code_starts_in_fast_mode_and_one_that_keeps_it_off_turns_the_switch_off() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, _, claude) = conversations("page-fast-start");
+    speaking(&home, &claude);
+    opus_with_fast_mode(&home);
+    std::fs::write(home.join("fast-cooldown"), "").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "fast-start").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    page.run(&format!("({FAST}, {FAST_SWITCH})")).await;
+    page.until(&format!("{SHOWN_MODEL}.endsWith('Fast')")).await;
+    page.run(CLOSE_MODELS).await;
+    page.run(RESTART).await;
+    let started = wait::within(WAIT, async || {
+        let started = std::fs::read_to_string(home.join("started")).unwrap_or_default();
+        (started.lines().count() >= 2).then_some(started)
+    })
+    .await
+    .expect("Claude Code started again");
+    let lines: Vec<_> = started.lines().collect();
+    assert!(!lines[0].contains("fastMode"), "{started}");
+    assert!(
+        lines[1].contains(r#"--settings {"fastMode":true}"#),
+        "{started}"
+    );
+    // Paused after a rate limit, it counts as on, with a note.
+    page.until(&format!(
+        "(({FAST}) ?? {{}}).note?.includes('Paused for now')"
+    ))
+    .await;
+    assert_eq!(page.ask(FAST).await.unwrap()["on"], true);
+    page.run(CLOSE_MODELS).await;
+    // One that keeps it off says why, and the switch goes back to off.
+    std::fs::remove_file(home.join("fast-cooldown")).unwrap();
+    std::fs::write(home.join("fast-refused"), "extra_usage_disabled").unwrap();
+    page.run(&format!("({FAST}, {FAST_SWITCH}, {FAST_SWITCH})"))
+        .await;
+    page.until("document.body.textContent.includes('alert: /fast: Usage credits are turned off for the account.')")
+        .await;
+    page.until(&format!("{SHOWN_MODEL} === 'Default model'"))
+        .await;
+    assert_eq!(
+        page.ask("JSON.parse(localStorage.getItem('brood.chat.alpha')).options.fast")
+            .await,
+        Ok(json!(false))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_refused_fast_mode_goes_off_and_says_why_and_one_held_off_for_now_stays_chosen() {
+    //! Verifies: API-chat-holds-one-restartable-claude G-34
+    let (home, _, claude) = conversations("page-fast-refused");
+    speaking(&home, &claude);
+    opus_with_fast_mode(&home);
+    std::fs::write(home.join("refuses-fast"), "").unwrap();
+    let served = Served::start_at(Fake::with(TWO), &claude, true, None, &home).await;
+    let Some(mut page) = Page::open(&served, "fast-refused").await else {
+        return;
+    };
+    page.until(r##"document.querySelector('#workspaces [data-name="alpha"]') !== null"##)
+        .await;
+    page.run(OPEN_CHAT).await;
+    page.run("window.alert = (text) => document.body.append(`alert: ${text}`)")
+        .await;
+    prompt(&mut page, "Hello").await;
+    page.until(&format!("{QUESTION} !== null")).await;
+    page.run(ALLOW).await;
+    page.until(
+        "document.getElementById('chat').textContent.includes('The folder holds one file.')",
+    )
+    .await;
+    // Refused while idle, it goes off at once, and says why without more.
+    page.run(&format!("({FAST}, {FAST_SWITCH})")).await;
+    page.until("document.body.textContent.endsWith('alert: /fast: Fast mode cannot change now.')")
+        .await;
+    assert_eq!(page.ask(FAST).await.unwrap()["on"], false);
+    assert_eq!(page.ask(FAST_KEPT).await, Ok(json!(false)));
+    page.run(CLOSE_MODELS).await;
+    std::fs::remove_file(home.join("refuses-fast")).unwrap();
+    page.run(&format!("({FAST}, {FAST_SWITCH})")).await;
+    page.until(&format!("{SHOWN_MODEL} === 'Default modelFast'"))
+        .await;
+    page.run(CLOSE_MODELS).await;
+    // A fresh one whose check of availability is not done yet keeps the chat's choice.
+    std::fs::write(home.join("fast-refused"), "pending").unwrap();
+    page.run(RESTART).await;
+    page.until(&format!("{SHOWN_MODEL} === 'Default model'"))
+        .await;
+    assert_eq!(page.ask(FAST).await.unwrap()["on"], false);
+    assert_eq!(page.ask(FAST_KEPT).await, Ok(json!(true)));
+    page.run(CLOSE_MODELS).await;
+    // One that keeps it off without a reason turns it off, with a line in the chat.
+    std::fs::write(home.join("fast-refused"), "").unwrap();
+    page.run(RESTART).await;
+    page.until("document.getElementById('chat').textContent.includes('Fast mode is off: Claude Code keeps fast mode off for this model.')")
+        .await;
+    assert_eq!(page.ask(FAST_KEPT).await, Ok(json!(false)));
 }
 
 #[tokio::test(flavor = "multi_thread")]

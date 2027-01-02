@@ -636,7 +636,7 @@ main {
   border-radius: 0.45rem;
 }
 .prompt-foot button:hover, #chat-model.open, #chat-mode.open, #conversations.open { background: var(--hover); }
-#chat-model .effort { margin-left: 0.4rem; color: var(--muted); }
+#chat-model .effort, #chat-model .fast { margin-left: 0.4rem; color: var(--muted); }
 #chat-mode[data-mode="dontAsk"], #chat-mode[data-mode="bypassPermissions"] { color: var(--danger); }
 #conversations { color: var(--muted); }
 #conversations-menu { max-width: min(30rem, 90vw); }
@@ -680,6 +680,7 @@ main {
 .choices svg { color: var(--muted); }
 .choices svg.tick { color: var(--check); }
 .choices .kept { margin: 0.2rem 0.6rem 0.35rem; color: var(--muted); font-size: 0.8rem; }
+.choices .toggle { gap: 0.6rem; padding: 0.4rem 0.6rem; font-size: inherit; }
 .choices hr { margin: 0.35rem 0.6rem; border: none; border-top: 1px solid var(--line); }
 
 /* An image in the chat, which a click shows as large as it fits. */

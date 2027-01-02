@@ -1150,10 +1150,13 @@ with its older ones under *More models*, and the effort offers the levels the ch
 new chat offers those of the chat before, marked *From the last chat*, until its own Claude Code
 names them. A Claude Code that runs may not name models offered after its start: *Restart Claude
 Code* in the menu ends it and starts another on the same conversation, with the chosen model,
-effort, and mode. It waits while Claude Code works, asks, or runs Remote Control. A model that
-lacks the chosen effort sets the effort back to its default; where Claude Code refuses the model,
-as while it works, the model and the effort stay as they were. Each answer names the model and the
-tools that were denied. The mode says what Claude Code may do, as its
+effort, mode, and fast mode. It waits while Claude Code works, asks, or runs Remote Control. A
+model that lacks the chosen effort sets the effort back to its default; where Claude Code refuses
+the model, as while it works, the model and the effort stay as they were. Where the chosen model
+takes fast mode, the menu shows a switch *Fast mode*. It is billed at a higher rate, from usage
+credits. Claude Code may pause it for a while after a rate limit, and where Claude Code keeps it
+off, the switch goes back off and the chat says why. Each answer names the model and the tools
+that were denied. The mode says what Claude Code may do, as its
 [documentation](https://code.claude.com/docs/en/permission-modes) tells in full:
 
 | Mode | What Claude Code does |
